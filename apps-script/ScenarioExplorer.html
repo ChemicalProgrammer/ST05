@@ -111,7 +111,7 @@ window.STScenarioExplorer=(function(){
     return tier==='MEDIUM'&&change.interventionType==='ACCUMULATION'&&STScenarios.categoryAllows(change,tier);
   }
   // Interleave sites so a large conveyor cannot consume the whole screening budget.
-  function bufferExperiments(packages,limit,levelScale=1){
+  function bufferExperiments(packages,limit,levelScale=1,losses=[]){
     const lengthPath='processData.geometry.lactMm',sensorPath='processData.accumulation.backupSensorPositionMm';
     const sites=packages.map(pack=>{
       const length=pack.changes.find(c=>c.path===lengthPath),sensor=pack.changes.find(c=>c.path===sensorPath);
@@ -127,6 +127,8 @@ window.STScenarioExplorer=(function(){
       }
       const paths=[lengthPath];
       if(2*length.before<=length.after)add([{...length,after:2*length.before,packagePaths:paths}]);
+      const extra=losses.find(site=>site.id===length.equipmentId)?.suggestedExtraMm;
+      if(extra>0)add([{...length,after:Math.min(length.after,length.before+extra),packagePaths:paths}]);
       const span=length.after-length.before;
       const lengths=[.25,.5,1].map((fraction,index)=>Math.min(length.after,Math.round(length.before+levelScale*Math.min(length.before*fraction,span*(index+1)/4))));
       lengths.push(length.after);
@@ -300,6 +302,25 @@ window.STScenarioExplorer=(function(){
   function button(text,fn){var b=el('button',text,'secondary');b.type='button';b.onclick=fn;return b;}
   function iconButton(text,icon,fn){var b=button('',fn);setIcon(b,text,icon);b.classList.add('icon-button');return b;}
   function setIcon(b,text,icon){b.innerHTML=STIcons.svg(icon);b.dataset.icon=icon;b.title=text;b.setAttribute('aria-label',text);}
+  function summarizeConveyorLoss(result){
+    const rounds=result?.batch?.rows;
+    if(!rounds?.length)return null;
+    const sites=new Map();
+    for(const row of rounds){
+      for(const z of row.conveyorResults||[]){
+        const loss=z.conveyorLoss;
+        if(!loss||!Object.values(loss).every(Number.isFinite))continue;
+        const id=z.ownerEquipmentId,site=sites.get(id)||{id,rounds:0,backupShortfallMm:0,emptyShortfallMm:0,backupSeconds:0,emptySeconds:0,backupEpisodes:0,emptyEpisodes:0};
+        site.rounds++;
+        for(const field of ['backupShortfallMm','emptyShortfallMm','backupSeconds','emptySeconds','backupEpisodes','emptyEpisodes'])site[field]+=loss[field];
+        sites.set(id,site);
+      }
+    }
+    const rows=[...sites.values()].filter(site=>site.rounds===rounds.length);
+    for(const site of rows)site.suggestedExtraMm=Math.ceil(Math.max(site.backupShortfallMm/(site.backupEpisodes||1),site.emptyShortfallMm/(site.emptyEpisodes||1)));
+    for(const site of rows)for(const field of ['backupSeconds','emptySeconds','backupEpisodes','emptyEpisodes'])site[field]/=site.rounds;
+    return rows.length?rows:null;
+  }
   function metric(result){return {overflowEvidenceVersion:2,durationSeconds:result.durationSeconds,unitOfFlow:result.unitOfFlow||'units',overflowUnits:result.batch?.statistics?.totalOverflowUnits?.mean??result.summary.totalOverflowUnits??null,roundMetrics:result.batch?.rows?.map(row=>({seed:row.seed,durationSeconds:row.durationSeconds??result.durationSeconds,outputCount:row.summary.outputCount,oee:row.summary.lineOeePercent,throughput:row.summary.outputCount/(row.durationSeconds??result.durationSeconds)*60})),oee:result.batch?.statistics?.lineOeePercent?.mean??result.summary.lineOeePercent,throughput:result.batch?.statistics?.throughputPerMinute?.mean??result.summary.outputCount/result.durationSeconds*60};}
   function config(sim){var r=Object.assign({durationSeconds:300,tickSeconds:.25,sampleEverySeconds:5,seed:1,commands:[],rounds:1},sim.dynamicConfig||{});if(r.durationMode==='SHIFTS')r.durationSeconds=(r.shiftHours||8)*(r.shiftCount||1)*3600;return r;}
   function evaluationWarnings(candidate,value){var warnings=(candidate.scenarioWarnings||[]).slice();if(value.overflowUnits>1e-6)warnings.push({equipmentId:'LINE',rule:'SIMULATED_OVERFLOW',before:'No spill accepted as an approved recommendation',after:value.overflowUnits});return warnings;}
@@ -323,11 +344,12 @@ window.STScenarioExplorer=(function(){
       if(matching){var savedMetric=metric(matching.results);if(validMetrics(savedMetric,rounds,input.run.durationSeconds,outputUnit)){cached=savedMetric;cacheSource='SAVED_SIMULATION';}}
     }
     function rememberBaseline(value){if(key&&!changes.length&&key.length*2<1024*1024){baselineCache.delete(key);baselineCache.set(key,value);while(baselineCache.size>8)baselineCache.delete(baselineCache.keys().next().value);}}
+    if(tier==='MEDIUM'&&!cached?.conveyorLoss)cached=null;
     if(cached){rememberMetrics(key,cached);rememberBaseline(cached);onProgress?.(1,rounds,rounds);return Object.assign({},cached,{...(inputUnitOverride?{inputSignature:key}:{}),cacheSource:cacheSource,warnings:evaluationWarnings(candidate,cached)});}
     var response=await SimulatorEngine.simulateBatch(input,{cancelled:cancelled,summaryOnly:true,progress:onProgress});
     if(!response.ok)throw Error(response.error?.message||JSON.stringify(response.errors||response));
     if(cancelled?.())throw Error('BATCH_CANCELLED');
-    var value=metric(response.result);if(input.run.scenarioControlEvidenceVersion){value.controlDiagnostics=STScenarioSearch.controlDiagnostics(response.result,candidate.equipment);if(value.controlDiagnostics?.version!==input.run.scenarioControlEvidenceVersion)throw Error('SCENARIO_CONTROL_DIAGNOSTICS_REQUIRED');}if(input.run.scenarioFidelity){if(response.result.scenarioFidelity!==input.run.scenarioFidelity)throw Error('SCENARIO_FIDELITY_RESULT_REQUIRED');value.scenarioFidelity=response.result.scenarioFidelity;}value.unitOfFlow=response.result.unitOfFlow||outputUnit||'units';
+    var value=metric(response.result);if(tier==='MEDIUM')value.conveyorLoss=summarizeConveyorLoss(response.result);if(input.run.scenarioControlEvidenceVersion){value.controlDiagnostics=STScenarioSearch.controlDiagnostics(response.result,candidate.equipment);if(value.controlDiagnostics?.version!==input.run.scenarioControlEvidenceVersion)throw Error('SCENARIO_CONTROL_DIAGNOSTICS_REQUIRED');}if(input.run.scenarioFidelity){if(response.result.scenarioFidelity!==input.run.scenarioFidelity)throw Error('SCENARIO_FIDELITY_RESULT_REQUIRED');value.scenarioFidelity=response.result.scenarioFidelity;}value.unitOfFlow=response.result.unitOfFlow||outputUnit||'units';
     if(!validMetrics(value,rounds,input.run.durationSeconds,outputUnit))throw Error('Incomplete simulation metrics; evaluation cannot be reused.');
     if(key){rememberMetrics(key,value);rememberBaseline(value);saveMeasurement(sim,key,value,silent);}
     return Object.assign({},value,{...(inputUnitOverride?{inputSignature:key}:{}),cacheSource:'CALCULATED',warnings:evaluationWarnings(candidate,value)});
@@ -1039,6 +1061,29 @@ window.STScenarioExplorer=(function(){
         });
       }
       if(!inputs.length&&!considered.size)resultsBody.append(el('p','No input changes retained.'));
+      if(entry?.phaseAudit?.conveyorDiagnosis){
+        const d=entry.phaseAudit.conveyorDiagnosis,es=document.documentElement.lang==='es',tx=(en,sp)=>es?sp:en;
+        const title=tx('Conveyor loss diagnosis','Diagnóstico de pérdidas por conveyor');
+        resultsBody.append(el('h3',title));
+        const table=parameterTable(resultsBody,[tx('Conveyor','Conveyor'),tx('Blocked with backup (min)','Bloqueado con backup (min)'),tx('Backup episodes','Episodios de bloqueo'),tx('Starved with empty conveyor (min)','Sin alimentación con conveyor vacío (min)'),tx('Empty episodes','Episodios de vacío'),tx('Estimated extra length per episode (m)','Longitud adicional estimada por episodio (m)')],'scenario-results-changes',title);
+        function lossRow(site,label){
+          const row=el('tr');
+          for(const value of [label,(site.backupSeconds/60).toFixed(2),site.backupEpisodes.toFixed(1),(site.emptySeconds/60).toFixed(2),site.emptyEpisodes.toFixed(1),(site.suggestedExtraMm/1000).toFixed(2)])row.append(el('td',value));
+          table.append(row);
+        }
+        resultsBody.append(el('p',(d.source==='ORIGINAL'?tx('Original simulation','Simulación original'):tx('Screening baseline','Base de exploración'))+' · '+d.durationSeconds/60+' min · '+tx('Means per round. Empty intervals start after the first product.','Promedios por ronda. El vacío se cuenta después del primer producto.'),'chart-note'));
+        const name=id=>source.equipment.find(e=>e.id===id)?.name||id;
+        for(const site of d.rows)lossRow(site,name(site.id)+' · n='+site.rounds);
+        if(!d.rows.length)resultsBody.append(el('p',tx('No synchronized conveyor observations available.','Sin observaciones sincronizadas de conveyor.')));
+        const check=entry.independentCheck;
+        for(const id of new Set((entry.evaluatedChanges||[]).map(c=>c.equipmentId))){
+          const base=check?.baseline?.conveyorLoss?.find(x=>x.id===id),candidate=check?.candidate?.conveyorLoss?.find(x=>x.id===id);
+          if(base&&candidate){
+            lossRow(base,name(id)+' · '+tx('Confirmation baseline','Base de confirmación')+' · n='+base.rounds);
+            lossRow(candidate,name(id)+' · '+tx('Confirmed run candidate','Candidato en confirmación')+' · n='+candidate.rounds);
+          }
+        }
+      }
       if(entry?.phaseAudit?.ofat){var of=entry.phaseAudit.ofat;resultsBody.append(el('h3','OFAT — Individual physical sensitivity'));var ot=parameterTable(resultsBody,['Equipment','Parameter','Level','Δ throughput','Overflow'],'scenario-results-changes','Matched physical OFAT');of.observations.forEach(o=>{var c=o.changes[0],info=STWhatIf.changeInfo(c,source.equipment),row=el('tr');row.append(el('td',info.equipment),el('td',info.parameter),el('td',formatTarget(c.after)+' '+c.unit),el('td',formatTarget(o.gain)),el('td',formatTarget(o.result?.overflowUnits)));ot.append(row);});resultsBody.append(el('p','Evaluated '+of.observations.length+' / '+of.eligibleProbes+' available individual levels; '+of.omittedProbes+' omitted by budget.','chart-note'));}
       if(entry?.phaseAudit?.controlDiagnosis){
         var diagnostic=entry.phaseAudit.controlDiagnosis,observed=diagnostic.sourceDiagnostic,ff=diagnostic.failureRemovalGain,es=document.documentElement.lang==='es',tx=(a,b)=>es?b:a;
@@ -1156,7 +1201,7 @@ window.STScenarioExplorer=(function(){
         if(!traceStep||traceStep.name!==name){finishTraceStep('Completed',now);traceStarted=now;traceBase=completed;traceDetail='';traceStep={name:name,state:'Running',percent:null,elapsedMs:0,detail:'',work:{},candidateStart:Number.isFinite(done)?done:0,batchStarted:0,batchCompleted:0,roundsStarted:0,roundsCompleted:0,activeBatches:0,reusedBatches:0,calculatedCandidates:0,candidateMs:0};progressTrace.push(traceStep);}
         traceStep.elapsedMs=now-traceStarted;var total=null,amount=Math.max(0,completed-traceBase)+batchFraction,primary=traceStep.work.primary;
         if(name==='Physical loss diagnosis'||name==='Physical sensor and flow sensitivity'||name==='OFAT physical sensitivity'||name==='Refining physical levels'){total=primary?.total||null;amount=(primary?.done||0)+Math.min(1,batchFraction);}
-        else if(name==='Baseline'||name==='Matched failure-free diagnostic')total=1;
+        else if(name==='Baseline'||name==='Conveyor loss diagnosis'||name==='Diagnóstico de pérdidas por conveyor'||name==='Matched failure-free diagnostic')total=1;
         else if(name==='Independent confirmation'||name==='Full-horizon reliability diagnostic'){total=2;if(name==='Independent confirmation')setCounter('primary','Baseline and candidate',Math.max(0,completed-traceBase),2);}
         else if(name==='Comparing finalists'||name==='Screening finalists')total=rankingProgress?rankingProgress.total+1:null;
         else if(name==='Design of experiments (DOE)'){if(primary&&primary.total>0){total=primary.total;amount=primary.done+(activeFractions.size?Math.min(1,batchFraction):0);}}
@@ -1216,12 +1261,22 @@ window.STScenarioExplorer=(function(){
         }
         if(primaryTier==='MEDIUM'){
           var packages=(diagnosticPlan.candidates||[]).filter(p=>p.canApply&&p.tier==='MEDIUM'&&p.changes.length&&p.changes.every(scopeAllowed));
-          if(!packages.length){status.textContent=document.documentElement.lang==='es'?'No hay ampliaciones de acumulación aplicables a esta línea.':'No eligible buffer extensions for this line.';record('NO_ELIGIBLE_TARGETS',Object.assign({},evidence,{candidate:null,evaluatedChanges:[],trials:0}));return;}
+          const es=document.documentElement.lang==='es';
+          setStage(es?'Diagnóstico de pérdidas por conveyor':'Conveyor loss diagnosis');
           previewRun=searchRun('control-screen',3);
           evidence.explorationRun={...previewRun};
-          setStage('Baseline');
           baseline=await measured([],0);
-          const experiments=bufferExperiments(packages,limits.maxCandidates,levelScale);
+          if(cancelled())return;
+          const saved=simulation.results;
+          const matches=saved?.inputSignature&&saved.inputSignature===SimulatorEngine.inputSignature({case:{id:source.id,unitOfFlow:source.unitOfFlow,equipment:source.equipment},run:config(simulation)});
+          const original=matches?summarizeConveyorLoss(saved):null;
+          const losses=original||baseline.conveyorLoss||[];
+          evidence.phaseAudit.conveyorDiagnosis={rows:losses,source:original?'ORIGINAL':'SCREEN',durationSeconds:original?saved.durationSeconds:previewRun.durationSeconds};
+          const priority=new Map(losses.map(site=>[site.id,Math.max(site.backupSeconds,site.emptySeconds)]));
+          packages.sort((a,b)=>(priority.get(b.changes[0].equipmentId)||0)-(priority.get(a.changes[0].equipmentId)||0));
+          setCounter('primary',es?'Conveyors analizados':'Conveyors analyzed',losses.length,losses.length);
+          if(!packages.length){status.textContent=document.documentElement.lang==='es'?'No hay ampliaciones de acumulación aplicables a esta línea.':'No eligible buffer extensions for this line.';record('NO_ELIGIBLE_TARGETS',Object.assign({},evidence,{candidate:null,evaluatedChanges:[],trials:0}));return;}
+          const experiments=bufferExperiments(packages,limits.maxCandidates,levelScale,losses);
           setStage(document.documentElement.lang==='es'?'Exploración rápida de longitudes y sensores':'Fast buffer length and sensor screening');
           maximum=completed+experiments.length;
           evidence.trialHistory=trialHistory;

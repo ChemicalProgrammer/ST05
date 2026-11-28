@@ -2246,6 +2246,8 @@ function createAccumulationZoneRuntime(owner, downstreamModel, allEquipment, own
     waitingUnits: 0,
     overflowUnits: 0,
     overflowEvents: 0,
+    backupShortfallMm: 0, emptyShortfallMm: 0,
+    backupStopOverlapSeconds: 0, emptyStarvedOverlapSeconds: 0, backupStopEpisodes: 0, emptyStarvedEpisodes: 0,
     blockingEquivalentSeconds: 0,
     starvingEquivalentSeconds: 0,
     constraintLossEquivalentSeconds: 0,
@@ -2422,6 +2424,27 @@ function recordZoneStatistics(runtime) {
     // Concurrent constraints count once; partial losses use their larger weight.
     zone.constraintLossEquivalentSeconds+=Math.max(blockLoss,starveLoss);
     const inventoryUnits = getZoneInventory(zone);
+    if(zone.physicalModelEnabled){
+      const backupStop=blocked&&zone.backupActive;
+      const emptyStarved=starved&&inventoryUnits<=1e-8&&zone.hasCarriedProduct===true;
+      if(backupStop){
+        const feed=up.nominalRatePerSecond*(up.outputBottleFactor||1);
+        const take=(down?.actualRatePerSecond||0)*(down?.outputBottleFactor||1);
+        zone.backupShortfallMm+=Math.max(0,feed-take)*tick*zone.accumulatedPitchMm/(zone.bottleFactor||1);
+        zone.backupStopOverlapSeconds+=tick;
+        if(!zone.previousBackupStop)zone.backupStopEpisodes++;
+      }
+      if(emptyStarved){
+        const take=down.nominalRatePerSecond*(down.outputBottleFactor||1);
+        const feed=(up?.actualRatePerSecond||0)*(up?.outputBottleFactor||1);
+        zone.emptyShortfallMm+=Math.max(0,take-feed)*tick*zone.accumulatedPitchMm/(zone.bottleFactor||1);
+        zone.emptyStarvedOverlapSeconds+=tick;
+        if(!zone.previousEmptyStarved)zone.emptyStarvedEpisodes++;
+      }
+      zone.previousBackupStop=backupStop;
+      zone.previousEmptyStarved=emptyStarved;
+      if(inventoryUnits>1e-8)zone.hasCarriedProduct=true;
+    }
     zone.inventoryIntegralUnitSeconds += inventoryUnits * runtime.run.tickSeconds;
     zone.minimumInventoryUnits = Math.min(zone.minimumInventoryUnits, inventoryUnits);
     zone.maximumInventoryUnits = Math.max(zone.maximumInventoryUnits, inventoryUnits);
@@ -4288,6 +4311,8 @@ function createZoneMetrics(zone, durationSeconds) {
     transferCapacityPerSecond: nominal / zone.productPitchMm,
     modelOrigin: zone.modelOrigin,
     geometrySources: zone.geometrySources,
+    ...(zone.physicalModelEnabled?{conveyorLoss:{backupShortfallMm:zone.backupShortfallMm,emptyShortfallMm:zone.emptyShortfallMm,backupSeconds:zone.backupStopOverlapSeconds,emptySeconds:zone.emptyStarvedOverlapSeconds,
+      backupEpisodes:zone.backupStopEpisodes,emptyEpisodes:zone.emptyStarvedEpisodes}}:{}),
     blockingEquivalentSeconds: round(zone.blockingEquivalentSeconds),
     starvingEquivalentSeconds: round(zone.starvingEquivalentSeconds),
     constraintLossEquivalentSeconds: round(zone.constraintLossEquivalentSeconds),
@@ -4372,7 +4397,7 @@ function switchRuntimeProduct(runtime,id){
   runtime.zones=runtime.equipment.slice(0,-1).map((owner,i)=>{
     const next=createAccumulationZoneRuntime(owner,models[i+1],models,i,runtime.run.tickSeconds,runtime.run),old=runtime.zones[i];
     if(next.dynamic&&old.dynamic)for(const key of ['boostRequests','boostSeconds','nominalSeconds','stoppedSeconds','rampSeconds','speedIntegral','observedSeconds','peakSpeedMmPerSecond'])next.dynamic[key]=old.dynamic[key];
-    for(const key of ['overflowUnits','overflowEvents','blockingEquivalentSeconds','starvingEquivalentSeconds','constraintLossEquivalentSeconds','inventoryIntegralUnitSeconds','maximumInventoryUnits','emptyInventorySeconds','backupSignalBlockedSeconds','backupSignalPulsingSeconds','backupSignalClearSeconds','primeTriggerCount','backupTriggerCount'])next[key]=old[key];
+    for(const key of ['backupShortfallMm','emptyShortfallMm','backupStopOverlapSeconds','emptyStarvedOverlapSeconds','backupStopEpisodes','emptyStarvedEpisodes','overflowUnits','overflowEvents','blockingEquivalentSeconds','starvingEquivalentSeconds','constraintLossEquivalentSeconds','inventoryIntegralUnitSeconds','maximumInventoryUnits','emptyInventorySeconds','backupSignalBlockedSeconds','backupSignalPulsingSeconds','backupSignalClearSeconds','primeTriggerCount','backupTriggerCount'])next[key]=old[key];
     next.lastPartialBlockingSeconds=runtime.equipmentById.get(next.upstreamControlEquipmentId)?.partialBlockingLossSeconds||0;
     next.lastPartialStarvingSeconds=runtime.equipmentById.get(next.downstreamControlEquipmentId)?.partialStarvationLossSeconds||0;
     return next;
@@ -4429,6 +4454,7 @@ async function simulateBatch(input, options={}) {
     const conveyorRows=Object.values(result.accumulationZoneMetrics||{}).filter(zone=>Number.isFinite(zone.conveyorSpeedMmPerSecond));
     if(conveyorRows.length)rows[index].conveyorResults=conveyorRows.map(zone=>({
       id:zone.id,ownerEquipmentId:zone.ownerEquipmentId,conveyorSpeedMmPerSecond:zone.conveyorSpeedMmPerSecond,
+      ...(zone.conveyorLoss?{conveyorLoss:zone.conveyorLoss}:{}),
       ...(zone.dynamicLineBalancing?{dynamicLineBalancing:zone.dynamicLineBalancing}:{}),
       movingPitchMm:zone.movingPitchMm,accumulatedPitchMm:zone.accumulatedPitchMm,
       averageInventoryUnits:zone.averageInventoryUnits,maximumInventoryUnits:zone.maximumInventoryUnits,

@@ -58,3 +58,16 @@ test('length refinement brackets the best safe measured level and respects its b
   assert.deepEqual(trials.map(t=>t.changes[0].after),[13750,27438]);
   assert.equal(refine([site],history,{overflowUnits:0},1).length,1);
 });
+
+test('diagnostic length is tested within the engineering envelope',()=>{
+  const trials=plan([pack('A')],48,1,[{id:'A',suggestedExtraMm:3111}]);
+  assert(trials.some(t=>t.changes.length===1&&t.changes[0].after===13111));
+});
+test('diagnosis uses complete rounds and pools episode lengths before sizing',()=>{
+  const fn=client.slice(client.indexOf('  function summarizeConveyorLoss('),client.indexOf('  function metric(result)'));
+  const summarize=new Function(fn+'return summarizeConveyorLoss')();
+  const row=(episodes,mm)=>({conveyorResults:[{ownerEquipmentId:'A',conveyorLoss:{backupSeconds:12,emptySeconds:0,backupEpisodes:episodes,emptyEpisodes:0,backupShortfallMm:mm,emptyShortfallMm:0}}]});
+  const sample=[row(1,300),row(3,100)];
+  assert.equal(summarize({batch:{rows:sample}})[0].suggestedExtraMm,100);
+  assert.equal(summarize({batch:{rows:[...sample,{}]}}),null);
+});

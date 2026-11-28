@@ -213,11 +213,27 @@ window.STScenarioExplorer=(function(){
   function compactComparison(entry){
     if(!entry)return {baseline:null,candidate:null,verified:false};
     var original=entry.originalVerification,independent=entry.independentCheck;
-    var pair=original?.baseline&&original?.candidate?original:independent?.baseline&&independent?.candidate?independent:entry;
-    var verified=pair===original&&original?.passed===true;
+    var pair=original?.baseline&&original?.candidate?original:independent?.baseline&&independent?.candidate?independent:entry.candidate?entry:entry.observedScenario||entry;
+    var verified=pair===original&&original?.passed===true&&entry.independentCheck?.passed!==false;
     return {baseline:pair.baseline||null,candidate:pair.candidate||null,verified,
       durationSeconds:pair.durationSeconds??pair.baseline?.durationSeconds,rounds:pair.rounds??pair.baseline?.roundMetrics?.length,
       unitOfFlow:pair.unitOfFlow||pair.baseline?.unitOfFlow||entry.unitOfFlow};
+  }
+  function observedOeePair(base,items){
+    if(!Number.isFinite(base?.oee)||!Number.isFinite(base.overflowUnits))return null;
+    const best=items.filter(item=>item.changes?.length&&Number.isFinite(item.result?.oee)&&item.result.oee>base.oee&&Number.isFinite(item.result.overflowUnits)&&item.result.overflowUnits<=base.overflowUnits+1e-6).sort((a,b)=>b.result.oee-a.result.oee)[0];
+    return best?{baseline:base,candidate:best.result,changes:best.changes}:null;
+  }
+  function observedOeeNotice(entry,es){
+    if(!entry)return '';
+    const stages=[[entry.originalVerification,es?'Simulación original':'Original run'],[entry.independentCheck,es?'Confirmación independiente':'Independent confirmation'],[entry.observedScenario,es?'Exploración preliminar':'Preliminary search']];
+    for(const [pair,label] of stages){
+      const before=pair?.baseline?.oee,after=pair?.candidate?.oee;
+      if(!Number.isFinite(before)||!Number.isFinite(after)||after<=before)continue;
+      const gain=after-before,delta=gain<0.001?'<0.001':('+'+Number(gain.toFixed(3)));
+      return label+' · OEE '+before.toFixed(3)+'% → '+after.toFixed(3)+'% ('+delta+' pp) · '+(es?'Mejora observada pendiente de validación.':'Observed gain pending validation.');
+    }
+    return '';
   }
   function compactDifference(before,after){
     if(!Number.isFinite(before)||!Number.isFinite(after))return {delta:null,percent:null};
@@ -439,6 +455,7 @@ window.STScenarioExplorer=(function(){
     }
     function compactTerminal(state){return ['NO_DEMONSTRATED_IMPROVEMENT','NO_PROMISING_CANDIDATE','SEARCH_BUDGET_REACHED','NO_ELIGIBLE_TARGETS','INFEASIBLE','CANCELLED','NOT_REPRODUCED'].includes(state);}
     function compactOutcomeNotice(entry){
+      const observed=observedOeeNotice(entry,document.documentElement.lang==='es');if(compactTerminal(entry.status)&&observed)return observed;
       var message=entry.status==='SEARCH_BUDGET_REACHED'?'Time limit reached. Preliminary evidence only; improvement not confirmed.':entry.status==='NO_PROMISING_CANDIDATE'?'No promising candidate in the short screening. Physical confirmation not performed.':entry.status==='NO_ELIGIBLE_TARGETS'?'No eligible intervention targets for this CAPEX category.':entry.status==='INFEASIBLE'?'No physically valid candidate.':entry.status==='CANCELLED'?'Search stopped. Improvement not confirmed.':entry.status==='NOT_REPRODUCED'?(entry.originalVerificationRequired&&entry.independentCheck?.passed===true?(entry.originalVerification?.status==='NO_ORIGINAL_HORIZON_IMPROVEMENT'?'Short-window gain did not improve the original run; baseline retained.':'Short-window gain confirmed; original-run verification incomplete.'):'Improvement did not reproduce; baseline retained.'):entry.status==='NO_DEMONSTRATED_IMPROVEMENT'?'No demonstrated improvement. Baseline retained.':'';
       var approximation=entry.candidate?.scenarioFidelity==='FLUID_SCREEN_V1'&&!entry.independentCheck?(document.documentElement.lang==='es'?' Motor simplificado: OEE aproximado, no físico.':' Screening Engine: approximate OEE, not a physical result.'):'';
       return message?configText(message)+approximation+((entry.status==='SEARCH_BUDGET_REACHED'||entry.status==='NO_PROMISING_CANDIDATE'||entry.status==='CANCELLED')&&entry.baseline?.durationSeconds>0?' · '+Number((entry.baseline.durationSeconds/60).toFixed(2))+' min × '+(entry.baseline.roundMetrics?.length||1)+' '+configText('rounds'):''):'';
@@ -1020,6 +1037,11 @@ window.STScenarioExplorer=(function(){
       if(project.compact){
         var tr=value=>window.STLanguage?.translate(value)||value,pair=compactComparison(entry),labels=STFlowUnits.labels(pair.unitOfFlow||source.unitOfFlow);
         if(historical){var warning=el('p',historical.message,'scenario-history-notice');warning.setAttribute('role','alert');resultsBody.append(warning);}
+        const es=document.documentElement.lang==='es',original=entry?.originalVerification,independent=entry?.independentCheck;
+        const hasOriginal=!!(original?.baseline&&original?.candidate),hasIndependent=!!(independent?.baseline&&independent?.candidate);
+        const phase=hasOriginal?(es?'Simulación original vs. candidato':'Original run vs. candidate'):hasIndependent?(es?'Confirmación independiente':'Independent confirmation'):(es?'Exploración preliminar':'Preliminary search');
+        if(pair.candidate)resultsBody.append(el('h3',phase+(Number.isFinite(pair.durationSeconds)?' · '+(pair.durationSeconds/60)+' min':'')+(pair.rounds?' × '+pair.rounds:'')));
+        if(!entry?.candidate&&entry?.observedScenario)changes=entry.observedScenario.changes;
         var comparisonRows=compactPerformanceRows(pair,labels.rate,labels.count);
         // Only retained/evaluated inputs, never speculative untested proposals.
         var inputRows=compactInputRows(entry,Array.isArray(changes)?changes:[],source.equipment);
@@ -1027,6 +1049,11 @@ window.STScenarioExplorer=(function(){
         else resultsBody.append(el('p',tr('No evaluated scenario available.')));
         if(!inputRows.length&&comparisonRows.length)resultsBody.append(el('p',tr('No retained input changes.'),'scenario-baseline-note'));
         if(entry&&entry!==latest&&!historical){var previousNote=el('p',tr('Previous analysis. Recalculate before creating a scenario.'),'scenario-history-notice');previousNote.setAttribute('role','status');resultsBody.append(previousNote);}
+        if(hasOriginal&&hasIndependent){
+          const title=(es?'Confirmación independiente':'Independent confirmation')+' · '+independent.durationSeconds/60+' min × '+independent.rounds;
+          resultsBody.append(el('h3',title));
+          appendCompactComparison(resultsBody,compactPerformanceRows(independent,labels.rate,labels.count),title);
+        }
         compactResultStatus(resultsBody,pair,entry,!!historical||!!(entry&&entry!==latest));
         resultsDialog.showModal();return;
       }
@@ -1143,17 +1170,17 @@ window.STScenarioExplorer=(function(){
       var unit=displayed.unitOfFlow||displayed.candidate?.unitOfFlow||entry.unitOfFlow||(historical?'units':source.unitOfFlow);
       if(entry.baseline&&entry.candidate){var simple=el('div','','scenario-basic-metrics');
         [['OEE','oee','%'],['Throughput','throughput',' '+STFlowUnits.labels(unit).rate]].forEach(function(spec){
-          var metric=el('div','','scenario-basic-metric'),base=displayed.baseline[spec[1]],value=unconfirmed?NaN:displayed.candidate[spec[1]],delta=value-base;
+          var metric=el('div','','scenario-basic-metric'),base=displayed.baseline[spec[1]],value=displayed.candidate[spec[1]],delta=value-base;
           metric.append(el('span',tr(spec[0])),quantity(Number.isFinite(value)?value.toFixed(2):'—',Number.isFinite(value)?spec[2]:''));
           var change=el('span',Number.isFinite(delta)?(spec[1]==='oee'?'Δ OEE: ':'')+(delta>0?'+':'')+delta.toFixed(2)+(spec[1]==='oee'?' pp':' '+STFlowUnits.labels(unit).rate)+' vs. base':'—','scenario-basic-change');change.dataset.direction=delta>0?'up':delta<0?'down':'same';metric.append(change);simple.append(metric);
-        });metrics.append(simple);metrics.append(el('p',(historical?tr('Historical')+' · ':'')+(unconfirmed?tr('No confirmed improvement.')+' ':tr(projected?'Estimated from short-window gain — verifying original run':provisional?'Provisional estimate':original?.passed?'Verified on original run':'Confirmed')+' · ')+tr('Base')+': '+displayed.baseline.oee.toFixed(2)+'% OEE'+(Number.isFinite(displayed.durationSeconds??displayed.baseline?.durationSeconds)?' · '+((displayed.durationSeconds??displayed.baseline.durationSeconds)/60)+' min × '+(displayed.rounds??displayed.baseline?.roundMetrics?.length??1)+' '+tr('rounds')+' · '+tr('matching seeds'):''),'scenario-baseline-note'));if(originalRequired&&shortCheck?.passed===true&&original?.candidate){metrics.append(el('p','Short-window paired gain: '+(shortCheck.delta.oeePercentagePoints>=0?'+':'')+shortCheck.delta.oeePercentagePoints.toFixed(2)+' pp · '+(shortCheck.delta.throughputPerMinute>=0?'+':'')+shortCheck.delta.throughputPerMinute.toFixed(2)+' '+STFlowUnits.labels(unit).rate,'scenario-baseline-note'));}var badge=host.querySelector('.analysis-capex');if(badge&&primaryTier==='HIGH'&&project.searchScope!=='ALL')badge.textContent='High CAPEX';
+        });metrics.append(simple);metrics.append(el('p',(historical?tr('Historical')+' · ':'')+(unconfirmed?tr('No confirmed improvement.')+' ':tr(projected?'Estimated from short-window gain — verifying original run':provisional?'Provisional estimate':original?.passed?'Verified on original run':'Confirmed')+' · ')+tr('Base')+': '+displayed.baseline.oee.toFixed(2)+'% OEE'+(Number.isFinite(displayed.durationSeconds??displayed.baseline?.durationSeconds)?' · '+((displayed.durationSeconds??displayed.baseline.durationSeconds)/60)+' min × '+(displayed.rounds??displayed.baseline?.roundMetrics?.length??1)+' '+tr('rounds')+' · '+tr('matching seeds'):''),'scenario-baseline-note'));if(originalRequired&&shortCheck?.delta&&original?.candidate){metrics.append(el('p','Short-window paired gain: '+(shortCheck.delta.oeePercentagePoints>=0?'+':'')+shortCheck.delta.oeePercentagePoints.toFixed(2)+' pp · '+(shortCheck.delta.throughputPerMinute>=0?'+':'')+shortCheck.delta.throughputPerMinute.toFixed(2)+' '+STFlowUnits.labels(unit).rate,'scenario-baseline-note'));}var badge=host.querySelector('.analysis-capex');if(badge&&primaryTier==='HIGH'&&project.searchScope!=='ALL')badge.textContent='High CAPEX';
       }
 
       if(project.compact&&compactTerminal(entry.status)&&!entry.candidate&&entry.baseline){
-        var retained=el('div','','scenario-basic-metrics');
+        var retained=el('div','','scenario-basic-metrics'),observed=entry.observedScenario;
         [['OEE','oee','%'],['Throughput','throughput',' '+STFlowUnits.labels(unit).rate]].forEach(function(spec){
-          var item=el('div','','scenario-basic-metric'),value=entry.baseline.scenarioFidelity==='FLUID_SCREEN_V1'?NaN:entry.baseline[spec[1]];
-          item.append(el('span',tr(spec[0])),quantity(Number.isFinite(value)?value.toFixed(2):'—',Number.isFinite(value)?spec[2]:''),el('span',tr(entry.screeningOnly?'Screening baseline':'Baseline retained'),'scenario-basic-change'));retained.append(item);
+          var item=el('div','','scenario-basic-metric'),value=observed?observed.candidate[spec[1]]:entry.baseline.scenarioFidelity==='FLUID_SCREEN_V1'?NaN:entry.baseline[spec[1]];
+          item.append(el('span',tr(spec[0])),quantity(Number.isFinite(value)?value.toFixed(2):'—',Number.isFinite(value)?spec[2]:''),el('span',(observed?(document.documentElement.lang==='es'?'Candidato observado':'Observed candidate'):tr(entry.screeningOnly?'Screening baseline':'Baseline retained')),'scenario-basic-change'));retained.append(item);
         });
         metrics.append(retained);
       }
@@ -1405,6 +1432,7 @@ window.STScenarioExplorer=(function(){
             evidence.doeSkippedReason=finishRequested?'DOE skipped at user request.':'Insufficient distinct, physically valid individual levels.';
             for(const row of ofat.observations)if(row.result)finalistPool.set(keyOf(row.changes),{changes:row.changes,result:row.result});
           }
+          evidence.observedScenario=observedOeePair(baseline,[...finalistPool.values()]);
           const winning=bestOf([...finalistPool.values()],baseline);
           best=winning?.result||baseline;bestChanges=winning?.changes||[];
           // Preserve only comparable, non-worsening-overflow candidates. The
@@ -1434,7 +1462,8 @@ window.STScenarioExplorer=(function(){
           if(bestChanges.length&&!finalists.some(item=>keyOf(item.changes)===keyOf(bestChanges)))finalists.unshift({changes:bestChanges,result:best});
           [changes,previousEvaluation?.sourceSignature===sourceSignature?previousEvaluation.evaluatedChanges:null].filter(Boolean).forEach(proposal=>{var item=finalistPool.get(keyOf(proposal));if(item&&!finalists.some(f=>keyOf(f.changes)===keyOf(proposal)))finalists.push(item);});
           evidence.screening={baseline:baseline,candidate:best,run:Object.assign({},previewRun)};
-          function stopAfterScreen(selection,screenBase,phase){
+          function stopAfterScreen(selection,screenBase,phase,items){
+            evidence.observedScenario=observedOeePair(screenBase,items)||evidence.observedScenario;
             var message=selection.outcome==='NO_FEASIBLE_CANDIDATE'?'No physically valid candidate.':'No promising candidate in the short screening. Physical confirmation not performed.';
             status.textContent=message;status.dataset.state='rejected';
             record(selection.outcome==='NO_FEASIBLE_CANDIDATE'?'INFEASIBLE':'NO_PROMISING_CANDIDATE',Object.assign({},evidence,{baseline:screenBase,candidate:null,evaluatedChanges:[],independentCheck:null,delta:null,screeningOnly:true,screeningPhase:phase}));
@@ -1444,7 +1473,7 @@ window.STScenarioExplorer=(function(){
             var firstPromotion=STScenarioSearch.progressiveFinalists(eligible,baseline,config(source),source.equipment,limits.finalists);
             evidence.phaseAudit.progressiveSelection=Object.assign({},firstPromotion,{selected:firstPromotion.selected.map(item=>({changes:item.changes,throughput:item.result.throughput,oee:item.result.oee}))});
             finalists=firstPromotion.selected;
-            if(!finalists.length){stopAfterScreen(firstPromotion,baseline,'EXPLORATION');return;}
+            if(!finalists.length){stopAfterScreen(firstPromotion,baseline,'EXPLORATION',eligible);return;}
           }
           var rankingPlan=STScenarioSearch.rankingPlan(config(source),depth,finalists.length,Object.assign({},limits,{searchSettings:searchSettings,equipment:source.equipment})),protectedCount=finalists.filter(item=>item.changes.some(c=>c.path.startsWith('noiseProfile.reliability.'))).length;
           if(!automaticBasic&&rankingPlan.staged&&protectedCount>=finalists.length){rankingPlan.staged=false;rankingPlan.reason='RELIABILITY_TARGETS_REQUIRE_FULL_HORIZON';rankingPlan.fullHorizonFinalists=finalists.length;}
@@ -1459,7 +1488,7 @@ window.STScenarioExplorer=(function(){
               var promotion=STScenarioSearch.progressiveFinalists(screened.filter(item=>Number.isFinite(item.result.overflowUnits)&&item.result.overflowUnits<=finalistScreenBase.overflowUnits+1e-6),finalistScreenBase,config(source),source.equipment,2);
               finalists=promotion.selected;
               evidence.phaseAudit.intermediatePromotion=Object.assign({},promotion,{selected:promotion.selected.map(item=>({changes:item.changes,throughput:item.result.throughput,oee:item.result.oee}))});
-              if(!finalists.length){stopAfterScreen(promotion,finalistScreenBase,'INTERMEDIATE');return;}
+              if(!finalists.length){stopAfterScreen(promotion,finalistScreenBase,'INTERMEDIATE',screened);return;}
             }else finalists=STScenarioSearch.selectFinalists(screened,finalistScreenBase,rankingPlan.fullHorizonFinalists);
             evidence.phaseAudit.finalistScreening={policy:rankingPlan.policy,run:Object.assign({},previewRun),baseline:finalistScreenBase,observations:screened,selected:finalists.length,omitted:screened.length-finalists.length,protectedReliabilityCandidates:protectedCount,interpretation:rankingPlan.interpretation};
           }
@@ -1470,6 +1499,7 @@ window.STScenarioExplorer=(function(){
           if(reviewBest&&(!bestChanges.length||Number(best.overflowUnits>1e-6)===Number(reviewBest.overflowUnits>1e-6)&&reviewBest.throughput>best.throughput)){if(bestChanges.length)evidence.safeAlternative={candidate:best,changes:bestChanges};best=reviewBest;bestChanges=reviewChanges;}
         }
         evidence.baseline=baseline;evidence.evaluatedChanges=bestChanges;evidence.candidate=best;
+        var rankingBaseForObservation=baseline;
         if(best)evidence.delta={oeePercentagePoints:best.oee-baseline.oee,throughputPerMinute:best.throughput-baseline.throughput};
         if(!best){record('INFEASIBLE',evidence);status.textContent='No physically valid candidate. Review the selected values and limits.';status.dataset.state='rejected';return;}
         var text=(evidence.doeSkippedReason?evidence.doeSkippedReason+' ':'')+(all?'Complete: '+(finishRequested?'search finished early ('+evidence.stopReason+') · ':'')+done+' candidates checked, '+invalid+' infeasible. ':'')+show(baseline,best);
@@ -1480,6 +1510,7 @@ window.STScenarioExplorer=(function(){
         if(!bestChanges.length||!improves(baseline,best)){
           var tested=(evidence.phaseAudit.ranking?.observations||[]).slice().sort((a,b)=>b.result.throughput-a.result.throughput)[0];
           status.textContent='No tested configuration improved the matched comparison baseline ('+baseline.oee.toFixed(2)+'% OEE). Baseline retained; no better scenario is recommended.';
+          evidence.observedScenario=observedOeePair(rankingBaseForObservation,evidence.phaseAudit.ranking?.observations||[])||evidence.observedScenario;
           if(tested)status.textContent+=' Best tested finalist: '+tested.result.oee.toFixed(2)+'% OEE.';
           status.dataset.state='rejected';
           record('NO_DEMONSTRATED_IMPROVEMENT',Object.assign({},evidence,{candidate:null,bestTested:tested?.result||null,bestTestedChanges:tested?.changes||[],evaluatedChanges:[],delta:null}));return;
@@ -1511,7 +1542,7 @@ window.STScenarioExplorer=(function(){
         evidence.phaseAudit.confirmation={seed:evidence.independentCheck.seed,rounds:previewRun.rounds,durationSeconds:previewRun.durationSeconds,passed:validated};evidence.warnings=warnings;
         if(automaticBasic){
           evidence.originalVerificationRequired=true;
-          if(validated){
+          if(validated||validation.oee>validationBase.oee){
             var originalPlan=STScenarioSearch.originalPlan(source);
             if(originalPlan.ready){
               // Final verification is intentionally outside the exploratory
@@ -1523,12 +1554,13 @@ window.STScenarioExplorer=(function(){
               warnings=Array.from(new Map(warnings.concat(originalCandidate.warnings||[]).map(w=>[w.equipmentId+':'+w.rule,w])).values());
             }else evidence.originalVerification=STScenarioSearch.verifyOriginal(source,null,bestChanges);
             evidence.phaseAudit.originalVerification={status:evidence.originalVerification.status,run:evidence.originalVerification.run,passed:evidence.originalVerification.passed,reason:evidence.originalVerification.reason};
-            validated=evidence.originalVerification.passed===true&&Number.isFinite(evidence.originalVerification.candidate?.overflowUnits)&&Number.isFinite(evidence.originalVerification.baseline?.overflowUnits)&&evidence.originalVerification.candidate.overflowUnits<=evidence.originalVerification.baseline.overflowUnits+1e-6;
-            if(!validated&&evidence.originalVerification.passed){evidence.originalVerification.passed=false;evidence.originalVerification.status='OVERFLOW_REGRESSION';evidence.originalVerification.reason='ORIGINAL_OVERFLOW_INCREASED';}
+            const originalAcceptable=evidence.originalVerification.passed===true&&Number.isFinite(evidence.originalVerification.candidate?.overflowUnits)&&Number.isFinite(evidence.originalVerification.baseline?.overflowUnits)&&evidence.originalVerification.candidate.overflowUnits<=evidence.originalVerification.baseline.overflowUnits+1e-6;
+            validated=validated&&originalAcceptable;
+            if(!originalAcceptable&&evidence.originalVerification.passed){evidence.originalVerification.passed=false;evidence.originalVerification.status='OVERFLOW_REGRESSION';evidence.originalVerification.reason='ORIGINAL_OVERFLOW_INCREASED';}
           }
         }
         evidence.warnings=warnings;record(!validated?'NOT_REPRODUCED':warnings.length?'ENGINEERING_REVIEW_REQUIRED':'IMPROVEMENT_REPRODUCED',evidence);
-        status.textContent=validated?'':automaticBasic&&evidence.independentCheck?.passed===true?compactOutcomeNotice({status:'NOT_REPRODUCED',...evidence}):'Improvement did not reproduce; baseline retained.';
+        status.textContent=validated?'':compactOutcomeNotice({...evidence,status:'NOT_REPRODUCED'});
         status.dataset.state=validated&&!warnings.length?'improved':'review';
         renderWarnings(warnings,true,bestChanges,evidence);
         // Acknowledged trade-offs remain review scenarios, not approved recommendations.

@@ -3192,11 +3192,18 @@ function scenarioControlDiagnostics(result,equipment=[]){
     };
     const primePath=Number.isFinite(geometry?.accumulation?.primeSensorPositionMm)?'processData.accumulation.primeSensorPositionMm':'processData.geometry.lpPrimeMm';
     add('ZERO','PRIME',primePath,['earlyEmpty','primeWait'],'Test the restart reserve at the prime sensor.','Probar la reserva de arranque ajustando la posición del prime.');
-    add('ZERO','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',['stopOverflow'],'Test the stopping reserve at the backup sensor.','Probar la reserva de paro ajustando la posición del backup.');
+    const pulseBlocking=zone.pulseConflict&&zone.observedValues.blocked>0;
+    const backupEvidence=pulseBlocking?['stopOverflow','pulse','blocked']:['stopOverflow'];
+    add('ZERO','BACKUP_DELAY','processData.accumulation.blockedTimeDelaySeconds',['pulse'],'Test the backup delay against the normal package passage time.','Probar el retardo de bloqueo frente al tiempo de paso normal del producto.');
+    add('ZERO','CLEAR_DELAY','processData.accumulation.clearTimeDelaySeconds',['reblock'],'Test the release delay after repeated reblocking.','Probar el retardo de liberación después de rebloqueos.');
+    const belt=geometry?.accumulation;
+    const speedPath=belt?.speedMode==='MANUAL'&&belt.conveyorSpeedMmPerSecond>0?'conveyorSpeedMmPerSecond':belt?.speedMode!=='DYNAMIC'&&(belt?.conveyorSpeedFactorPercent??geometry?.speedAndSensors?.conveyorSpeedFactorVsDischargeVelocityPercent)>0?'conveyorSpeedFactorPercent':null;
+    if(speedPath)add('ZERO','SPEED','processData.accumulation.'+speedPath,['starts'],'Test the installed conveyor speed against repeated downstream starts.','Probar la velocidad del conveyor instalado por arranques repetidos aguas abajo.');
+    add('ZERO','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test the stopping reserve at the backup sensor.','Probar la reserva de paro ajustando la posición del backup.');
     // Blocking alone also occurs at the sensor threshold with room left.
     if(zone.observedValues.starved>0||zone.observedValues.full>0&&zone.observedValues.blocked>0){
       add('MEDIUM','LENGTH','processData.geometry.lactMm',['full','starved','blocked'],'Test usable length where reserve ran out or a full zone also showed blocking.','Probar longitud útil donde se agotó la reserva o hubo saturación y bloqueo.');
-      add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',['stopOverflow'],'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
+      add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
     }
   }
   return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
@@ -3319,7 +3326,7 @@ function planZeroFlowOFAT(simulation,{limit=30,levelScale=1,recommendations}={})
       const before=zeroFlowRead(e,path),rule=SCENARIO_FIELDS[path],values=[...new Set(levels.filter(Number.isFinite).map(zeroFlowRound))].filter(v=>v!==before&&v!==baselineEffective&&v>=rule[0]&&v<=rule[1]);
       const candidates=[];
       // Put the physically indicated direction first when the budget is tight.
-      if((kind==='CLEAR_DELAY'&&z?.signals?.some(s=>s.field==='reblock'))||(kind==='BACKUP_POSITION'&&z?.signals?.some(s=>s.field==='stopOverflow'))){
+      if((kind==='CLEAR_DELAY'&&z?.signals?.some(s=>s.field==='reblock'))||(kind==='BACKUP_POSITION'&&(z?.pulseConflict||z?.signals?.some(s=>s.field==='stopOverflow'))||kind==='BACKUP_DELAY'&&z?.pulseConflict||kind==='SPEED'&&down?.repeatedStarts)){
         values.sort((x,y)=>Number(y>baselineEffective)-Number(x>baselineEffective));
       }
       for(const after of values){

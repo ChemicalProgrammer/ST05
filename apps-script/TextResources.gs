@@ -311,7 +311,7 @@ var ST_TEXT_RESOURCES = {
   "assistant.history_omitted": " Older messages omitted: ",
   "assistant.rejected_proposals": "Some proposed changes did not pass the model checks and cannot be applied. Request a revised proposal.",
   "assistant.answer_shortened": "Answer shortened for conversation storage.",
-  "auth.restoring": "Connecting to your workspace…",
+  "auth.restoring": "Connecting to Case Gallery…",
   "client.preparing_workspace": "Preparing your workspace…",
   "client.signed_out_of_flow_pilot_your_google_account_remains_signed_in": "Signed out of SimuLine. Your account remains signed in.",
   "client.loading_console": "Loading console…",

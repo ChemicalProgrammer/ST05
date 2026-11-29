@@ -122,6 +122,60 @@ window.STSettings = (function() {
     }
     return {...header(),rounds};
   }
+  function observationResultReady(simulation){
+    const result=simulation?.results;
+    if(!result?.summary||result.provisional||result.replicationStatus?.state!=='COMPLETE')return false;
+    const rows=result.batch?.rows,expected=result.replicationStatus.rounds??result.batch?.rounds??result.rounds??1;
+    return (rows?.length?rows.length===expected:expected===1)&&hasConveyorObservations(simulation);
+  }
+  function syncObservationButton(id,simulation,available){
+    const button=el(id);
+    if(!button)return;
+    const visible=available&&observationResultReady(simulation);
+    button.hidden=!visible;
+    button.classList.toggle('hidden',!visible);
+    const label=document.documentElement.lang==='es'?'Ver observaciones':'View observations';
+    button.title=label;button.setAttribute('aria-label',label);
+    button.onclick=visible?()=>showConveyorObservations(simulation):null;
+    const dialog=el('conveyor-observations-dialog');
+    if(dialog?.open&&dialog.dataset.trigger===id&&(!visible||dialog.dataset.owner!==simulation?.id))dialog.close();
+    function showConveyorObservations(sim){
+      if(!observationResultReady(sim)||button.hidden)return;
+      renderConveyorDialog(dialog,conveyorObservationExport(sim,activeCase()),id);
+    }
+  }
+  function renderConveyorDialog(dialog,data,trigger){
+    const es=document.documentElement.lang==='es',tr=(en,sp)=>es?sp:en;
+    const make=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
+    const fmt=n=>Number.isFinite(n)?n.toLocaleString(es?'es-MX':'en-US',{maximumFractionDigits:2}):'—';
+    const title=dialog.querySelector('h2'),body=dialog.querySelector('.dialog-body'),close=dialog.querySelector('button');
+    title.textContent=tr('Conveyor observations','Observaciones de conveyors');
+    close.textContent=tr('Done','Listo');close.onclick=()=>dialog.close();
+    const select=make('select'),label=make('label',tr('Round ','Ronda ')),content=make('div');
+    for(const [i,round] of data.rounds.entries()){
+      const option=make('option',tr('Round ','Ronda ')+(round.round??i+1)+' · '+tr('Seed ','Semilla ')+round.seed);
+      option.value=String(i);select.append(option);
+    }
+    label.append(select);body.replaceChildren(make('p',data.simulationName),label,content);
+    function draw(){
+      const row=data.rounds[Number(select.value)||0];content.replaceChildren();
+      if(!row.conveyors.length){content.append(make('p',tr('No observations for this round.','Sin observaciones para esta ronda.')));return;}
+      content.append(make('p',tr('Simulated duration','Duración simulada')+' · '+fmt(row.durationSeconds/60)+' min'));
+      for(const zone of row.conveyors){
+        const o=zone.observation,section=make('section'),table=make('table'),thead=table.createTHead().insertRow(),tbody=table.createTBody();
+        for(const text of [tr('Episode','Episodio'),tr('Count','Cantidad'),tr('Total (min)','Total (min)'),tr('Longest (s)','Mayor (s)')])thead.append(make('th',text));
+        for(const [field,name] of [['backupStop',tr('Blocked with backup','Bloqueo con backup')],['emptyFeed',tr('Starved with empty conveyor','Sin alimentación con conveyor vacío')],['full',tr('Conveyor full','Conveyor lleno')]]){
+          const event=o[field],r=tbody.insertRow();
+          for(const value of [name,fmt(event?.count),fmt(event?.totalSeconds/60),fmt(event?.maxSeconds)])r.insertCell().textContent=value;
+        }
+        section.append(make('h3',zone.name||zone.equipmentId),table,
+          make('p',tr('Reblocked before one unit','Rebloqueos antes de producir una unidad')+': '+fmt(o.reblockedBeforeOneUnit)+' · '+tr('Empty within 5 s of flow after prime','Vacío en los primeros 5 s de flujo tras prime')+': '+fmt(o.emptyWithinFiveSecondsOfFlow)));
+        const detail=make('details');detail.append(make('summary',tr('Full observation record','Registro completo de observaciones')),make('pre',JSON.stringify(o,null,2)));section.append(detail);content.append(section);
+      }
+    }
+    select.onchange=draw;draw();dialog.dataset.owner=data.simulationId;dialog.dataset.trigger=trigger;
+    if(!dialog.open)dialog.showModal();
+  }
   function downloadConveyorObservations(simulation,record){
     const data=conveyorObservationExport(simulation,record);
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
@@ -472,7 +526,7 @@ window.STSettings = (function() {
   }
   function configureGemini(config){if(!sending&&version===savedVersion){renderModels(config.model||'gemini-2.5-flash');var generation=config.generation||{};el('gemini-temperature').value=generation.temperature??'';el('gemini-response-mode').value=generation.responseMode||'DEFAULT';el('gemini-max-output').value=String(generation.maxOutputTokens||8192);el('gemini-display-mode').value=generation.displayMode||'PROGRESSIVE';if(Array.isArray(config.prompts)){promptDefinitions=config.prompts;renderPrompts(config.promptOverrides||{});}}var changedKey=hasKey!==Boolean(config.configured);hasKey=Boolean(config.configured);if(changedKey)invalidateModels();keyStatus();}
   function setKeyConfigured(value){var changed=hasKey!==Boolean(value);hasKey=Boolean(value);if(changed)invalidateModels();keyStatus();}
-  return {connectModels:function(fn){readModels=fn;},clearDraft:clearDraft,connectReset:function(fn){resetApp=fn;},connectSimulation:function(provider,changed,locked){simulationProvider=provider;engineChanged=changed;engineLocked=locked;},applyCaseCharts:applyCaseCharts,syncMode:syncMode,connectCase:function(provider,changed){caseProvider=provider;caseChanged=changed;},init:init,open:open,close:close,configureGemini:configureGemini,setKeyConfigured:setKeyConfigured,connect:function(fn){save=fn;},connectInterfaceMode:function(fn){applyMode=fn;},connectCalendar:function(fn){calendarChanged=fn;},connectCaseFlush:function(fn){flushCase=fn;},connectRemoval:function(fn){removeKey=fn;},flush:flush,pending:function(){return sending||version>savedVersion;},error:function(error){failure=true;var message=typeof error==='string'?error:error.message;el('settings-error').textContent=message;STErrors.capture('settings-error',error);refresh();}};
+  return {syncObservationButton:syncObservationButton,connectModels:function(fn){readModels=fn;},clearDraft:clearDraft,connectReset:function(fn){resetApp=fn;},connectSimulation:function(provider,changed,locked){simulationProvider=provider;engineChanged=changed;engineLocked=locked;},applyCaseCharts:applyCaseCharts,syncMode:syncMode,connectCase:function(provider,changed){caseProvider=provider;caseChanged=changed;},init:init,open:open,close:close,configureGemini:configureGemini,setKeyConfigured:setKeyConfigured,connect:function(fn){save=fn;},connectInterfaceMode:function(fn){applyMode=fn;},connectCalendar:function(fn){calendarChanged=fn;},connectCaseFlush:function(fn){flushCase=fn;},connectRemoval:function(fn){removeKey=fn;},flush:flush,pending:function(){return sending||version>savedVersion;},error:function(error){failure=true;var message=typeof error==='string'?error:error.message;el('settings-error').textContent=message;STErrors.capture('settings-error',error);refresh();}};
 })();
 </script>
 

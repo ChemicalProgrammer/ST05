@@ -453,6 +453,7 @@
       document.querySelectorAll('[data-control]').forEach(function(button){button.disabled=document.getElementById(button.dataset.control).disabled;});
       var playButton=document.getElementById('play-simulation');
       var hasResult=Boolean(state.run.result);
+      window.STSettings?.syncObservationButton?.('playback-view-observations',activePersistentSimulation(),hasResult&&!numericalLocked);
       var needsCalculation=!hasResult||numericalRestartRequiresCalculation();
       playButton.disabled=twoDRunning||(needsCalculation
         ?locked||!isRunReady()

@@ -308,12 +308,39 @@ function createDemoCase() {
       });
     }
 
-async function openCase(caseId, initialView) {
+function showArchivedCase(record){
+      const es=document.documentElement.lang==='es',dialog=document.createElement('dialog');
+      dialog.className='archive-preview';dialog.setAttribute('aria-labelledby','archive-preview-name');
+      const title=document.createElement('h2');title.id='archive-preview-name';title.textContent=record.name;
+      const note=document.createElement('p');
+      note.textContent=es?'Caso archivado de solo lectura. Desarchívalo en la galería para editarlo.':'Archived case · Read only. Unarchive it in the gallery to edit it.';
+      const close=document.createElement('button');close.type='button';close.textContent=es?'Cerrar':'Close';close.onclick=()=>dialog.close();
+      dialog.append(title,note);
+      function section(parent,label,value){
+        const details=document.createElement('details'),summary=document.createElement('summary');
+        summary.textContent=label;details.append(summary);parent.append(details);
+        details.addEventListener('toggle',()=>{
+          if(!details.open||details.childElementCount>1)return;
+          const pre=document.createElement('pre');pre.textContent=JSON.stringify(value,null,2);details.append(pre);
+        });
+      }
+      for(const [key,label] of [['equipment',es?'Equipos':'Equipment'],['simulations',es?'Simulaciones':'Simulations']]){
+        const heading=document.createElement('h3');heading.textContent=label;dialog.append(heading);
+        for(const item of record[key]||[])section(dialog,item.name||item.id,item);
+      }
+      const {equipment,simulations,...metadata}=record;
+      section(dialog,es?'Datos del caso':'Case details',metadata);
+      dialog.append(close);document.body.append(dialog);
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();
+    }
+
+    async function openCase(caseId, initialView) {
       try{if(!await leaveCase())return;}catch(error){showError(error);return;}
       var sequence = ++state.openSequence;
       callServer('getCase', [caseId,state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL'], function(response) {
         if(sequence !== state.openSequence) return;
         if (!response.ok) return showError(response.error);
+        if(response.data.archived){showArchivedCase(response.data);return;}
         cancelRoundSession();stopPlaybackTimer();
         var preference=null;
         try{preference=JSON.parse(STPreferences.read(caseViewKey(caseId)));}catch(ignore){}
@@ -716,7 +743,7 @@ async function openCase(caseId, initialView) {
         }
         var restoreFocus=document.activeElement===button;
         renderCases(session.cases);
-        if(restoreFocus&&!state.activeCase)document.getElementById('case-filter')?.focus();
+        if(restoreFocus&&!state.activeCase)document.querySelector('.gallery-menu[data-select="case-filter"] summary')?.focus();
         setStatus(summary.archived?__ST_TEXT__('casegallery.archived_message'):__ST_TEXT__('casegallery.unarchived_message'));
       },function(){
         if(archivingCases.get(caseId)!==token)return;

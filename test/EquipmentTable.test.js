@@ -524,6 +524,14 @@ test('Basic puts plant limits last and separates each bound from the parameter n
   const titles=h.host.querySelectorAll('th[data-limit-pair="plant-lactMm"]');
   assert.equal(titles.length,1);assert.equal(titles[0].colSpan,2);
   assert.equal(titles[0].textContent,'Installed length');
+  const maxHandle=h.host.querySelector('th[data-column="plant-lactMm-max"] .equipment-table-resize');
+  const width=()=>Number(maxHandle.getAttribute('aria-valuenow'));
+  for(const segment of [titles[0], h.cell('Belt','plant-lactMm-max')]){
+    const start=width(),edge=segment.querySelector('.equipment-table-resize');
+    edge.dispatchEvent(new h.w.MouseEvent('pointerdown',{button:0,clientX:100,bubbles:true}));
+    h.w.dispatchEvent(new h.w.MouseEvent('pointerup',{clientX:120,bubbles:true}));
+    assert.equal(width(),start+20);
+  }
   for(const [side,label] of [['min','Min mm'],['max','Max mm']]){
     assert.ok(h.host.querySelector('th[data-column="plant-lactMm-'+side+'"] .equipment-table-resize'));
     assert.equal(h.host.querySelector('[data-unit-for="plant-lactMm-'+side+'"]').textContent,label);

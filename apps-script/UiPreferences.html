@@ -71,7 +71,7 @@ window.STPreferences = (function() {
   function storedColors(){return {accent:colorId(read('accent'))||defaultColor('accent'),secondaryAccent:colorId(read('secondaryAccent'))||defaultColor('secondaryAccent')};}
   var generalColors=storedColors();
   function savedCaseColors(record){
-    var palette=record?.metadata?.caseAppearance;
+    var palette=record?.metadata?.caseAppearance??record?.caseAppearance;
     var accent=colorId(palette?.accent),secondaryAccent=colorId(palette?.secondaryAccent);
     return accent&&secondaryAccent?{accent:accent,secondaryAccent:secondaryAccent}:null;
   }
@@ -95,6 +95,10 @@ window.STPreferences = (function() {
     var record=caseProvider?.();
     caseColorsOwner=separateCaseColors&&record?record.id:null;
     caseColors=caseColorsOwner?(savedCaseColors(record)||{...generalColors}):null;
+    if(caseColors&&!colorsEqual(caseColors,generalColors)){
+      generalColors={...caseColors};
+      write('accent',generalColors.accent);write('secondaryAccent',generalColors.secondaryAccent);
+    }
     syncSeparateColorsCheckbox();renderColors();
   }
   function caseColorsNeedSave(){
@@ -117,9 +121,8 @@ window.STPreferences = (function() {
     var before=currentColors(),saved=true;
     if(caseColorActive()){
       caseColorsOwner=caseProvider().id;caseColors={...before,[name]:value};
-    }else{
-      generalColors={...generalColors,[name]:value};saved=write(name,value);
     }
+    generalColors={...before,[name]:value};saved=write(name,value);
     renderColors();
     if(caseColorActive()&&!colorsEqual(before,currentColors()))caseColorsChanged?.();
     return saved;
@@ -216,7 +219,7 @@ window.STPreferences = (function() {
     setTheme(theme);renderColors();syncSeparateColorsCheckbox();
     window.STLanguage?.setLanguage('en');
   }
-  return {reset:reset,caseOptions:caseOptions,setCaseOptions:setCaseOptions,initializeCaseOptions:initializeCaseOptions, connectCase:function(provider,changed,colorsChanged){caseProvider=provider;caseChanged=changed;caseColorsChanged=colorsChanged||changed;},read: read, write: write, setTheme: setTheme,setAccent:setAccent,setSecondaryAccent:setSecondaryAccent,currentColors:currentColors,separateCaseColors:function(){return separateCaseColors;},setSeparateCaseColors:setSeparateCaseColors,loadCaseColors:loadCaseColors,captureCaseColors:captureCaseColors,caseColorsNeedSave:caseColorsNeedSave,automaticThemeAt:automaticThemeAt,setFontScale:setFontScale,applyFontScale:applyFontScale, applyPalette:applyPalette,resolveInterfaceMode:resolveInterfaceMode };
+  return {reset:reset,caseOptions:caseOptions,setCaseOptions:setCaseOptions,initializeCaseOptions:initializeCaseOptions, connectCase:function(provider,changed,colorsChanged){caseProvider=provider;caseChanged=changed;caseColorsChanged=colorsChanged||changed;},read: read, write: write, setTheme: setTheme,setAccent:setAccent,setSecondaryAccent:setSecondaryAccent,currentColors:currentColors,savedCaseColors:savedCaseColors,separateCaseColors:function(){return separateCaseColors;},setSeparateCaseColors:setSeparateCaseColors,loadCaseColors:loadCaseColors,captureCaseColors:captureCaseColors,caseColorsNeedSave:caseColorsNeedSave,automaticThemeAt:automaticThemeAt,setFontScale:setFontScale,applyFontScale:applyFontScale, applyPalette:applyPalette,resolveInterfaceMode:resolveInterfaceMode };
 })();
 </script>
 

@@ -25,6 +25,7 @@ function preferences(hour, minute = 0, savedTheme) {
   });
   context.window=context;vm.createContext(context);
   for(const file of ['ThemeResources','UiPreferences'])vm.runInContext(fs.readFileSync(new URL('../apps-script/'+file+'.html',import.meta.url),'utf8').replace(/<\/?script>/g,''),context);
+  context.STStartup.ready();
   return {context,root,timers,storage,events,documentEvents,setTime(hour,minute=0){now=new Date(2026,9,8,hour,minute).getTime();}};
 }
 
@@ -84,8 +85,8 @@ test('separate case colors default off, isolate both palette IDs and never store
   assert.deepEqual(plain(captured.metadata.caseAppearance),current);
   assert.deepEqual(record.metadata.caseAppearance,previous);
   assert.deepEqual(Object.keys(captured.metadata.caseAppearance).sort(),['accent','secondaryAccent']);
-  assert.equal(p.storage['st.ui.v1.accent'],general.accent);
-  assert.equal(p.storage['st.ui.v1.secondaryAccent'],general.secondaryAccent);
+  assert.equal(p.storage['st.ui.v1.accent'],current.accent);
+  assert.equal(p.storage['st.ui.v1.secondaryAccent'],current.secondaryAccent);
   record.metadata.caseAppearance=plain(captured.metadata.caseAppearance);
   assert.equal(api.caseColorsNeedSave(),false);
   record={id:'case-b',metadata:{caseAppearance:palette('blues','adamite-green')}};
@@ -95,17 +96,18 @@ test('separate case colors default off, isolate both palette IDs and never store
   api.setTheme('light');
   assert.equal(api.caseColorsNeedSave(),false);
   assert.equal(p.root.dataset.theme,'light');
+  const lastLoaded=plain(record.metadata.caseAppearance);
   record=null;api.loadCaseColors();
-  assert.deepEqual(plain(api.currentColors()),general);
+  assert.deepEqual(plain(api.currentColors()),lastLoaded);
   record={id:'case-c',metadata:{}};api.loadCaseColors();
-  assert.deepEqual(plain(api.currentColors()),general);
+  assert.deepEqual(plain(api.currentColors()),lastLoaded);
   assert.equal(api.caseColorsNeedSave(),true);
   assert.deepEqual(record.metadata,{});
   api.setSeparateCaseColors(false);
   assert.equal(api.caseColorsNeedSave(),false);
   assert.deepEqual(plain(api.captureCaseColors(plain(record)).metadata),{});
   record={id:'case-a',metadata:{caseAppearance:current}};api.loadCaseColors();
-  assert.deepEqual(plain(api.currentColors()),general);
+  assert.deepEqual(plain(api.currentColors()),lastLoaded);
   api.setAccent('boat-house');
   assert.deepEqual(plain(api.captureCaseColors(plain(record)).metadata.caseAppearance),current);
   api.setSeparateCaseColors(true);

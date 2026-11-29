@@ -32,7 +32,7 @@
       // Only acknowledge the captured color pair; a newer UI draft may exist.
       if(payload?.metadata&&Object.prototype.hasOwnProperty.call(payload.metadata,'caseAppearance')){state.activeCase.metadata=state.activeCase.metadata||{};state.activeCase.metadata.caseAppearance=cloneJson(payload.metadata.caseAppearance);}
       var item=(state.bootstrap?.cases||[]).find(function(x){return x.id===saved.id;});
-      if(item){item.revision=saved.revision;item.name=saved.name;item.updatedAt=saved.updatedAt;item.equipmentCount=saved.equipmentCount??saved.equipment?.length??item.equipmentCount;item.isSimulationReady=item.equipmentCount>=2;if(typeof saved.archived==='boolean')item.archived=saved.archived;}
+      if(item){item.caseAppearance=state.activeCase.metadata?.caseAppearance??null;item.revision=saved.revision;item.name=saved.name;item.updatedAt=saved.updatedAt;item.equipmentCount=saved.equipmentCount??saved.equipment?.length??item.equipmentCount;item.isSimulationReady=item.equipmentCount>=2;if(typeof saved.archived==='boolean')item.archived=saved.archived;}
     },status:function(status,error){
       state.saving=status==='saving';state.isDirty=status!=='saved';
       syncSaveButton();

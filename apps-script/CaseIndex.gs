@@ -22,7 +22,7 @@ function caseFileModifiedAt_(file,fallback) {
 function caseCatalogEntries_(data) {
   return data.entries.filter(function(e){return typeof e.id==='string'&&/^[a-z0-9-]+$/i.test(e.id)&&typeof e.name==='string';})
     .map(function(e){return {id:e.id,name:e.name,equipmentCount:e.equipmentCount,isSimulationReady:e.isSimulationReady,
-      revision:e.revision,updatedAt:e.updatedAt,fileId:e.fileId,dataClassification:e.dataClassification,archived:e.archived===true};})
+      caseAppearance:e.caseAppearance??null,revision:e.revision,updatedAt:e.updatedAt,fileId:e.fileId,dataClassification:e.dataClassification,archived:e.archived===true};})
     .sort(function(a,b){return String(b.updatedAt).localeCompare(String(a.updatedAt));});
 }
 function getCaseCatalog_(user) {
@@ -38,7 +38,7 @@ function refreshCaseCatalog_(user,cursor) {
     var folder=getWorkspaceFolders_().cases,index=readCaseIndex_(folder,user),data=index.data;
     if(cursor&&(!data.scan||data.scan.id!==cursor))return {cases:caseCatalogEntries_(data),hasMore:!!data.scan,cursor:data.scan?.id||null};
     if(!cursor) {
-      var files=folder.getFiles(),queue=[],liveIds=new Set(),known=new Map(data.entries.map(function(e){return [e.fileId,e.fileModifiedAt];}));
+      var files=folder.getFiles(),queue=[],liveIds=new Set(),known=new Map(data.entries.filter(e=>Object.prototype.hasOwnProperty.call(e,'caseAppearance')).map(function(e){return [e.fileId,e.fileModifiedAt];}));
       while(files.hasNext()) {
         var file=files.next(),name=file.getName();
         if(!/^[a-z0-9-]+\.case\.json$/i.test(name))continue;

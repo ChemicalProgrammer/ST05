@@ -458,6 +458,8 @@ function toCaseSummary_(caseData, file) {
   return {
     id: caseData.id,
     name: caseData.name,
+    caseAppearance: typeof metadata.caseAppearance?.accent==='string'&&typeof metadata.caseAppearance?.secondaryAccent==='string'
+      ? {accent:metadata.caseAppearance.accent,secondaryAccent:metadata.caseAppearance.secondaryAccent}:null,
     equipmentCount: Array.isArray(caseData.equipment) ? caseData.equipment.length : 0,
     isSimulationReady: Array.isArray(caseData.equipment) && caseData.equipment.length >= 2,
     archived: caseData.archived===true,

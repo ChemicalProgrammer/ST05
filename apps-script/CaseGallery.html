@@ -1,6 +1,18 @@
 <script>
 window.STCaseGallery = (function() {
   var page=0, pageSize=24, lastKey='', grid=STPreferences.read('caseLayout')==='grid';
+  function paintCaseColors(row){
+    const pair=STPreferences.separateCaseColors?.()&&STPreferences.savedCaseColors?.(row._caseSummary);
+    row.toggleAttribute('data-case-colors',Boolean(pair));
+    row.toggleAttribute('data-case-colors',Boolean(pair));
+    const theme=document.documentElement.dataset.theme==='dark'?'dark':'light';
+    const primary=pair&&STThemeResources.palettes[pair.accent][theme];
+    const secondary=pair&&STThemeResources.palettes[pair.secondaryAccent][theme];
+    for(const [key,value] of Object.entries({'--accent':primary?.accent,'--accent-hover':primary?.accent,'--accent-soft':primary?.soft,'--selected':primary?.soft,'--selected-text':primary?.text,'--on-accent':primary?.onAccent,'--secondary':secondary?.accent,'--secondary-soft':secondary?.soft,'--secondary-text':secondary?.text})){
+      if(value)row.style.setProperty(key,value);else row.style.removeProperty(key);
+    }
+  }
+  window.addEventListener('st:theme',()=>document.querySelectorAll('#cases-list .case-row').forEach(paintCaseColors));
   function scopeCases(cases,filter){
     return (cases||[]).filter(function(item){return (item.archived===true)===(filter==='archived');});
   }
@@ -32,6 +44,7 @@ window.STCaseGallery = (function() {
     }
     items.slice(page*pageSize,(page+1)*pageSize).forEach(function(item,index){
       var row=document.createElement('article');row.className='case-row';row.dataset.motionKey=item.id;row.dataset.archived=String(item.archived===true);
+      row._caseSummary=item;paintCaseColors(row);
       row.innerHTML='<div class="case-identity"><span class="case-glyph" aria-hidden="true">'+STIcons.svg('folder')+'</span><div><button class="case-name open-case" type="button"></button><span class="case-description"></span></div></div><div class="case-actions"><span class="badge"></span><time class="case-date"></time></div><div class="case-tools"></div>';
       var open=row.querySelector('.case-name');open.textContent=/^(?:PUBLIC_)?(?:DEMONSTRATION|DEMO)_ONLY$/.test(item.dataClassification||'')?item.name.replace(/public[ -]+(?=demo)/ig,''):item.name;open.id='case-title-'+index;row.setAttribute('aria-labelledby',open.id);
       var description=row.querySelector('.case-description');description.id='case-description-'+index;open.setAttribute('aria-describedby',description.id);

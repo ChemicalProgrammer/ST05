@@ -22,21 +22,28 @@ window.STCaseGallery = (function() {
       return !item.archived&&(filter==='all'||Boolean(item.isSimulationReady)===(filter==='ready'));
     });
   }
-  function syncToolbar(){
+  function syncToolbar(refresh){
     const toggle=document.getElementById('case-search-toggle');
     if(!toggle)return;
     const input=document.getElementById('case-search'),box=toggle.parentElement;
+    input.oninput=refresh;
     function expand(open){
       box.classList.toggle('expanded',open);input.inert=!open;
       toggle.setAttribute('aria-expanded',String(open));
       if(open)input.focus();
-      else{
-        if(input.value){input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}
-        toggle.focus();
-      }
+
     }
     toggle.onclick=()=>expand(!box.classList.contains('expanded'));
-    input.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();expand(false);}};
+    input.onkeydown=e=>{
+      if(e.key!=='Escape')return;
+      e.preventDefault();input.value='';refresh();expand(false);toggle.focus();
+    };
+    if(!box.dataset.dismissBound){
+      box.dataset.dismissBound='true';
+      document.addEventListener('click',e=>{
+        if(box.classList.contains('expanded')&&!box.contains(e.target))expand(false);
+      },true);
+    }
     document.querySelectorAll('.gallery-menu').forEach(menu=>{
       const select=document.getElementById(menu.dataset.select),panel=menu.querySelector('div'),trigger=menu.querySelector('summary');
       if(!panel.childElementCount){
@@ -59,7 +66,9 @@ window.STCaseGallery = (function() {
     });
   }
   function countLabel(cases){
-    var count=matchingCases(cases).length;
+    const total=matchingCases(cases).length;
+    const lastPage=Math.max(0,Math.ceil(total/pageSize)-1);
+    const count=Math.min(pageSize,total-Math.min(page,lastPage)*pageSize);
     return count+' '+(document.documentElement.lang==='es'?(count===1?'caso':'casos'):(count===1?'case':'cases'));
   }
   function render(cases,openCase,requestCaseClone,options) {
@@ -68,7 +77,7 @@ window.STCaseGallery = (function() {
     var filter=document.getElementById('case-filter').value, sort=document.getElementById('case-sort').value;
     var key=query+'|'+filter+'|'+sort;
     if(key!==lastKey) { page=0;lastKey=key; }
-    syncToolbar();
+    syncToolbar(()=>render(cases,openCase,requestCaseClone,options));
     var items=matchingCases(cases);
     items.sort(function(a,b){return sort==='name'?String(a.name).localeCompare(String(b.name)):new Date(b.updatedAt)-new Date(a.updatedAt);});
     page=Math.min(page,Math.max(0,Math.ceil(items.length/pageSize)-1));

@@ -1,6 +1,7 @@
 <style>
 .analysis-recommendation .scenario-search-progress,.analysis-recommendation[aria-busy=true] .scenario-preview-status{display:none}
 .analysis-recommendation .scenario-activity:not([hidden]){cursor:pointer}
+#minimal-scenario-cards .analysis-recommendation:not([aria-busy="true"]) .scenario-activity{display:none}
 .analysis-recommendation .scenario-activity:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .analysis-recommendation .scenario-result-notice{font-size:var(--font-caption);color:var(--muted)}
 .analysis-recommendation .scenario-result-notice[hidden]{display:none!important}
@@ -198,9 +199,12 @@ window.STScenarioExplorer=(function(){
         if(target.kind==='LENGTH'){
           const length=pack?.changes.find(c=>c.path===target.path);
           if(!length||!(length.after>length.before&&length.before>0))continue;
-          const span=length.after-length.before;
+          const range=source.equipment?.find(e=>e.id===site)?.characteristics?.plantLimits?.[length.path];
+          const ceiling=Math.min(length.after,range?.max??Infinity);
+          if(ceiling<=length.before||(range?.min??0)>ceiling)continue;
+          const span=ceiling-length.before;
           const estimated=losses.find(row=>row.id===site)?.suggestedExtraMm||length.before;
-          const levels=[estimated,Math.min(length.before*.03,span)*scale,span*.5*scale,span].map(delta=>Math.min(length.after,length.before+Math.max(1,Math.round(delta))));
+          const levels=[estimated,Math.min(length.before*.03,span)*scale,span*.5*scale,span].map(delta=>Math.min(ceiling,Math.max(range?.min??0,length.before+Math.max(1,Math.round(delta)))));
           factors.push({change:length,base:length.before,levels:[...new Set(levels)]});
         }else{
           const g=groups.find(g=>g.equipmentId===site&&g.levels[0]?.path===target.path);
@@ -267,7 +271,7 @@ window.STScenarioExplorer=(function(){
     live.whatIf.measurements=entries;sim.whatIf=live.whatIf;if(!silent)changed(live);
   }
   function doeEnabled(){var record=caseProvider?.();return record?record.metadata?.includeDOE===true:window.STPreferences?.read('scenarioDoe')==='yes';}
-  function currentSearchSettings(automaticBasic){return STScenarioSearch.settings(Object.assign({},caseProvider?.()?.metadata?.scenarioSearch,automaticBasic?{automaticBasic:true}:{}));}
+  function currentSearchSettings(automaticBasic){return STScenarioSearch.settings(automaticBasic?{automaticBasic:true}:caseProvider?.()?.metadata?.scenarioSearch);}
   function setDOE(enabled){var record=caseProvider?.();if(!record&&!STPreferences.write('scenarioDoe',enabled?'yes':'no'))return false;if(record){record.metadata=record.metadata||{};record.metadata.includeDOE=enabled;caseChanged?.();}window.dispatchEvent(new Event('st-doe-change'));return true;}
   // Compact Basic comparisons are presentation only. Use a real matched
   // pair (prefer the original horizon); do not project shorter-window gains
@@ -466,7 +470,7 @@ window.STScenarioExplorer=(function(){
     project=Object.assign({},project,{changes:(project.changes||[]).filter(scopeAllowed)});
     var viewMode=project.compact?'minimal':document.documentElement.dataset.uiMode==='basic'?'basic':'advance',sourceSignature=STScenarios.signature(simulation),baseRecordKey=JSON.stringify([source.id,sourceSignature,project.id||project.kind,project.tier,project.searchScope||project.tier,!!project.explore,project.changes]),recordKey=JSON.stringify([baseRecordKey,viewMode,project.searchDerivedDOE?'INDEPENDENT_CAPEX_V12':'PROPOSAL']);
     var cardId=JSON.stringify([source.id,project.explore?'CAPEX':project.id||project.kind,project.searchScope||project.tier]);
-    host.dataset.motionKey=cardId;host.dataset.capexExecutionPolicy=executionPolicy;
+    host.dataset.sourceSignature=sourceSignature;host.dataset.motionKey=cardId;host.dataset.capexExecutionPolicy=executionPolicy;
     if(project.compact)host.dataset.compactCapex='true';
     function sourceReadiness(){var live=(caseProvider?.()?.simulations||[]).find(s=>s.id===simulation.id)||simulation;if(STScenarios.signature(live)!==sourceSignature)return {ready:false,reason:'SOURCE_INPUTS_CHANGED'};return STScenarios.readiness?.(live)||{ready:false,reason:'SOURCE_VALIDATION_UNAVAILABLE'};}
     function preserveSavedOutcome(notice){
@@ -1051,10 +1055,10 @@ window.STScenarioExplorer=(function(){
       }
       return {started:true,status:latest.status,reason:latest.error||latest.message||status.textContent,searchAttempt:latest.searchAttempt,reuseCounts:latest.reuseCounts||{}};
     };
-    run.classList.add('scenario-search');save.classList.add('scenario-create');actions.setAttribute('role','group');actions.setAttribute('aria-label','Scenario actions');actions.append(configure,run,save);host.append(actions);
+    run.classList.add('scenario-search');save.classList.add('scenario-create');actions.setAttribute('role','group');actions.setAttribute('aria-label','Scenario actions');if(!project.compact)actions.append(configure);actions.append(run,save);host.append(actions);
     var results=iconButton('Scenario results','list',showResults);results.classList.add('scenario-results');actions.insertBefore(results,save);
     var resultsDialog=el('dialog','','scenario-results-dialog'),resultsHeading=el('div','','dialog-heading'),resultsBody=el('div','','dialog-body'),resultsFooter=el('div','','dialog-actions');
-    resultsDialog.setAttribute('aria-label','Scenario results');var resultsClose=iconButton('Close scenario results','x',function(){resultsDialog.close();});resultsClose.className='ghost icon-button';var resultsDone=button('Done',function(){resultsDialog.close();});resultsHeading.append(el('h2','Scenario results'),resultsClose);resultsFooter.append(resultsDone);resultsDialog.append(resultsHeading,resultsBody,resultsFooter);host.append(resultsDialog);
+    resultsDialog.setAttribute('aria-label','Scenario results');var resultsClose=iconButton('Close scenario results','x',function(){resultsDialog.close();});resultsClose.className='ghost icon-button';var resultsDone=button('Done',function(){resultsDialog.close();});resultsHeading.append(el('h2','Scenario results'),resultsClose);var historyButton=button(traceText('View analysis progress'),function(){resultsDialog.close();showTrace(true);});resultsFooter.append(historyButton,resultsDone);resultsDialog.append(resultsHeading,resultsBody,resultsFooter);host.append(resultsDialog);
     var clearNotice=el('div','','scenario-clear-notice');clearNotice.setAttribute('role','status');host.append(clearNotice);
     var clearResultButton=iconButton('Delete generated scenario results','trash',function(){
       if(activeHost)return;
@@ -1102,6 +1106,7 @@ window.STScenarioExplorer=(function(){
       var note=el('p',message,'scenario-baseline-note');note.setAttribute('role','status');parent.append(note);
     }
     function showResults(){
+      historyButton.hidden=!progressTrace.length;
       resultsBody.replaceChildren();var historical=syncSavedWarning();
       var entry=project.compact?compactDialogOutcome(latest):historical?displayedOutcome(latest):latest?.status==='NOT_EVALUATED'?latest:latest?.evaluatedChanges?latest:latest?.lastResult||latest,changes=entry?.evaluatedChanges;
       if(project.compact){

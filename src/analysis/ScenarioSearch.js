@@ -2,7 +2,7 @@ import {scenarioPairedSummary,planScenarioReplications} from './ScenarioStatisti
 import {resolvePlannedStops} from '../simulation/PlantCalendarSchedule.js';
 import {scenarioSourceReadiness} from './ScenarioReadiness.js';
 import {canonicalSimulationInputSignature} from '../simulation/SimulationProvenance.js';
-import {applyScenarioChanges,SCENARIO_FIELDS} from './ScenarioPlanner.js';
+import {applyScenarioChanges,scenarioPlantValue,SCENARIO_FIELDS} from './ScenarioPlanner.js';
 import {applyProductProfile} from '../simulation/ProductProfiles.js';
 import {resolveAccumulationZoneDefinition} from '../simulation/FormatGeometryAdapter.js';
 import {projectMachineDesign} from '../simulation/SimulationValidation.js';
@@ -613,7 +613,7 @@ export function planZeroFlowOFAT(simulation,{limit=30,levelScale=1,recommendatio
       if(levelScale>0&&levelScale<1&&Number.isFinite(baselineEffective)){
         levels=levels.map(value=>baselineEffective+(value-baselineEffective)*levelScale);
       }
-      const before=zeroFlowRead(e,path),rule=SCENARIO_FIELDS[path],values=[...new Set(levels.filter(Number.isFinite).map(zeroFlowRound))].filter(v=>v!==before&&v!==baselineEffective&&v>=rule[0]&&v<=rule[1]);
+      const before=zeroFlowRead(e,path),rule=SCENARIO_FIELDS[path],values=[...new Set(levels.filter(Number.isFinite).map(zeroFlowRound).map(value=>path==='processData.geometry.lpPrimeMm'&&e.characteristics?.plantLimits?.[basePath+'primeSensorPositionMm']?L-scenarioPlantValue(e,basePath+'primeSensorPositionMm',L-value):scenarioPlantValue(e,path,value)))].filter(v=>v!==before&&v!==baselineEffective&&v>=rule[0]&&v<=rule[1]);
       const candidates=[];
       // Put the physically indicated direction first when the budget is tight.
       if((kind==='CLEAR_DELAY'&&z?.signals?.some(s=>s.field==='reblock'))||(kind==='BACKUP_POSITION'&&(z?.pulseConflict||z?.signals?.some(s=>s.field==='stopOverflow'))||kind==='BACKUP_DELAY'&&z?.pulseConflict||kind==='SPEED'&&down?.repeatedStarts)){

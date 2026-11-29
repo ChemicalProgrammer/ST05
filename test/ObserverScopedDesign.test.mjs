@@ -48,3 +48,16 @@ test('progress passes through orange and yellow and errors retain red',()=>{
   assert.deepEqual([0,33,66,100].map(p=>color(p,'Running').hue),[0,25,49,139]);
   assert.equal(color(80,'Interrupted').hue,0);
 });
+
+test('plant length limits constrain every proposed level and preserve the installed reference',()=>{
+  const range={min:1500,max:1550};
+  const source={equipment:[{id:'B',characteristics:{plantLimits:{[length]:range}}}]};
+  const targets=[{equipmentId:'B',kind:'LENGTH',path:length}];
+  const studies=makeDesigns(source,'MEDIUM',targets,packs,[],1,12);
+  const values=studies.flatMap(s=>s.design.designPoints.flatMap(point=>point.changes.map(c=>c.after)));
+  assert.ok(values.length);
+  assert.ok(values.every(value=>value>=1500&&value<=1550));
+  assert.ok(studies.every(s=>s.design.designPoints[0].changes.length===0));
+  range.max=1000;
+  assert.equal(makeDesigns(source,'MEDIUM',targets,packs,[],1,12).length,0);
+});

@@ -11,7 +11,7 @@ function fixture(){
   const withId=(tag,id)=>{const n=node(tag);n.id=id;return n;};
   const section=withId('section','equipment-section'),tools=withId('div','equipment-view-tools');
   const cardsButton=withId('button','equipment-view-cards'),tableButton=withId('button','equipment-view-table');
-  tools.append(cardsButton,tableButton);
+  tools.append(cardsButton,tableButton,withId('button','equipment-table-delete'),withId('button','minimal-equipment-add'),withId('button','minimal-equipment-delete'));
   const list=withId('div','equipment-list'),host=withId('div','equipment-table-view');
   const content=withId('div','equipment-section-content');content.append(list,host);section.append(tools,content);d.body.append(section);
   const state={activeCase:{id:'c'},uiView:'editor',bootstrap:{uiMode:'ADVANCE'}};
@@ -39,6 +39,7 @@ function fixture(){
     const c=node('article','equipment-card');c.dataset.equipmentId=id;c.dataset.index=String(index);
     const drag=node('button','equipment-drag'),remove=node('button','remove-equipment');
     drag.addEventListener('keydown',()=>calls.reorder++);remove.addEventListener('click',()=>calls.delete++);
+    c._removeSelectedEquipment=ids=>{calls.delete++;calls.deleted=[...ids];};
     c._moveTableRow=(target,group)=>{calls.reorder++;calls.lastMove=[c.dataset.equipmentId,target.dataset.equipmentId,group];};
     const verdict=node('button','equipment-analysis-pill','PASS');verdict.addEventListener('click',()=>calls.evaluation++);
     const fields=node('div','equipment-fields');c.append(drag,remove,verdict,fields);c._fields=fields;
@@ -184,7 +185,7 @@ test('group headings span their parameters, labels and units are separate, and r
    assert.equal(head.querySelectorAll('tr').length,3);
    const headings=[...head.querySelectorAll('.equipment-table-group-heading')].filter(th=>th.textContent);
    assert.deepEqual(headings.map(th=>th.querySelector('button span').textContent),['General','Machine design','Reliability']);
-   assert.equal(headings.reduce((sum,th)=>sum+th.colSpan,0),head.querySelectorAll('th[data-column]').length-3);
+   assert.equal(headings.reduce((sum,th)=>sum+th.colSpan,0),head.querySelectorAll('th[data-column]').length-2);
    const beltHead=h.row('Belt').closest('table').querySelector('thead');
    assert([...beltHead.querySelectorAll('.equipment-table-group-heading')].some(th=>th.querySelector('button span')?.textContent==='Geometry'));
    assert.equal(h.row('Filler').querySelector('.equipment-table-position'),null);
@@ -192,8 +193,17 @@ test('group headings span their parameters, labels and units are separate, and r
    assert.equal(head.querySelectorAll('th[data-column="evaluation"]').length,1);
    assert.equal(head.querySelector('th[data-column="rate"]').textContent,'Speed');
    assert.equal(head.querySelector('th[data-unit-for="rate"]').textContent,'bpm / cases/min');
-   assert.equal(h.row('Filler').lastElementChild.dataset.column,'delete');
-   h.row('Filler').lastElementChild.querySelector('button').click();assert.equal(h.calls.delete,1);
+   assert.equal(head.querySelector('th[data-column=name]').rowSpan,3);
+   assert.equal(head.querySelector('th[data-column=evaluation]').rowSpan,3);
+   assert.equal(h.host.querySelector('[data-column=delete]'),null);
+   const del=h.d.getElementById('equipment-table-delete');
+   assert(del.disabled);
+   h.row('Filler').click();
+   h.row('Belt').dispatchEvent(new h.w.MouseEvent('click',{bubbles:true,ctrlKey:true}));
+   del.click();assert.deepEqual(h.calls.deleted,['Filler','Belt']);
+   h.row('Filler').click();
+   h.row('Capper').dispatchEvent(new h.w.MouseEvent('click',{bubbles:true,shiftKey:true}));
+   del.click();assert.deepEqual(h.calls.deleted,['Filler','Capper']);
    const handle=head.querySelector('th[data-column="rate"] .equipment-table-resize');
    const width=()=>Number(handle.getAttribute('aria-valuenow')),minimum=Number(handle.getAttribute('aria-valuemin'));
    const initial=width();assert(initial>=minimum&&minimum>=68);
@@ -489,7 +499,7 @@ test('shared tables reserve full verdicts, all select options and complete heade
   const original=h.a._fields.querySelector('.equipment-rate'),before=original.value;
   h.w.STEquipmentTable.setLocked(true);
   assert(rate.disabled);assert(h.host.querySelector('button.equipment-table-symbol').disabled);
-  assert(h.host.querySelector('button.equipment-table-action').disabled);
+  assert(h.d.getElementById('minimal-equipment-delete').disabled);assert(h.d.getElementById('minimal-equipment-add').disabled);
   assert(!compact.inert);assert(!scroller.inert);assert.equal(scroller.tabIndex,0);
   scroller.scrollLeft=120;rate.value='999';emit(h,rate);
   assert.equal(original.value,before);assert.equal(h.calls.dirty,0);

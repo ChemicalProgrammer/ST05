@@ -199,12 +199,16 @@ window.STSettings = (function() {
   }
   function syncStatisticalReport(){
     var button=el('settings-export-statistical-report');
-    if(button)button.disabled=!statisticalReportAvailable();
+    if(button){
+      button.disabled=!statisticalReportAvailable();
+      const caption=button.querySelector('.report-caption');
+      if(caption)caption.textContent=document.documentElement.lang==='es'?'Reporte estadístico (ZIP, CSV + JSON)':'Statistical Report (ZIP, CSV + JSON)';
+    }
     const observations=el('settings-export-observations');
     if(observations){
       const es=document.documentElement.lang==='es',available=hasConveyorObservations(simulationProvider?.());
       observations.disabled=!available||performanceLocked()||!!window.STMinimalMode?.busy?.()||!!window.STSimulation2D?.isRunning?.();
-      const label=es?'Observaciones (JSON)':'Observations (JSON)';
+      const label=es?'Observaciones de la simulación (JSON)':'Simulation observations (JSON)';
       const caption=observations.querySelector('.observer-caption');if(caption)caption.textContent=label;
       observations.setAttribute('aria-label',label);
       observations.title=available?(es?'Exportar los episodios por conveyor y ronda de la simulación seleccionada.':'Export conveyor episodes by round for the selected simulation.'):(es?'Ejecuta una simulación numérica con conveyors para registrar observaciones.':'Run a numerical simulation with physical conveyors to record observations.');

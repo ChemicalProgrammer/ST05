@@ -19,6 +19,10 @@ window.STMinimalMode=(function(){
   function isSearching(){return isMinimal()&&searching;}
   function number(value,digits){return Number.isFinite(value)?value.toLocaleString(document.documentElement.lang==='es'?'es-MX':'en-US',{maximumFractionDigits:digits??2}):'—';}
   function show(id,visible){var element=el(id);if(['minimal-run-progress','minimal-search-progress','minimal-result-cards','minimal-optimization','minimal-scenario-cards'].includes(id)&&window.STMotion?.visibility)STMotion.visibility(element,visible);else element.hidden=!visible;}
+  function actionLabel(button,label,icon){
+    if(button.dataset.actionIcon===icon&&button.textContent===label)return;
+    button.textContent=label;window.STIcons?.button(button,icon);button.dataset.actionIcon=icon;
+  }
   function headerProgress(){
     if(!initialized||!isMinimal()||!state.activeCase)return null;
     if(starting)return {fraction:runStopRequested||runProgress>=100?null:runProgress/100};
@@ -274,7 +278,7 @@ window.STMinimalMode=(function(){
     if(running&&!runStopRequested){runProgress=Math.max(runProgress,Math.min(100,100*actions.progress()));progress('minimal-run-progress',runProgress);}
     var runButton=el('minimal-run');runButton.hidden=false;
     runButton.disabled=starting?runStopRequested:lock||state.saving||!sim;
-    var priorRunLabel=runButton.textContent;runButton.textContent=tr(starting?(runStopRequested?'Stopping…':'Stop'):r?'Restart simulation':'Run simulation');
+    var priorRunLabel=runButton.textContent;actionLabel(runButton,tr(starting?(runStopRequested?'Stopping…':'Stop'):r?'Restart simulation':'Run simulation'),starting?'stop':r?'refresh':'play');
     if(priorRunLabel!==runButton.textContent)window.STMotion?.reveal(runButton);
     runButton.title=tr(starting?'Stop simulation':r?'Restart simulation':'Run simulation');
     syncRoundView(running?null:r,lock||state.saving);renderResults(r);
@@ -285,10 +289,10 @@ window.STMinimalMode=(function(){
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
     searchButton.hidden=false;
     searchButton.disabled=searching?stopRequested:!canSearch||lock||running||state.saving;
-    var priorSearchLabel=searchButton.textContent;searchButton.textContent=tr(searching?(stopRequested?'Stopping…':'Stop'):saved?'Restart search':'Find optimizations');
+    var priorSearchLabel=searchButton.textContent;actionLabel(searchButton,tr(searching?(stopRequested?'Stopping…':'Stop'):saved?'Restart search':'Find optimizations'),searching?'stop':saved?'refresh':'search');
     if(priorSearchLabel!==searchButton.textContent)window.STMotion?.reveal(searchButton);
     searchButton.title=tr(searching?'Stop search':saved?'Restart search':'Find optimizations');
-    show('minimal-search-progress',!stopRequested&&(searching||(searchProgress===100&&!!searchMessage&&!!r&&!running)));
+    show('minimal-search-progress',!stopRequested&&searching);
     if(searching&&!stopRequested)updateSearchProgress();
     var message=searchMessage||(!canSearch&&r?'Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+(readiness.differencePath?' · '+readiness.differencePath:'')+')':''):'');
     el('minimal-search-message').textContent=tr(message);show('minimal-search-message',!!message&&!searching&&!runStopRequested);
@@ -352,10 +356,18 @@ window.STMinimalMode=(function(){
   }
   async function startSearch(onlyCard){
     if(busy()||state.saving||!result()||!owner())return;
+    if(actions.capturePlantLimits?.()===false)return;
     var sim=owner(),r=result(),key=ownerKey(),signature=sourceSignature(sim),readiness=window.STScenarios?.readiness?.(sim);
     if(!readiness?.ready){searchMessage='Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+')':'');sync(state);return;}
     var cards;
-    try{cards=scenarioCards(sim,r,!onlyCard);}catch(error){searchMessage=error.message||'Evaluation failed';actions.error(error);sync(state);return;}
+    try{
+      const tier=onlyCard&&cardTier(onlyCard,sim.id);
+      cards=scenarioCards(sim,r,!onlyCard);
+      if(cards.some(card=>card.dataset.sourceSignature&&card.dataset.sourceSignature!==signature)){
+        clearScenarios();cards=scenarioCards(sim,r,true);
+        if(tier)onlyCard=cards.find(card=>cardTier(card,sim.id)===tier);
+      }
+    }catch(error){searchMessage=error.message||'Evaluation failed';actions.error(error);sync(state);return;}
     // Fail closed on stale cards and mixed-version Apps Script deployments.
     var work=onlyCard?[onlyCard]:tiers.map(tier=>cards.find(card=>cardTier(card,sim.id)===tier));
     var valid=onlyCard?cards.includes(onlyCard)&&!!cardTier(onlyCard,sim.id):cards.length===tiers.length&&!work.includes(undefined);
@@ -364,7 +376,7 @@ window.STMinimalMode=(function(){
     }
     searchTiers=work.map(card=>cardTier(card,sim.id));
     searching=true;searchStartedAt=performance.now();stopRequested=false;searchProgress=0;searchCompleted=0;searchTotal=work.length;searchMessage='';expandForAction('minimal-optimization');sync(state);
-    var failures=[],summaries=[],evaluated=false;
+    var failures=[],evaluated=false;
     try{
       // Give the browser a paint before resetting cards or preparing simulation batches.
       if(document.visibilityState==='visible'&&typeof window.requestAnimationFrame==='function'){
@@ -399,12 +411,6 @@ window.STMinimalMode=(function(){
         catch(error){outcome={started:false,reason:error.message||'Evaluation failed'};}
         evaluated=evaluated||outcome?.started===true;
         if(stopRequested)break; // Ignore even a late successful response after Stop.
-        if(outcome?.started&&outcome.searchAttempt){
-          var counts=outcome.reuseCounts||{},calculated=counts.CALCULATED||0;
-          var reused=Object.entries(counts).reduce((sum,[key,count])=>sum+(key==='CALCULATED'?0:count),0);
-          var es=document.documentElement.lang==='es';
-          summaries.push(label+' · '+(es?'Intento ':'Attempt ')+outcome.searchAttempt+' · '+calculated+(es?' lotes calculados, ':' calculated batches, ')+reused+(es?' reutilizados':' reused'));
-        }
         if(completedOutcome(outcome)){searchCompleted++;}
         else failures.push(label+': '+(outcome?.reason||outcome?.status||'Evaluation did not complete.'));
         searchCard=null;
@@ -413,7 +419,7 @@ window.STMinimalMode=(function(){
         sync(state);
         if(stopRequested)break;
       }
-      if(!stopRequested)searchMessage=failures.concat(summaries).join(' · ');
+      if(!stopRequested)searchMessage=failures.join(' · ');
     }catch(error){if(!stopRequested){searchMessage=error.message||'Evaluation failed';actions.error(error);}}
     finally{
       var discarded=stopRequested,sameOwner=owner()===sim&&ownerKey()===key&&sourceSignature(sim)===signature;

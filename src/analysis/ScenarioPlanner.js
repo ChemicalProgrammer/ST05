@@ -325,6 +325,12 @@ export function expandScenarioPackages(simulation,changes,availableChanges=[]){
   }
   return expanded;
 }
+export function scenarioPlantValue(equipment,path,value){
+  const range=equipment?.characteristics?.plantLimits?.[path];
+  if(range===undefined)return value;
+  if(!range||typeof range!=='object'||['min','max'].some(side=>range[side]!==undefined&&(!Number.isFinite(range[side])||range[side]<0))||range.min>range.max)throw Error('SCENARIO_INVALID_PLANT_LIMIT');
+  return Math.min(range.max??Infinity,Math.max(range.min??-Infinity,value));
+}
 export function applyScenarioChanges(simulation,changes,{tier,previewOnly=false}={}){
   if(!Array.isArray(changes)||!changes.length||changes.length>SCENARIO_POLICY.maxChanges)throw new Error('SCENARIO_INVALID_CHANGES');
   const declaredTiers=new Set(changes.map(c=>c?.originTier).filter(Boolean));
@@ -354,6 +360,7 @@ export function applyScenarioChanges(simulation,changes,{tier,previewOnly=false}
     const rule=Object.hasOwn(SCENARIO_FIELDS,change.path)?SCENARIO_FIELDS[change.path]:null;
     const unit=copy.equipment.find(e=>e.id===change.equipmentId),key=change.equipmentId+':'+change.path;
     if(!unit||!rule||seen.has(key)||typeof change.after!=='number'||!Number.isFinite(change.after)||change.after<rule[0]||change.after>rule[1])throw new Error('SCENARIO_INVALID_FIELD');
+    if(scenarioPlantValue(unit,change.path,change.after)!==change.after)throw Error('SCENARIO_PLANT_LIMIT');
     if(!Object.hasOwn(change,'before')||(scenarioGet(unit,change.path)??null)!==change.before)throw new Error('SCENARIO_STALE');
     if((change.path.includes('accumulation')||change.path.includes('geometry'))&&unit.type!=='CONVEYOR')throw new Error('SCENARIO_INVALID_FIELD');
     if(change.path==='nominalRatePerSecond'){
@@ -378,6 +385,17 @@ export function applyScenarioChanges(simulation,changes,{tier,previewOnly=false}
     }
     seen.add(key);scenarioSet(unit,change.path,change.after);
   });
+  const constrained=copy.equipment.filter(e=>e.characteristics?.plantLimits&&changes.some(c=>c.equipmentId===e.id));
+  if(constrained.length){
+    const models=scenarioEngineeringEquipment(copy);
+    for(const e of constrained){
+      const zone=resolveAccumulationZoneDefinition(models,models.findIndex(m=>m.id===e.id)).definition;
+      for(const key of ['primeSensorPositionMm','backupSensorPositionMm']){
+        const path='processData.accumulation.'+key;
+        if(e.characteristics.plantLimits[path]&&(!Number.isFinite(zone?.[key])||scenarioPlantValue(e,path,zone[key])!==zone[key]))throw Error('SCENARIO_PLANT_LIMIT');
+      }
+    }
+  }
   if(changes.every(c=>c.before===c.after))throw new Error('SCENARIO_NO_CHANGE');
   const check=validateSimulationInput({case:{id:'scenario-preview',equipment:copy.equipment},run:Object.assign({durationSeconds:60,tickSeconds:.25,sampleEverySeconds:1,seed:1,commands:[]},copy.dynamicConfig)});
   if(!check.ok)throw new Error('SCENARIO_INVALID_PHYSICS');
@@ -664,6 +682,7 @@ export function planScenarios(simulation,{zeroOnly=false,mediumOnly=false}={}){
         if(length>input.installedLengthMm&&Number.isFinite(backup))plan={length,backup};
       }
       if(plan){
+        plan={length:scenarioPlantValue(e,'processData.geometry.lactMm',plan.length),backup:scenarioPlantValue(e,'processData.accumulation.backupSensorPositionMm',plan.backup)};
         const losses=result?.accumulationZoneMetrics&&Object.values(result.accumulationZoneMetrics).find(x=>x.ownerEquipmentId===e.id);
         if(plan.length>input.installedLengthMm){
           add('BUFFER_RECOVERY','MEDIUM',e,scenarioPackage([scenarioChange(e,'processData.geometry.lactMm',plan.length),scenarioChange(e,'processData.accumulation.backupSensorPositionMm',plan.backup)],{interventionType:'ACCUMULATION',originTier:'MEDIUM',packageId:'ACCUMULATION:'+e.id}),{recoveryLengthMm:c.recoveryLengthMm,requiredOverflowMm:c.overflowLengthMm,addedLengthMm:plan.length-input.installedLengthMm,coverage,

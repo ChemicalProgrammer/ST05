@@ -110,6 +110,44 @@
       }catch(error){preview.textContent=prefix+(window.STLanguage?.translate(error.message)??error.message);}
     }
 
+    function readPlantLimits(card,characteristics){
+        if(equipmentField(card,'.equipment-type').value==='CONVEYOR'&&window.STEquipmentTable?.limitFields){
+          const limits={};
+          for(const [name,en,es] of STEquipmentTable.limitFields){
+            const path='processData.'+name,range={};
+            for(const side of ['min','max']){
+              const field=equipmentField(card,'.plant-'+name.split('.').pop()+'-'+side);
+              if(field.value!==''||field.validity.badInput)range[side]=field.valueAsNumber;
+            }
+            if(Object.values(range).some(v=>!Number.isFinite(v)||v<0)||range.min>range.max){
+              showError({message:equipmentField(card,'.equipment-name').value+' · '+(document.documentElement.lang==='es'?es+' · Revisa el mínimo y el máximo.':en+' · Check minimum and maximum.')});return false;
+            }
+            if(Object.keys(range).length)limits[path]=range;
+          }
+          if(Object.keys(limits).length)characteristics.plantLimits=limits;else delete characteristics.plantLimits;
+        }
+      return true;
+    }
+
+    function capturePlantLimits(){
+      const simulation=activePersistentSimulation(),record=state.activeCase;
+      const updates=[];
+      for(const card of document.querySelectorAll('#equipment-list .equipment-card')){
+        const equipment=record?.equipment.find(e=>e.id===card.dataset.equipmentId);
+        if(!equipment||equipmentField(card,'.equipment-type').value!=='CONVEYOR')continue;
+        const values={};if(!readPlantLimits(card,values))return false;
+        for(const item of new Set([equipment,simulation?.equipment?.find(e=>e.id===equipment.id)])){
+          if(item&&JSON.stringify(item.characteristics?.plantLimits)!==JSON.stringify(values.plantLimits))updates.push({item,values});
+        }
+      }
+      for(const {item,values} of updates){
+        item.characteristics={...item.characteristics};
+        if(values.plantLimits)item.characteristics.plantLimits=values.plantLimits;else delete item.characteristics.plantLimits;
+      }
+      if(updates.length){state.isDirty=true;autosave.change();}
+      return true;
+    }
+
     function createEquipmentCard(equipment, index) {
       var card = document.createElement('article');
       card.className = 'equipment-card';
@@ -188,6 +226,17 @@
         equipmentField(card,'.format-zone-'+segment).placeholder='0';
       }
       addConveyorPhysicsInputs(card);
+      for(const [path,en,es,unit] of window.STEquipmentTable?.limitFields||[]){
+        for(const side of ['min','max']){
+          const label=document.createElement('label'),field=document.createElement('input');
+          label.textContent=(document.documentElement.lang==='es'?es:en)+' '+side+' ('+unit+')';
+          field.type='number';field.min='0';field.step='any';field.className='plant-'+path.split('.').pop()+'-'+side;
+          field.value=equipment.characteristics?.plantLimits?.['processData.'+path]?.[side]??'';
+          field.addEventListener('input',event=>event.stopPropagation());
+          field.addEventListener('change',event=>{event.stopPropagation();capturePlantLimits();});
+          label.append(field);conveyorFields.append(label);
+        }
+      }
       applyConceptTooltips(card);
       populateFormatZoneInputs(card, equipment);
       updateFormatZoneVisibility(card);
@@ -198,8 +247,9 @@
       card._moveTableRow=function(target,group){
         moveEquipment(Number(card.dataset.index),Number(target.dataset.index),undefined,group);
       };
+      card._removeSelectedEquipment=removeEquipment;
       var remove=equipmentField(card, '.remove-equipment');remove.innerHTML=STIcons.svg('trash');remove.classList.add('icon-button');remove.title=__ST_TEXT__('client.delete_equipment');remove.setAttribute('aria-label',__ST_TEXT__('client.delete_equipment'));
-      equipmentField(card, '.remove-equipment').addEventListener('click', function() { removeEquipment(Number(card.dataset.index)); });
+      equipmentField(card, '.remove-equipment').addEventListener('click', function() { removeEquipment([card.dataset.equipmentId]); });
       card.tabIndex=0;
       card.setAttribute('aria-label',__ST_TEXT__('inspector.select')+' '+equipment.name);
       card.addEventListener('click',function(event){if(!event.target.closest('button,input,select,textarea,details'))STEquipmentInspector.select(card);});
@@ -877,13 +927,11 @@ function numericInputValue(input) {
       STEquipmentDrag.animate(positions,moved.id);
     }
 
-    async function removeEquipment(index) {
-      var record=state.activeCase,simulationId=state.activeSimulationId,id=record.equipment[index]?.id;
-      if (!await STDialog.confirm(__ST_TEXT__('dialog.delete_equipment'),__ST_TEXT__('dialog.delete_equipment_message'),true))return;
+    async function removeEquipment(ids) {
+      var record=state.activeCase,simulationId=state.activeSimulationId,targets=new Set(ids);
+      if (!await STDialog.confirm(__ST_TEXT__('dialog.delete_equipment'),__ST_TEXT__('dialog.delete_equipment_message')+' ('+targets.size+')',true))return;
       if (state.activeCase!==record||state.activeSimulationId!==simulationId||!syncEquipmentFromEditor()) return;
-      var position=record.equipment.findIndex(function(item){return item.id===id;});
-      if(position<0)return;
-      record.equipment.splice(position, 1);
+      for(let i=record.equipment.length-1;i>=0;i--)if(targets.has(record.equipment[i].id))record.equipment.splice(i,1);
       STProducts.reconcile();
       state.isDirty = true;
       renderEquipment();
@@ -1099,6 +1147,7 @@ function numericInputValue(input) {
         var card = cards[index];
         var characteristics = parseJsonObject(equipmentField(card, '.equipment-characteristics').value, 'Characteristics', index + 1);
         if (characteristics === null) return false;
+        if(!readPlantLimits(card,characteristics))return false;
         var noiseProfile = parseJsonObject(equipmentField(card, '.equipment-noise-profile').value, __ST_TEXT__('client.noise_profile'), index + 1);
         if (noiseProfile === null) return false;
         var processData = parseJsonObject(equipmentField(card, '.equipment-process-data').value, __ST_TEXT__('client.process_format_data'), index + 1);

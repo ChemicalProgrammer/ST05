@@ -521,8 +521,11 @@ test('Basic puts plant limits last and separates each bound from the parameter n
   assert.equal(toggles.at(-2).querySelector('span').textContent,'Reliability');
   assert.equal(toggles.at(-1).querySelector('span').textContent,'Plant adjustment limits');
   toggles.at(-1).click();
+  const titles=h.host.querySelectorAll('th[data-limit-pair="plant-lactMm"]');
+  assert.equal(titles.length,1);assert.equal(titles[0].colSpan,2);
+  assert.equal(titles[0].textContent,'Installed length');
   for(const [side,label] of [['min','Min mm'],['max','Max mm']]){
-    assert.equal(h.host.querySelector('th[data-column="plant-lactMm-'+side+'"]').textContent,'Installed length');
+    assert.ok(h.host.querySelector('th[data-column="plant-lactMm-'+side+'"] .equipment-table-resize'));
     assert.equal(h.host.querySelector('[data-unit-for="plant-lactMm-'+side+'"]').textContent,label);
   }
  }finally{h.close();}

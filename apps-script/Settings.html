@@ -87,9 +87,61 @@ window.STSettings = (function() {
     return !!activeCase()&&!performanceLocked()&&!window.STMinimalMode?.busy?.()&&!window.STSimulation2D?.isRunning?.()
       &&!!window.STStatExport?.canExport(simulationProvider?.());
   }
+  function observationRows(simulation){
+    return simulation?.results?.batch?.rows||[];
+  }
+  function hasConveyorObservations(simulation){
+    return observationRows(simulation).some(row=>row.conveyorResults?.some(zone=>zone.observer?.version===1))
+      ||Object.values(simulation?.results?.accumulationZoneMetrics||{}).some(zone=>zone.observer?.version===1);
+  }
+  function conveyorObservationExport(simulation,record){
+    const result=simulation.results;
+    const names=new Map((simulation.equipment||[]).map(item=>[item.id,item.name]));
+    function conveyors(zones,duration){
+      return zones.filter(z=>z.observer?.version===1).map(z=>{
+        const observation=z.observer;
+        const countsPerHour={};
+        for(const key of ['backupStop','emptyFeed','full'])countsPerHour[key]=duration>0?observation[key].count*3600/duration:null;
+        return {zoneId:z.id,equipmentId:z.ownerEquipmentId,name:names.get(z.ownerEquipmentId),upstreamId:z.upstreamControlEquipmentId,
+          downstreamId:z.downstreamControlEquipmentId,countsPerHour,observation};
+      });
+    }
+    const rounds=observationRows(simulation).map(row=>{
+      const durationSeconds=row.durationSeconds??result.durationSeconds;
+      return {round:row.round,seed:row.seed,durationSeconds,conveyors:conveyors(row.conveyorResults||[],durationSeconds)};
+    });
+    if(!rounds.some(row=>row.conveyors.length)){
+      const single=conveyors(Object.values(result.accumulationZoneMetrics||{}),result.durationSeconds);
+      if(single.length)return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
+    }
+    function header(){
+      return {schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+        engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
+        units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
+        coverage:'Only instrumented physical zones. Empty conveyor lists indicate missing observations.'};
+    }
+    return {...header(),rounds};
+  }
+  function downloadConveyorObservations(simulation,record){
+    const data=conveyorObservationExport(simulation,record);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');
+    link.href=url;link.download=(simulation.name||simulation.id||'simulation').replace(/[^\w.-]+/g,'-')+'-conveyor-observations.json';
+    document.body.append(link);
+    try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  }
   function syncStatisticalReport(){
     var button=el('settings-export-statistical-report');
     if(button)button.disabled=!statisticalReportAvailable();
+    const observations=el('settings-export-observations');
+    if(observations){
+      const es=document.documentElement.lang==='es',available=hasConveyorObservations(simulationProvider?.());
+      observations.disabled=!available||performanceLocked()||!!window.STMinimalMode?.busy?.()||!!window.STSimulation2D?.isRunning?.();
+      const label=es?'Observaciones (JSON)':'Observations (JSON)';
+      const caption=observations.querySelector('.observer-caption');if(caption)caption.textContent=label;
+      observations.setAttribute('aria-label',label);
+      observations.title=available?(es?'Exportar los episodios por conveyor y ronda de la simulación seleccionada.':'Export conveyor episodes by round for the selected simulation.'):(es?'Ejecuta una simulación numérica con conveyors para registrar observaciones.':'Run a numerical simulation with physical conveyors to record observations.');
+    }
   }
   function syncPerformanceControls(){
     syncStatisticalReport();
@@ -312,6 +364,12 @@ window.STSettings = (function() {
   function init(){
     initializeSettingsSubsections();
     var report=el('settings-export-statistical-report');
+    el('settings-export-observations').onclick=function(){
+      syncStatisticalReport();
+      if(this.disabled)return;
+      try{downloadConveyorObservations(simulationProvider(),activeCase());}
+      catch(error){el('settings-error').textContent=error.message;STErrors.capture('settings-error',error);}
+    };
     report.onclick=function(){
       if(!statisticalReportAvailable()){syncStatisticalReport();return;}
       try{window.STStatExport.download(simulationProvider(),activeCase());}

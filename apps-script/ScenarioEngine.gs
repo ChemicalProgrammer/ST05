@@ -2,7 +2,7 @@ var STScenarioEngine_ = (function(){
 
 // One namespace for cached simulation outputs and consumers of their evidence.
 // Bump it when simulation mathematics or the serialized result contract changes.
-const SIMULATION_PROVENANCE_VERSION = 'ST_CURRENT:0.20.8/DES:0.5.0/cache:36';
+const SIMULATION_PROVENANCE_VERSION = 'ST_CURRENT:0.20.8/DES:0.5.0/cache:37';
 
 function canonicalSimulationInputSignature(input) {
   input=projectMachineDesignInput(input);

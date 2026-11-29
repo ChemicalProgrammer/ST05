@@ -46,6 +46,14 @@ test('summary-only batches preserve every numerical output and omit replay and e
  assert(zone);
  for(const row of compact.result.batch.rows){
    const conveyor=row.conveyorResults.find(item=>item.id===zone.id);
+   assert.equal(conveyor.observer.version,1);
+   assert.equal(conveyor.observer.backupStop.count,conveyor.conveyorLoss.backupEpisodes);
+   assert.equal(conveyor.observer.emptyFeed.count,conveyor.conveyorLoss.emptyEpisodes);
+   for(const key of ['backupStop','emptyFeed','full']){
+     const episode=conveyor.observer[key];
+     assert(episode.maxSeconds<=episode.totalSeconds+1e-8);
+     assert(episode.totalSeconds<=data.run.durationSeconds+1e-8);
+   }
    assert.equal(conveyor.movingPitchMm,zone.movingPitchMm);
    const metrics=(row.round===1?full.result:full.result.batch.replays[row.round-2]).accumulationZoneMetrics[zone.id];
    assert.equal(conveyor.averageInventoryUnits,metrics.averageInventoryUnits);

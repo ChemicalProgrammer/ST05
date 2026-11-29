@@ -2246,6 +2246,7 @@ function createAccumulationZoneRuntime(owner, downstreamModel, allEquipment, own
     waitingUnits: 0,
     overflowUnits: 0,
     overflowEvents: 0,
+    observer:physical?conveyorObserver():null,
     backupShortfallMm: 0, emptyShortfallMm: 0,
     backupStopOverlapSeconds: 0, emptyStarvedOverlapSeconds: 0, backupStopEpisodes: 0, emptyStarvedEpisodes: 0,
     blockingEquivalentSeconds: 0,
@@ -2410,6 +2411,82 @@ function numericalAccountingSnapshot(item,elapsed,detail=true){
   return value;
 }
 
+// Passive process observations. Times refer to simulated seconds; native units
+// are the packages carried by this zone. Keep one representative per pattern.
+function conveyorEpisodeCounter(){
+  return {count:0,totalSeconds:0,maxSeconds:0,longest:null,open:null};
+}
+function conveyorObserver(){
+  return {backupStop:conveyorEpisodeCounter(),emptyFeed:conveyorEpisodeCounter(),full:conveyorEpisodeCounter(),
+    backupCommands:0,restarts:0,reblockedBeforeOneUnit:0,primePermissions:0,earlyEmptyAfterPrime:0,
+    overflowDuringStop:0,lastBackup:null,lastReblock:null,lastPrimeEmpty:null,pendingBackup:null,pendingPrime:null,pendingRestart:null};
+}
+function updateConveyorEpisode(counter,active,time,tick,inventory){
+  if(active){
+    if(!counter.open){
+      counter.open={startSecond:time,seconds:0,inventoryAtStart:inventory};
+      counter.count++;
+    }
+    counter.open.seconds+=tick;
+    counter.totalSeconds+=tick;
+  }else if(counter.open){
+    if(!counter.longest||counter.open.seconds>counter.longest.seconds)counter.longest=counter.open;
+    counter.open=null;
+  }
+  if(active&&counter.open.seconds>counter.maxSeconds)counter.maxSeconds=counter.open.seconds;
+}
+function finishObservedBackup(zone,time,inventory,reason){
+  const o=zone.observer,event=o.pendingBackup;
+  if(!event)return;
+  if(zone.overflowUnits>event.overflowAtCommand+1e-8)o.overflowDuringStop++;
+  o.lastBackup={...event,endSecond:time,endReason:reason,freeAtEnd:Math.max(0,zone.capacityUnits-inventory),
+    overflowSinceCommand:zone.overflowUnits-event.overflowAtCommand};
+  o.pendingBackup=null;
+}
+function observeConveyorTick(runtime,zone,up,down,inventory,backupStop,emptyFeed){
+  const o=zone.observer,time=runtime.virtualSecond,tick=runtime.run.tickSeconds;
+  updateConveyorEpisode(o.backupStop,backupStop,time,tick,inventory);
+  updateConveyorEpisode(o.emptyFeed,emptyFeed,time,tick,inventory);
+  updateConveyorEpisode(o.full,inventory>=zone.capacityUnits-1e-8,time,tick,inventory);
+  const prime=o.pendingPrime;
+  if(prime){
+    if(down?.actualRatePerSecond>0&&prime.firstFlowSecond==null)prime.firstFlowSecond=time;
+    if(prime.firstFlowSecond!=null&&time-prime.firstFlowSecond>5+1e-8)o.pendingPrime=null;
+    else if(prime.firstFlowSecond!=null&&emptyFeed){
+      o.earlyEmptyAfterPrime++;
+      o.lastPrimeEmpty={...prime,emptySecond:time};
+      o.pendingPrime=null;
+    }else if(down&&['FAILURE','PLANNED_STOP','EMERGENCY_STOP','STOPPED','PAUSED','BACKUP_STOP'].includes(down.availabilityState))o.pendingPrime=null;
+  }
+  if(o.pendingBackup&&up)o.pendingBackup.outputSinceCommand=up.outputCount-o.pendingBackup.outputAtCommand;
+  if(o.pendingBackup&&backupStop)finishObservedBackup(zone,time+tick,inventory,'STOP_OBSERVED');
+  // Start timing the configured diagnostic window at actual production.
+  if(o.pendingPrime){
+    if(down?.actualRatePerSecond>0&&o.pendingPrime.firstFlowSecond==null)o.pendingPrime.firstFlowSecond=time;
+    const start=o.pendingPrime.firstFlowSecond;
+    if(start!=null){
+      if(time-start>5)o.pendingPrime=null;
+      else if(emptyFeed){
+        o.earlyEmptyAfterPrime++;
+        o.lastPrimeEmpty={...o.pendingPrime,emptySecond:time};
+        o.pendingPrime=null;
+      }
+    }
+  }
+  if(o.pendingRestart&&up?.actualRatePerSecond>0&&o.pendingRestart.firstFlowSecond==null)o.pendingRestart.firstFlowSecond=time;
+}
+function conveyorObserverResult(o){
+  function summary(counter){
+    const {count,totalSeconds,maxSeconds,longest,open}=counter;
+    return {count,totalSeconds,maxSeconds,longest:open&&(!longest||open.seconds>longest.seconds)?{...open,openAtBoundary:true}:longest&&{...longest},
+      openAtBoundary:!!open};
+  }
+  return {version:1,backupStop:summary(o.backupStop),emptyFeed:summary(o.emptyFeed),full:summary(o.full),
+    backupCommands:o.backupCommands,backupCommandsWithOverflow:o.overflowDuringStop,restartRequests:o.restarts,reblockedBeforeOneUnit:o.reblockedBeforeOneUnit,
+    primePermissions:o.primePermissions,emptyWithinFiveSecondsOfFlow:o.earlyEmptyAfterPrime,
+    lastBackup:o.lastBackup,lastReblock:o.lastReblock,lastPrimeEmpty:o.lastPrimeEmpty,pendingBackup:o.pendingBackup&&{...o.pendingBackup}};
+}
+
 function recordZoneStatistics(runtime) {
   runtime.zones.forEach((zone) => {
     if (!zone.visible) return;
@@ -2427,6 +2504,7 @@ function recordZoneStatistics(runtime) {
     if(zone.physicalModelEnabled){
       const backupStop=blocked&&zone.backupActive;
       const emptyStarved=starved&&inventoryUnits<=1e-8&&zone.hasCarriedProduct===true;
+      observeConveyorTick(runtime,zone,up,down,inventoryUnits,backupStop,emptyStarved);
       if(backupStop){
         const feed=up.nominalRatePerSecond*(up.outputBottleFactor||1);
         const take=(down?.actualRatePerSecond||0)*(down?.outputBottleFactor||1);
@@ -2739,6 +2817,7 @@ function triggerPrimeSensor(runtime, zone) {
   zone.primeDetected = true;
   zone.primeDetectedAtVirtualSecond = runtime.virtualSecond;
   zone.primeTriggerCount += 1;
+  if(zone.observer){zone.observer.primePermissions++;zone.observer.pendingPrime={permissionSecond:runtime.virtualSecond,inventoryAtPermission:getZoneInventory(zone),firstFlowSecond:null};}
   downstream.primeStartAuthorized = true;
   const pending = downstream.primeStartRequest;
   downstream.primeStartRequest = null;
@@ -2772,6 +2851,10 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
   // Complete packages obstruct the same physical photoeye as an accumulated queue.
   // A long passing product must also satisfy the blocked-delay timer.
   if (!zone.backupActive && (signalState === 'BLOCKED' || zone.discreteItems && signalState === 'PULSING')) {
+    if(zone.observer&&zone.backupBlockedCandidateSeconds===0){
+      zone.observer.coveredSecond=atSecond;
+      zone.observer.freeAtCoverage=Math.max(0,zone.capacityUnits-getZoneInventory(zone));
+    }
     zone.backupBlockedCandidateSeconds += seconds;
     if (zone.backupBlockedCandidateSeconds+1e-8 < zone.blockedTimeDelaySeconds) return;
     zone.backupActive = true;
@@ -2780,6 +2863,17 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
     zone.backupTriggeredAtVirtualSecond = atSecond;
     zone.backupTriggerCount += 1;
     const upstream = getEquipment(runtime, zone.upstreamControlEquipmentId);
+    if(zone.observer){
+      const o=zone.observer,restart=o.pendingRestart;
+      o.backupCommands++;
+      o.pendingBackup={coveredSecond:o.coveredSecond,commandSecond:atSecond,signal:signalState,freeAtCoverage:o.freeAtCoverage,
+        freeAtCommand:Math.max(0,zone.capacityUnits-getZoneInventory(zone)),outputAtCommand:upstream?.outputCount??null,overflowAtCommand:zone.overflowUnits};
+      if(restart&&restart.firstFlowSecond!=null&&upstream&&upstream.outputCount-restart.outputAtRelease<1-1e-8){
+        o.reblockedBeforeOneUnit++;
+        o.lastReblock={...restart,reblockedSecond:atSecond,outputSinceRelease:upstream.outputCount-restart.outputAtRelease};
+      }
+      o.pendingRestart=null;
+    }
     if (upstream) {
       upstream.backupControl = {
         zoneId: zone.id,
@@ -2816,6 +2910,7 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
   if (zone.backupActive && signalState === 'CLEAR' && (zone.discreteItems||zone.waitingUnits<=zone.backupRestartWaitingUnits)) {
     zone.backupClearCandidateSeconds += seconds;
     if (zone.backupClearCandidateSeconds+1e-8 < zone.clearTimeDelaySeconds) return;
+    if(zone.observer)finishObservedBackup(zone,atSecond,getZoneInventory(zone),'SIGNAL_RELEASED');
     zone.backupActive = false;
     zone.backupClearCandidateSeconds = 0;
     zone.backupBlockedCandidateSeconds = 0;
@@ -2826,6 +2921,10 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
       upstream.backupControl.active = false;
       upstream.backupControl = null;
       if (completedBackupStop && isOperationalMode(upstream) && !upstream.emergencyStopLatched) {
+        if(zone.observer){
+          zone.observer.restarts++;
+          zone.observer.pendingRestart={releaseSecond:atSecond,outputAtRelease:upstream.outputCount,firstFlowSecond:null};
+        }
         requestEquipmentStart(runtime, upstream, 'BACKUP_SENSOR_CLEAR', {
           delaySeconds: zone.upstreamRestartDelaySeconds,
           rampUpSeconds: zone.upstreamRestartRampUpSeconds
@@ -4311,6 +4410,7 @@ function createZoneMetrics(zone, durationSeconds) {
     transferCapacityPerSecond: nominal / zone.productPitchMm,
     modelOrigin: zone.modelOrigin,
     geometrySources: zone.geometrySources,
+    ...(zone.observer?{observer:conveyorObserverResult(zone.observer)}:{}),
     ...(zone.physicalModelEnabled?{conveyorLoss:{backupShortfallMm:zone.backupShortfallMm,emptyShortfallMm:zone.emptyShortfallMm,backupSeconds:zone.backupStopOverlapSeconds,emptySeconds:zone.emptyStarvedOverlapSeconds,
       backupEpisodes:zone.backupStopEpisodes,emptyEpisodes:zone.emptyStarvedEpisodes}}:{}),
     blockingEquivalentSeconds: round(zone.blockingEquivalentSeconds),
@@ -4396,6 +4496,12 @@ function switchRuntimeProduct(runtime,id){
   });
   runtime.zones=runtime.equipment.slice(0,-1).map((owner,i)=>{
     const next=createAccumulationZoneRuntime(owner,models[i+1],models,i,runtime.run.tickSeconds,runtime.run),old=runtime.zones[i];
+    if(next.observer&&old.observer){
+      next.observer=old.observer;
+      for(const counter of [next.observer.backupStop,next.observer.emptyFeed,next.observer.full])updateConveyorEpisode(counter,false,runtime.virtualSecond,0,0);
+      finishObservedBackup(old,runtime.virtualSecond,getZoneInventory(old),'FORMAT_CHANGE');
+      next.observer.pendingPrime=null;next.observer.pendingRestart=null;
+    }
     if(next.dynamic&&old.dynamic)for(const key of ['boostRequests','boostSeconds','nominalSeconds','stoppedSeconds','rampSeconds','speedIntegral','observedSeconds','peakSpeedMmPerSecond'])next.dynamic[key]=old.dynamic[key];
     for(const key of ['backupShortfallMm','emptyShortfallMm','backupStopOverlapSeconds','emptyStarvedOverlapSeconds','backupStopEpisodes','emptyStarvedEpisodes','overflowUnits','overflowEvents','blockingEquivalentSeconds','starvingEquivalentSeconds','constraintLossEquivalentSeconds','inventoryIntegralUnitSeconds','maximumInventoryUnits','emptyInventorySeconds','backupSignalBlockedSeconds','backupSignalPulsingSeconds','backupSignalClearSeconds','primeTriggerCount','backupTriggerCount'])next[key]=old[key];
     next.lastPartialBlockingSeconds=runtime.equipmentById.get(next.upstreamControlEquipmentId)?.partialBlockingLossSeconds||0;
@@ -4454,6 +4560,7 @@ async function simulateBatch(input, options={}) {
     const conveyorRows=Object.values(result.accumulationZoneMetrics||{}).filter(zone=>Number.isFinite(zone.conveyorSpeedMmPerSecond));
     if(conveyorRows.length)rows[index].conveyorResults=conveyorRows.map(zone=>({
       id:zone.id,ownerEquipmentId:zone.ownerEquipmentId,conveyorSpeedMmPerSecond:zone.conveyorSpeedMmPerSecond,
+      ...(zone.observer?{observer:zone.observer,upstreamControlEquipmentId:zone.upstreamControlEquipmentId,downstreamControlEquipmentId:zone.downstreamControlEquipmentId}:{}),
       ...(zone.conveyorLoss?{conveyorLoss:zone.conveyorLoss}:{}),
       ...(zone.dynamicLineBalancing?{dynamicLineBalancing:zone.dynamicLineBalancing}:{}),
       movingPitchMm:zone.movingPitchMm,accumulatedPitchMm:zone.accumulatedPitchMm,
@@ -5051,7 +5158,7 @@ function createSimPyBrowserEngine(host, files) {
 
 // One namespace for cached simulation outputs and consumers of their evidence.
 // Bump it when simulation mathematics or the serialized result contract changes.
-const SIMULATION_PROVENANCE_VERSION = 'ST_CURRENT:0.20.8/DES:0.5.0/cache:36';
+const SIMULATION_PROVENANCE_VERSION = 'ST_CURRENT:0.20.8/DES:0.5.0/cache:37';
 
 function canonicalSimulationInputSignature(input) {
   input=projectMachineDesignInput(input);

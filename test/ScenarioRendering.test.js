@@ -153,3 +153,28 @@ test('Basic High CAPEX uses machine packages and verifies a finalist on original
     assert.equal(saved.case.simulations[1].scenario.plantValidated,false);
   }finally{h.close();}
 });
+
+test('High CAPEX confirms production gains with higher overflow as engineering review',async()=>{
+  const sim=await simulatedEvidence(),h=browser({simulations:[sim]});
+  try{
+    h.w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+    h.w.STFlowUnits={labels:()=>({rate:"bpm"})};
+    const engine=h.w.SimulatorEngine,simulate=engine.simulateBatch;
+    engine.simulateBatch=async(input,options)=>{
+      const response=await simulate(input,options);
+      const replacement=input.case.equipment.some((e,i)=>e.nominalRatePerSecond!==sim.equipment[i].nominalRatePerSecond||
+        e.noiseProfile?.reliability?.mtbfMinutes!==sim.equipment[i].noiseProfile?.reliability?.mtbfMinutes||
+        e.noiseProfile?.reliability?.mttrMinutes!==sim.equipment[i].noiseProfile?.reliability?.mttrMinutes);
+      if(replacement)response.result.batch.statistics.totalOverflowUnits.mean+=100;
+      return response;
+    };
+    h.w.STWhatIf.render(sim,h.target,()=>{},{compact:true});
+    const card=h.target.querySelector('[data-tier="HIGH"]').closest('article');
+    await card._runMinimalSearch();
+    const entry=sim.whatIf.evaluations.find(e=>e.tier==='HIGH');
+    assert.equal(entry.status,'ENGINEERING_REVIEW_REQUIRED');
+    assert.equal(entry.originalVerification.passed,true);
+    assert.ok(entry.warnings.some(w=>w.rule==='REVIEW_INCREASED_OVERFLOW'&&w.stage==='original'));
+    assert.match(card.textContent,/Review increased overflow/);
+  }finally{h.close();}
+});

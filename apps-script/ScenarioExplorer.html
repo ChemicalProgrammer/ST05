@@ -1263,6 +1263,10 @@ window.STScenarioExplorer=(function(){
         });metrics.append(simple);metrics.append(el('p',(historical?tr('Historical')+' · ':'')+(unconfirmed?tr('No confirmed improvement.')+' ':tr(projected?'Estimated from short-window gain — verifying original run':provisional?'Provisional estimate':original?.passed?'Verified on original run':'Confirmed')+' · ')+tr('Base')+': '+displayed.baseline.oee.toFixed(2)+'% OEE'+(Number.isFinite(displayed.durationSeconds??displayed.baseline?.durationSeconds)?' · '+((displayed.durationSeconds??displayed.baseline.durationSeconds)/60)+' min × '+(displayed.rounds??displayed.baseline?.roundMetrics?.length??1)+' '+tr('rounds')+' · '+tr('matching seeds'):''),'scenario-baseline-note'));if(originalRequired&&shortCheck?.delta&&original?.candidate){metrics.append(el('p','Short-window paired gain: '+(shortCheck.delta.oeePercentagePoints>=0?'+':'')+shortCheck.delta.oeePercentagePoints.toFixed(2)+' pp · '+(shortCheck.delta.throughputPerMinute>=0?'+':'')+shortCheck.delta.throughputPerMinute.toFixed(2)+' '+STFlowUnits.labels(unit).rate,'scenario-baseline-note'));}var badge=host.querySelector('.analysis-capex');if(badge&&primaryTier==='HIGH'&&project.searchScope!=='ALL')badge.textContent='High CAPEX';
       }
 
+      if(primaryTier==='HIGH'&&displayed.candidate?.overflowUnits>displayed.baseline?.overflowUnits+1e-6){
+        const label=document.documentElement.lang==='es'?'Revisar desbordamiento':'Review increased overflow';
+        metrics.append(el('p',label+' · '+displayed.baseline.overflowUnits.toFixed(2)+' → '+displayed.candidate.overflowUnits.toFixed(2)+' '+unit,'scenario-baseline-note'));
+      }
       if(primaryTier==='HIGH'&&entry.evaluatedChanges?.length){
         const hypothetical=entry.evaluatedChanges.some(c=>c.analysisOnly);
         const es=document.documentElement.lang==='es';
@@ -1409,10 +1413,11 @@ window.STScenarioExplorer=(function(){
         // Dedicated Zero flow study. No reliability optimization, fluid screen,
         // replacement or buffer-length package enters any candidate evaluation.
         var reliabilityTargets=null,done=0,invalid=0,best=null,bestChanges=[],reviewBest=null,reviewChanges=[],finalistPool=new Map(),changes=[],design=null,factors=[],trialHistory=[],coverageComplete=false;
+        function overflowEligible(value,base){
+          return Number.isFinite(value?.overflowUnits)&&Number.isFinite(base?.overflowUnits)&&(primaryTier==='HIGH'||value.overflowUnits<=base.overflowUnits+1e-6);
+        }
         function resultEligible(value,base){
-          // Do not increase overflow versus the matched baseline. A result with
-          // residual overflow remains engineering review, never plant approval.
-          return value&&Number.isFinite(value.overflowUnits)&&Number.isFinite(base.overflowUnits)&&value.overflowUnits<=base.overflowUnits+1e-6&&improves(base,value);
+          return overflowEligible(value,base)&&improves(base,value);
         }
         function bestOf(items,base){
           return items.filter(item=>resultEligible(item.result,base)).sort((a,b)=>Number(a.result.overflowUnits>1e-6)-Number(b.result.overflowUnits>1e-6)||b.result.throughput-a.result.throughput||a.result.overflowUnits-b.result.overflowUnits||a.changes.length-b.changes.length)[0];
@@ -1484,7 +1489,7 @@ window.STScenarioExplorer=(function(){
               catch(error){if(cancelled()||budgetReached()||!String(error.message).startsWith('SCENARIO_'))throw error;response=null;invalid++;}
               if(cancelled())return;
               done++;trialHistory.push({stage:'OBSERVER_DOE',changes:proposal,result:response,control:!!point.control});
-              if(!point.control&&response&&Number.isFinite(response.overflowUnits)&&response.overflowUnits<=baseline.overflowUnits+1e-6)finalistPool.set(keyOf(proposal),{changes:proposal,result:response});
+              if(!point.control&&overflowEligible(response,baseline))finalistPool.set(keyOf(proposal),{changes:proposal,result:response});
             }
             observations.push({index:point.index,levels:point.levels,changes:proposal,roundMetrics:response?.roundMetrics,oee:response?.oee??null,throughput:response?.throughput??null,overflowUnits:response?.overflowUnits??null,feasible:!!response});
             setCounter('primary','Combinations',observations.length,factorial.designPoints.length);
@@ -1543,7 +1548,7 @@ window.STScenarioExplorer=(function(){
             var finalistScreenBase=await measured([],rankingPlan.screeningSeedOffset),screened=[];setCounter('base','Baseline batches',1,1);
             for(var screenedItem of finalists){rankingProgress.index++;var screenedResult=await measured(screenedItem.changes,rankingPlan.screeningSeedOffset);if(cancelled())return;screened.push({changes:screenedItem.changes,result:screenedResult});setCounter('primary','Finalists',screened.length,rankingProgress.total);}
             if(automaticBasic){
-              var promotion=STScenarioSearch.progressiveFinalists(screened.filter(item=>Number.isFinite(item.result.overflowUnits)&&item.result.overflowUnits<=finalistScreenBase.overflowUnits+1e-6),finalistScreenBase,config(source),source.equipment,2);
+              var promotion=STScenarioSearch.progressiveFinalists(screened.filter(item=>overflowEligible(item.result,finalistScreenBase)),finalistScreenBase,config(source),source.equipment,2);
               finalists=promotion.selected;
               evidence.phaseAudit.intermediatePromotion=Object.assign({},promotion,{selected:promotion.selected.map(item=>({changes:item.changes,throughput:item.result.throughput,oee:item.result.oee}))});
               if(!finalists.length){stopAfterScreen(promotion,finalistScreenBase,'INTERMEDIATE',screened);return;}
@@ -1649,9 +1654,15 @@ window.STScenarioExplorer=(function(){
               warnings=Array.from(new Map(warnings.concat(originalCandidate.warnings||[]).map(w=>[w.equipmentId+':'+w.rule,w])).values());
             }else evidence.originalVerification=STScenarioSearch.verifyOriginal(source,null,bestChanges);
             evidence.phaseAudit.originalVerification={status:evidence.originalVerification.status,run:evidence.originalVerification.run,passed:evidence.originalVerification.passed,reason:evidence.originalVerification.reason};
-            const originalAcceptable=evidence.originalVerification.passed===true&&Number.isFinite(evidence.originalVerification.candidate?.overflowUnits)&&Number.isFinite(evidence.originalVerification.baseline?.overflowUnits)&&evidence.originalVerification.candidate.overflowUnits<=evidence.originalVerification.baseline.overflowUnits+1e-6;
+            const originalAcceptable=evidence.originalVerification.passed===true&&overflowEligible(evidence.originalVerification.candidate,evidence.originalVerification.baseline);
             validated=validated&&originalAcceptable;
             if(!originalAcceptable&&evidence.originalVerification.passed){evidence.originalVerification.passed=false;evidence.originalVerification.status='OVERFLOW_REGRESSION';evidence.originalVerification.reason='ORIGINAL_OVERFLOW_INCREASED';}
+          }
+        }
+        if(primaryTier==='HIGH'){
+          for(const [stage,pair] of [['confirmation',evidence.independentCheck],['original',evidence.originalVerification]]){
+            const before=pair?.baseline?.overflowUnits,after=pair?.candidate?.overflowUnits;
+            if(after>before+1e-6)warnings.push({rule:'REVIEW_INCREASED_OVERFLOW',stage,before,after});
           }
         }
         evidence.warnings=warnings;record(!validated?'NOT_REPRODUCED':warnings.length?'ENGINEERING_REVIEW_REQUIRED':'IMPROVEMENT_REPRODUCED',evidence);

@@ -7,6 +7,12 @@
 #equipment-table-view .table-row-selected .equipment-table-control:not(:focus):not([aria-invalid=true]){
   background-color:var(--accent-soft);color:var(--selected-text);
 }
+#equipment-table-view .equipment-editor-table thead th {
+  vertical-align:middle;
+  text-align:center;
+}
+.equipment-editor-table tbody td:has(> .equipment-table-resize):not(.equipment-table-identity) {position:relative;}
+.equipment-editor-table tbody td > .equipment-table-resize {inset-inline-end:0;}
 </style>
 <script>
 // Advance presentation adapter. The original cards/inspector own the only
@@ -524,21 +530,31 @@ window.STEquipmentTable=(function(){
     handle.title=label+' · '+tr('Double-click to auto-fit','Doble clic para autoajustar');handle.setAttribute('aria-label',label);handle.setAttribute('role','separator');handle.setAttribute('aria-orientation','vertical');handle.tabIndex=0;
     function set(width){manualWidths.set(widthKey(layout,descriptor.id),clampWidth(width,descriptor.min));applyWidths(layout);}
     function reset(){cancelGroupMotion(layout);manualWidths.delete(widthKey(layout,descriptor.id));fitColumns(layout);}
-    handle.addEventListener('dblclick',e=>{e.preventDefault();reset();});
+    function autoFit(e){e.preventDefault();reset();}
+    handle.addEventListener('dblclick',autoFit);
     handle.addEventListener('keydown',e=>{
       if(!['ArrowLeft','ArrowRight','Home'].includes(e.key))return;
       e.preventDefault();if(e.key==='Home')reset();else set(descriptor.width+(e.key==='ArrowLeft'?-8:8));
     });
-    handle.addEventListener('pointerdown',e=>{
+    function beginResize(e){
       if(layout.groupMotion)applyWidths(layout);
       var x=e.clientX,initial=descriptor.width,old=manualWidths.get(widthKey(layout,descriptor.id)),moved=false;
       function move(ev){if(!moved&&Math.abs(ev.clientX-x)<2)return;moved=true;set(initial+ev.clientX-x);}
       function clear(){layout.table.classList.remove('equipment-table-resizing');}
-      startGesture(e,handle,ev=>{layout.table.classList.add('equipment-table-resizing');move(ev);},ev=>{move(ev);clear();},()=>{
+      startGesture(e,e.currentTarget,ev=>{layout.table.classList.add('equipment-table-resizing');move(ev);},ev=>{move(ev);clear();},()=>{
         if(old===undefined)manualWidths.delete(widthKey(layout,descriptor.id));else manualWidths.set(widthKey(layout,descriptor.id),old);
         applyWidths(layout);clear();
       });
-    });
+    }
+    handle.addEventListener('pointerdown',beginResize);
+    descriptor.extendDivider=function(cell){
+      var segment=node('span','equipment-table-resize');
+      segment.setAttribute('aria-hidden','true');segment.title=handle.title;
+      segment.addEventListener('pointerdown',beginResize);
+      segment.addEventListener('dblclick',autoFit);
+      segment.addEventListener('click',e=>e.stopPropagation());
+      cell.append(segment);
+    };
   }
   function appendColumn(layout,headRow,unitRow,colgroup,id,label,group){
     var parts=headingParts(label),col=node('col'),head=node('th','equipment-table-column',parts.name),unit=node('th','equipment-table-unit',parts.unit);
@@ -653,6 +669,16 @@ window.STEquipmentTable=(function(){
       });
       table.append(cols);
     });
+    // Extend each visible header edge to the column ending at that edge.
+    // A spanning title or group has only its outer divider.
+    for(const row of [groupRow,top,bottom]){
+      let end=row===groupRow?0:2;
+      for(const cell of row.cells){
+        if(row!==groupRow)while(layout.columns[end]?.collapsed)end++;
+        end+=cell.colSpan;
+        if(!cell.querySelector('.equipment-table-resize'))layout.columns[end-1].extendDivider(cell);
+      }
+    }
     head.append(groupRow,top,bottom);table.append(head);
     var body=node('tbody');
     cards.forEach(card=>{
@@ -669,6 +695,7 @@ window.STEquipmentTable=(function(){
       row.addEventListener('click',event=>selectRow(event,card.dataset.equipmentId,layout));
       rowActions.push({card,row,verdict,symbol,layout});body.append(row);
     });
+    layout.columns.forEach(column=>column.cells.forEach(column.extendDivider));
     table.append(body);scroller.append(table);host.append(scroller);
   }
   function refresh(){

@@ -83,9 +83,11 @@ dialog::backdrop { background: var(--overlay); } dialog[open] { display:flex; fl
 /* Basic Settings has no tab strip or nested presentation. Retain the same
    subsection tokens and give each visible group exactly one shared gap. */
 #settings-dialog[data-settings-layout=compact] > .settings-tabs {display:none!important;}
-#settings-dialog[data-settings-layout=compact] > .dialog-body {display:grid;align-content:start;gap:var(--subsection-gap);}
+#settings-dialog[data-settings-layout=compact] {height:auto;max-height:calc(100dvh - 32px);}
+#settings-dialog[data-settings-layout=compact] > .dialog-body {display:grid;align-content:start;flex:0 1 auto;gap:var(--space-3);}
+#settings-dialog[data-settings-layout=compact] .appearance-footer:has(> #appearance-status:empty) {display:none;}
 #settings-dialog[data-settings-layout=compact] > .dialog-body > [data-settings-page]:not(.hidden) {display:grid;gap:var(--subsection-gap);min-width:0;}
-#settings-dialog[data-settings-layout=compact] [data-settings-page] > .settings-section.st-subsection {margin:0;}
+#settings-dialog[data-settings-layout=compact] :is(#settings-page-case,#settings-page-appearance,#settings-page-storage) > .settings-section.st-subsection {margin:0;}
 #settings-dialog[data-settings-layout=compact] :is(#settings-page-simulation,#settings-page-gemini,#settings-chart-section,.settings-case-options),
 #settings-dialog :is(#settings-appearance-title-general,#settings-appearance-title-compact)[hidden],
 #settings-dialog[data-settings-layout=compact] #settings-error:empty {display:none!important;}

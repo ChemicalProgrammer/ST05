@@ -39,23 +39,27 @@
       return state.activeCase && Array.isArray(state.activeCase.equipment) && state.activeCase.equipment.length >= 2;
     }
 
+    function simulationDisplayName(simulation) {
+      return simulation.name==='Baseline' ? (window.STLanguage?.translate('Baseline')||'Baseline') : simulation.name;
+    }
+    window.addEventListener('st-language-change',function(){if(state.activeCase)renderWorkspaceTabs();});
     function renderWorkspaceTabs() {
       var target = document.getElementById('workspace-tabs');
       if (!target) return;
       target.textContent = '';
       var simulations = state.activeCase?.simulations || [];
       var selector=document.getElementById('simulation-selector');selector.replaceChildren();
-      simulations.forEach(function(simulation){var option=document.createElement('option');option.value=simulation.id;option.textContent=simulation.name;selector.appendChild(option);});
+      simulations.forEach(function(simulation){var option=document.createElement('option');option.value=simulation.id;option.textContent=simulationDisplayName(simulation);selector.appendChild(option);});
       selector.value=state.activeSimulationId||'';
       toggle('workspace-tabs', Boolean(simulations.length));
       simulations.forEach(function(tab) {
         var button = document.createElement('button'); button.type = 'button';
         var isActive = state.workspaceView !== 'comparison' && tab.id === state.activeSimulationId;
         button.className = 'workspace-tab nav-item app-section-tab' + (isActive ? __ST_TEXT__('client.workspace_tab_active') : '');
-        button.innerHTML=STIcons.svg('play');var label=document.createElement('span');label.className='nav-label';label.textContent=tab.name;button.appendChild(label);
-        button.setAttribute('aria-label',tab.name);button.setAttribute('aria-current',isActive?'page':'false');
+        button.innerHTML=STIcons.svg('play');var label=document.createElement('span');label.className='nav-label';label.textContent=simulationDisplayName(tab);button.appendChild(label);
+        button.setAttribute('aria-label',simulationDisplayName(tab));button.setAttribute('aria-current',isActive?'page':'false');
         button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-        button.title = (isActive ? __ST_TEXT__('client.active_simulation') : __ST_TEXT__('client.open_simulation')) + tab.name;
+        button.title = (isActive ? __ST_TEXT__('client.active_simulation') : __ST_TEXT__('client.open_simulation')) + simulationDisplayName(tab);
         button.addEventListener('click', function() { activatePersistentSimulation(tab.id); });
         target.appendChild(button);
       });
@@ -87,7 +91,7 @@
 
     function initializePersistentSimulations() {
       if (!Array.isArray(state.activeCase.simulations) || !state.activeCase.simulations.length) {
-        state.activeCase.simulations = [{ id: 'simulation-a', name: __ST_TEXT__('client.simulation_a'), equipment: cloneJson(state.activeCase.equipment || []), dynamicConfig: {}, results: null }];
+        state.activeCase.simulations = [{ id: 'simulation-a', name: __ST_TEXT__('view.baseline'), equipment: cloneJson(state.activeCase.equipment || []), dynamicConfig: {}, results: null }];
       }
       state.activeCase.simulations.forEach(function(sim){if(!sim.createdAt)sim.createdAt=new Date().toISOString();if(!sim.updatedAt)sim.updatedAt=sim.createdAt;});
       state.activeSimulationId = state.activeCase.simulations.some(function(sim){return sim.id===state.activeCase.activeSimulationId;})?state.activeCase.activeSimulationId:state.activeCase.simulations[0].id;

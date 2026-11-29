@@ -197,7 +197,7 @@ function normalizeSimulations_(simulations, fallbackEquipment, fallbackConfig) {
   if(Array.isArray(simulations)&&!simulations.length)throw createSimulatorError_('INVALID_CASE','Keep at least one simulation in a case.');
   var ids={};
   var source = Array.isArray(simulations) && simulations.length ? simulations : [{
-    id: 'simulation-a', name: 'Simulation A', equipment: fallbackEquipment || [],
+    id: 'simulation-a', name: 'Baseline', equipment: fallbackEquipment || [],
     dynamicConfig: normalizeObject_(fallbackConfig), results: null
   }];
   return source.map(function(simulation, index) {
@@ -206,7 +206,7 @@ function normalizeSimulations_(simulations, fallbackEquipment, fallbackConfig) {
     var simulationEquipment = normalizeEquipmentList_(simulation.equipment === undefined ? fallbackEquipment : simulation.equipment || []);
     return {
       id: typeof simulation.id === 'string' && simulation.id ? simulation.id : generateSimulationId_(index),
-      name: typeof simulation.name === 'string' && simulation.name ? simulation.name.slice(0, 120) : 'Simulation ' + simulationLetter_(index),
+      name: typeof simulation.name === 'string' && simulation.name ? simulation.name.slice(0, 120) : (index === 0 ? 'Baseline' : 'Simulation ' + simulationLetter_(index)),
       equipment: simulationEquipment,
       dynamicConfig: normalizeObject_(simulation.dynamicConfig),
       playbackRate: [0.2,0.5,1,2,5,10,20,50,100,200,500,1000,2000,5000,10000,20000,50000,1000000].includes(Number(simulation.playbackRate))?Number(simulation.playbackRate):1,

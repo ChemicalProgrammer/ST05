@@ -111,6 +111,18 @@
     }
 
     function readPlantLimits(card,characteristics){
+        if(equipmentField(card,'.equipment-type').value!=='CONVEYOR'){
+          const targets={};
+          for(const [id,key] of [['mtbf','mtbfTargetMinutes'],['mttr','mttrTargetMinutes']]){
+            const input=equipmentField(card,'.target-'+id);
+            if(input.validity.badInput||input.value!==''&&!(input.valueAsNumber>0)){
+              showError({message:equipmentField(card,'.equipment-name').value+' · '+id.toUpperCase()+' > 0 min'});return false;
+            }
+            if(input.value!=='')targets[key]=input.valueAsNumber;
+          }
+          if(Object.keys(targets).length)characteristics.reliabilityTargets=targets;else delete characteristics.reliabilityTargets;
+        }
+
         if(equipmentField(card,'.equipment-type').value==='CONVEYOR'&&window.STEquipmentTable?.limitFields){
           const limits={};
           for(const [name,en,es] of STEquipmentTable.limitFields){
@@ -134,15 +146,16 @@
       const updates=[];
       for(const card of document.querySelectorAll('#equipment-list .equipment-card')){
         const equipment=record?.equipment.find(e=>e.id===card.dataset.equipmentId);
-        if(!equipment||equipmentField(card,'.equipment-type').value!=='CONVEYOR')continue;
+        if(!equipment)continue;
+        const key=equipmentField(card,'.equipment-type').value==='CONVEYOR'?'plantLimits':'reliabilityTargets';
         const values={};if(!readPlantLimits(card,values))return false;
         for(const item of new Set([equipment,simulation?.equipment?.find(e=>e.id===equipment.id)])){
-          if(item&&JSON.stringify(item.characteristics?.plantLimits)!==JSON.stringify(values.plantLimits))updates.push({item,values});
+          if(item&&JSON.stringify(item.characteristics?.[key])!==JSON.stringify(values[key]))updates.push({item,values,key});
         }
       }
-      for(const {item,values} of updates){
+      for(const {item,values,key} of updates){
         item.characteristics={...item.characteristics};
-        if(values.plantLimits)item.characteristics.plantLimits=values.plantLimits;else delete item.characteristics.plantLimits;
+        if(values[key])item.characteristics[key]=values[key];else delete item.characteristics[key];
       }
       if(updates.length){state.isDirty=true;autosave.change();}
       return true;
@@ -220,6 +233,17 @@
       Array.from(card.children).slice(1).forEach(function(child){fields.appendChild(child);});
       card.appendChild(fields); card._fields = fields; fields._owner = card; card._refreshFormatPreview = function(){ updateFormatZoneVisibility(card); renderFormatZonePreview(card); };
       STReliabilityControls(card);
+      for(const [id,key,en,es] of [['mtbf','mtbfTargetMinutes','Minimum MTBF target','MTBF mínimo objetivo'],['mttr','mttrTargetMinutes','Maximum MTTR target','MTTR máximo objetivo']]){
+        const label=document.createElement('label'),input=document.createElement('input');
+        label.textContent=(document.documentElement.lang==='es'?es:en)+' (min)';
+        input.type='number';input.step='any';input.min='0';input.className='target-'+id;
+        input.value=equipment.characteristics?.reliabilityTargets?.[key]??'';
+        input.addEventListener('input',event=>event.stopPropagation());
+        input.addEventListener('change',event=>{event.stopPropagation();capturePlantLimits();});
+        label.append(input);equipmentField(card,'.equipment-grid').append(label);
+        const sync=()=>{label.hidden=equipmentField(card,'.equipment-type').value==='CONVEYOR';};
+        equipmentField(card,'.equipment-type').addEventListener('change',sync);sync();
+      }
       STEquipmentRoles.attach(card,equipment);
       attachDynamicBalancing(card,equipment);
       for (var segment of ['discharge-runout','reject-runout']) {

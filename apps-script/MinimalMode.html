@@ -5,8 +5,8 @@ window.STMinimalMode=(function(){
   var runStopRequested=false,runStopTask=null;
   var runStartedAt=null,searchStartedAt=null;
   var runProgress=0,searchProgress=0,searchCard=null,searchCompleted=0,searchTotal=1,tableKey='',resultKey='',scenarioOwner=null,scenarioResult=null,readinessCache=null,searchMessage='',lastOwner=null;
-  var tiers=['ZERO','MEDIUM'],searchTiers=[];
-  var executionPolicy='ZERO_V6_MEDIUM_BUFFER_V1';
+  var tiers=['ZERO','MEDIUM','HIGH'],searchTiers=[];
+  var executionPolicy='OBSERVER_CAPEX_HIGH_V1';
   function cardTier(card,simulationId){
     if(card?.dataset?.capexExecutionPolicy!==executionPolicy||typeof card._runMinimalSearch!=='function')return null;
     return tiers.find(tier=>card.dataset.motionKey===JSON.stringify([simulationId,'CAPEX',tier]))||null;
@@ -241,7 +241,7 @@ window.STMinimalMode=(function(){
     searchProgress=Math.max(searchProgress,Math.min(99.9,(searchCompleted+Math.min(current,99.9)/100)/searchTotal*100));
     progress('minimal-search-progress',searchProgress);
     var tier=cardTier(searchCard,owner()?.id)||searchTiers[Math.min(searchCompleted,searchTiers.length-1)];
-    var label=tier==='MEDIUM'?tr('Medium CAPEX'):tr('Zero CAPEX');
+    var label=tier==='HIGH'?tr('High CAPEX'):tier==='MEDIUM'?tr('Medium CAPEX'):tr('Zero CAPEX');
     var position=searchTiers.indexOf(tier)+1;
     el('minimal-search-tier').textContent=searchTotal>1?label+' ('+position+'/'+searchTotal+')':label;
   }

@@ -29,8 +29,8 @@ export function canonicalSimulationInputSignature(input) {
     version: SIMULATION_PROVENANCE_VERSION+(dynamicMode?'/DLB:2':run.dynamicLineBalancingEnabled===true?'/DLB:1':'')+(macroScrap?'/SCRAP:3':''),
     unitOfFlow: input.case.unitOfFlow || 'units',
     equipment: input.case.equipment.map(item=>{
-      if(item.characteristics?.plantLimits){
-        const characteristics={...item.characteristics};delete characteristics.plantLimits;
+      if(item.characteristics?.plantLimits||item.characteristics?.reliabilityTargets){
+        const characteristics={...item.characteristics};delete characteristics.plantLimits;delete characteristics.reliabilityTargets;
         item={...item,characteristics};
       }
       const inactiveDynamic=item.processData?.dynamicLineBalancing&&item.processData?.accumulation?.speedMode!=='DYNAMIC'&&!(run.dynamicLineBalancingEnabled===true&&item.processData.dynamicLineBalancing.enabled===true);

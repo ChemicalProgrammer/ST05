@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
-import {scenarioEvidenceInput} from './helpers/ScenarioEvidenceFixture.js';
+import vm from 'node:vm';
+import {scenarioEvidenceInput,simulatedEvidence} from './helpers/ScenarioEvidenceFixture.js';
 import {completeSyntheticScenarioSource} from './helpers/CompletedScenarioFixture.js';
 
 function browser(record){
@@ -124,5 +125,31 @@ test('an unsupported saved scenario field renders as unavailable',()=>{
       const target=row.querySelector('.scenario-target');
       if(target){assert.equal(target.disabled,true);assert.notEqual(target.max,'NaN');}
     }
+  }finally{h.close();}
+});
+
+
+test('Basic High CAPEX uses machine packages and verifies a finalist on original seeds',async()=>{
+  const sim=await simulatedEvidence(),h=browser({simulations:[sim]});
+  try{
+    h.w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+    h.w.STFlowUnits={labels:()=>({rate:'bpm'})};
+    h.w.STWhatIf.render(sim,h.target,()=>{},{compact:true});
+    const card=h.target.querySelector('[data-tier=HIGH]').closest('article');
+    assert.equal(card.hidden,false);
+    const outcome=await card._runMinimalSearch();
+    assert.equal(outcome.started,true);
+    const entry=sim.whatIf.evaluations.find(e=>e.tier==='HIGH');
+    assert.ok(entry.phaseAudit.observerDesigns.length);
+    assert.ok(entry.evaluatedChanges.every(c=>c.interventionType==='REPLACEMENT'));
+    assert.equal(entry.originalVerification.passed,true);
+    assert.deepEqual(Array.from(entry.originalVerification.candidate.roundMetrics,r=>r.seed),sim.results.batch.rows.map(r=>r.seed));
+    const server=vm.createContext({Utilities:{getUuid:()=>'fixture-id'},generateSimulationId_:()=>'scenario',createSimulatorError_:(code,message)=>Object.assign(Error(message),{code})});
+    for(const file of ['ScenarioEngine.gs','ScenarioService.gs'])vm.runInContext(fs.readFileSync('apps-script/'+file,'utf8'),server);
+    const saved=server.prepareScenarioFromRecord_({expectedRevision:1,origin:'REVIEWED',sourceSignature:entry.sourceSignature,simulationId:sim.id,
+      proposal:{title:'High CAPEX test',tier:'HIGH',basis:'HYBRID',analysisOnly:true,changes:entry.evaluatedChanges}},
+      {revision:1,simulations:[sim],metadata:{workspaceMode:'MINIMAL'}},{});
+    assert.equal(saved.case.simulations[1].scenario.capex,'HIGH');
+    assert.equal(saved.case.simulations[1].scenario.plantValidated,false);
   }finally{h.close();}
 });

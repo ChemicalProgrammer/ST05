@@ -90,8 +90,8 @@ window.STSettings = (function() {
   function observationRows(simulation){
     return simulation?.results?.batch?.rows||[];
   }
-  function hasConveyorObservations(simulation){
-    return observationRows(simulation).some(row=>row.conveyorResults?.some(zone=>zone.observer?.version===1))
+  function hasSimulationObservations(simulation){
+    return Object.keys(simulation?.results?.equipmentMetrics||{}).length>0||observationRows(simulation).some(row=>row.conveyorResults?.some(zone=>zone.observer?.version===1))
       ||Object.values(simulation?.results?.accumulationZoneMetrics||{}).some(zone=>zone.observer?.version===1);
   }
   function conveyorObservationExport(simulation,record){
@@ -115,10 +115,10 @@ window.STSettings = (function() {
       if(single.length)return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
     }
     function header(){
-      return {controlDiagnosis:window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment),schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+      return {controlDiagnosis:window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig),schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
-        coverage:'Only instrumented physical zones. Empty conveyor lists indicate missing observations.'};
+        coverage:'Machine statistics and instrumented physical zones. Machine exposure and failure counts span all observed replications.'};
     }
     return {...header(),rounds};
   }
@@ -126,7 +126,7 @@ window.STSettings = (function() {
     const result=simulation?.results;
     if(!result?.summary||result.provisional||result.replicationStatus?.state!=='COMPLETE')return false;
     const rows=result.batch?.rows,expected=result.replicationStatus.rounds??result.batch?.rounds??result.rounds??1;
-    return (rows?.length?rows.length===expected:expected===1)&&hasConveyorObservations(simulation);
+    return (rows?.length?rows.length===expected:expected===1)&&hasSimulationObservations(simulation);
   }
   function syncObservationButton(id,simulation,available){
     const button=el(id);
@@ -149,7 +149,7 @@ window.STSettings = (function() {
     const make=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
     const fmt=n=>Number.isFinite(n)?n.toLocaleString(es?'es-MX':'en-US',{maximumFractionDigits:2}):'—';
     const title=dialog.querySelector('h2'),body=dialog.querySelector('.dialog-body'),close=dialog.querySelector('button');
-    title.textContent=tr('Conveyor observations','Observaciones de conveyors');
+    title.textContent=tr('Simulation observations','Observaciones de la simulación');
     close.textContent=tr('Done','Listo');close.onclick=()=>dialog.close();
     const select=make('select'),label=make('label',tr('Round ','Ronda ')),content=make('div');
     for(const [i,round] of data.rounds.entries()){
@@ -157,9 +157,37 @@ window.STSettings = (function() {
       option.value=String(i);select.append(option);
     }
     label.append(select);body.replaceChildren(make('p',data.simulationName),label,content);
+    const classified=(data.controlDiagnosis?.machines||[]).filter(m=>m.reliability?.quadrant);
+    if(classified.length){
+      const figure=make('figure'),caption=make('figcaption',tr('Observed / target · MTBF (horizontal), MTTR (vertical)','Observado / objetivo · MTBF (horizontal), MTTR (vertical)'));
+      const svg=(tag,attrs)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
+      const plot=svg('svg',{viewBox:'0 0 480 190',role:'img','aria-label':caption.textContent,width:'100%',height:190});
+      const xmax=Math.max(2,...classified.map(m=>m.reliability.mtbfRatio))*1.05,ymax=Math.max(2,...classified.map(m=>m.reliability.mttrRatio))*1.05;
+      const x=v=>25+430*v/xmax,y=v=>164-145*v/ymax;
+      for(const [x1,y1,x2,y2] of [[x(0),y(0),x(xmax),y(0)],[x(0),y(0),x(0),y(ymax)],[x(1),y(0),x(1),y(ymax)],[x(0),y(1),x(xmax),y(1)]]){
+        plot.append(svg('line',{x1,y1,x2,y2,stroke:'var(--line-strong)'}));
+      }
+      for(const [xx,yy] of [[x(1),182],[7,y(1)]]){
+        const one=svg('text',{x:xx,y:yy,fill:'currentColor'});one.textContent='1';plot.append(one);
+      }
+      for(const m of classified){
+        const dot=svg('circle',{cx:x(m.reliability.mtbfRatio),cy:y(m.reliability.mttrRatio),r:5,fill:'var(--accent)'});
+        const title=svg('title',{});title.textContent=m.name+' · MTBF '+fmt(m.reliability.mtbfRatio)+' × · MTTR '+fmt(m.reliability.mttrRatio)+' ×';dot.append(title);plot.append(dot);
+      }
+      figure.append(caption,plot);body.insertBefore(figure,label);
+    }
+    for(const m of data.controlDiagnosis?.machines||[]){
+      const r=m.reliability;if(!r)continue;
+      const detail=make('details');
+      detail.append(make('summary',m.name+' · High CAPEX'),make('p',tr('Failures','Fallas')+' '+fmt(r.failures)+' · '+tr('Exposure','Exposición')+' '+fmt(r.exposureHours)+' h'),
+        make('p','MTBF '+fmt(r.observedMtbfMinutes)+' / '+fmt(r.references.mtbfTargetMinutes)+' min · MTTR '+fmt(r.observedMttrMinutes)+' / '+fmt(r.references.mttrTargetMinutes)+' min'),
+        make('p',(({IMPROVE_MTBF:tr('Investigate failure frequency','Investigar frecuencia de fallas'),IMPROVE_MTTR:tr('Investigate repair duration','Investigar duración de reparación'),REVIEW_BOTH:tr('Review reliability and repair time','Evaluar confiabilidad y tiempo de reparación'),MONITOR:tr('Monitor','Monitorear')})[r.quadrant]||tr('Insufficient data or targets','Faltan datos o metas'))+(r.provisional?' · provisional':'')));
+      for(const rec of data.controlDiagnosis.recommendations.filter(rec=>rec.tier==='HIGH'&&rec.equipmentId===m.equipmentId))detail.append(make('p',es?rec.es:rec.en));
+      body.insertBefore(detail,label);
+    }
     function draw(){
       const row=data.rounds[Number(select.value)||0];content.replaceChildren();
-      if(!row.conveyors.length){content.append(make('p',tr('No observations for this round.','Sin observaciones para esta ronda.')));return;}
+      if(!row?.conveyors.length){content.append(make('p',tr('No observations for this round.','Sin observaciones para esta ronda.')));return;}
       content.append(make('p',tr('Simulated duration','Duración simulada')+' · '+fmt(row.durationSeconds/60)+' min'));
       for(const zone of row.conveyors){
         const o=zone.observation,section=make('section'),table=make('table'),thead=table.createTHead().insertRow(),tbody=table.createTBody();
@@ -206,12 +234,12 @@ window.STSettings = (function() {
     }
     const observations=el('settings-export-observations');
     if(observations){
-      const es=document.documentElement.lang==='es',available=hasConveyorObservations(simulationProvider?.());
+      const es=document.documentElement.lang==='es',available=hasSimulationObservations(simulationProvider?.());
       observations.disabled=!available||performanceLocked()||!!window.STMinimalMode?.busy?.()||!!window.STSimulation2D?.isRunning?.();
       const label=es?'Observaciones de la simulación (JSON)':'Simulation observations (JSON)';
       const caption=observations.querySelector('.observer-caption');if(caption)caption.textContent=label;
       observations.setAttribute('aria-label',label);
-      observations.title=available?(es?'Exportar los episodios por conveyor y ronda de la simulación seleccionada.':'Export conveyor episodes by round for the selected simulation.'):(es?'Ejecuta una simulación numérica con conveyors para registrar observaciones.':'Run a numerical simulation with physical conveyors to record observations.');
+      observations.title=available?(es?'Exportar diagnóstico por máquina y episodios por conveyor.':'Export machine diagnostics and conveyor episodes.'):(es?'Ejecuta una simulación numérica para registrar observaciones.':'Run a numerical simulation to record observations.');
     }
   }
   function syncPerformanceControls(){

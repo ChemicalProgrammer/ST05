@@ -2,7 +2,7 @@ import {scenarioPairedSummary,planScenarioReplications} from './ScenarioStatisti
 import {resolvePlannedStops} from '../simulation/PlantCalendarSchedule.js';
 import {scenarioSourceReadiness} from './ScenarioReadiness.js';
 import {canonicalSimulationInputSignature} from '../simulation/SimulationProvenance.js';
-import {applyScenarioChanges,scenarioPlantValue,SCENARIO_FIELDS} from './ScenarioPlanner.js';
+import {equipmentReliabilityAssessment,applyScenarioChanges,scenarioPlantValue,SCENARIO_FIELDS} from './ScenarioPlanner.js';
 import {applyProductProfile} from '../simulation/ProductProfiles.js';
 import {resolveAccumulationZoneDefinition} from '../simulation/FormatGeometryAdapter.js';
 import {projectMachineDesign} from '../simulation/SimulationValidation.js';
@@ -421,7 +421,7 @@ export function assessScenarioOriginalVerification(simulation,candidate,changes)
 // Mechanism-oriented diagnostic. Never infer a PLC root cause from counts;
 // use them to allocate physical experiments. Replicated scalar metrics are
 // means; a legacy zone snapshot is explicitly a representative round only.
-export function scenarioControlDiagnostics(result,equipment=[]){
+export function scenarioControlDiagnostics(result,equipment=[],config={}){
   if(!result?.summary||!(result.durationSeconds>0))return null;
   const duration=result.durationSeconds,minutes=duration/60,rows=result.batch?.rows||[],rounds=result.batch?.rounds||1;
   const finite=v=>Number.isFinite(v)?v:null,ratio=(a,b)=>Number.isFinite(a)&&b>0?a/b:null;
@@ -473,6 +473,33 @@ export function scenarioControlDiagnostics(result,equipment=[]){
       backupSignalPulsingSeconds:read('backupSignalPulsingSeconds'),backupSignalBlockedSeconds:read('backupSignalBlockedSeconds'),overflowUnits:read('overflowUnits')};
   });
   const recommendations=[];
+  for(const machine of machines){
+    const e=equipment.find(item=>item.id===machine.equipmentId);
+    const assessment=equipmentReliabilityAssessment(e,config);
+    const refs=e.characteristics?.reliabilityTargets||{};
+    const exposure=metric(e.id,'reliabilityExposureSeconds');
+    const count=machine.failureCount,seconds=machine.failureSeconds;
+    const failures=count===null?null:Math.round(count*rounds);
+    const mtbf=count>0&&exposure!==null?exposure/count/60:null;
+    const mttr=count>0&&seconds!==null?seconds/count/60:null;
+    const bf=refs.mtbfTargetMinutes>0&&mtbf!==null?mtbf/refs.mtbfTargetMinutes:null;
+    const tr=refs.mttrTargetMinutes>0&&mttr!==null?mttr/refs.mttrTargetMinutes:null;
+    machine.reliability={exposureHours:exposure===null?null:exposure*rounds/3600,failures,observedMtbfMinutes:mtbf,observedMttrMinutes:mttr,
+      references:refs,mtbfRatio:bf,mttrRatio:tr,provisional:failures===null||failures<2,
+      quadrant:bf===null||tr===null?null:bf<1?(tr>1?'REVIEW_BOTH':'IMPROVE_MTBF'):(tr>1?'IMPROVE_MTTR':'MONITOR')};
+    const add=(kind,path,en,es,value,unit)=>recommendations.push({tier:'HIGH',kind,path,equipmentId:e.id,name:e.name,en,es,
+      evidence:[{field:kind,en,es,value,unit}]});
+    if(assessment.status!=='NOT EVALUATED'&&count>0&&seconds>0){
+      if(bf===null||bf<1)add('MTBF','noiseProfile.reliability.mtbfMinutes','Investigate failure frequency','Investigar frecuencia de fallas',failures,'events');
+      if(tr===null||tr>1)add('MTTR','noiseProfile.reliability.mttrMinutes','Investigate repair time','Investigar tiempo de reparación',mttr,'min');
+    }
+    const running=metric(e.id,'runningSeconds');
+    const inlet=zones.some(z=>z.downstreamId===e.id&&z.observedValues.full>0);
+    const outlet=zones.some(z=>z.upstreamId===e.id&&z.observedValues.starved>0);
+    if(machine.outputCount>0&&running>0&&(inlet||outlet||running/duration>=.9)){
+      add('CAPACITY','nominalRatePerSecond','Test sustained machine capacity','Probar capacidad sostenida del equipo',100*running/duration,'%');
+    }
+  }
   for(const zone of zones){
     if(zone.observedRounds!==rounds)continue;
     const machine=equipment.find(e=>e.id===zone.equipmentId),geometry=machine?.processData;

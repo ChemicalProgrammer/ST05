@@ -29,8 +29,8 @@ function canonicalSimulationInputSignature(input) {
     version: SIMULATION_PROVENANCE_VERSION+(dynamicMode?'/DLB:2':run.dynamicLineBalancingEnabled===true?'/DLB:1':'')+(macroScrap?'/SCRAP:3':''),
     unitOfFlow: input.case.unitOfFlow || 'units',
     equipment: input.case.equipment.map(item=>{
-      if(item.characteristics?.plantLimits){
-        const characteristics={...item.characteristics};delete characteristics.plantLimits;
+      if(item.characteristics?.plantLimits||item.characteristics?.reliabilityTargets){
+        const characteristics={...item.characteristics};delete characteristics.plantLimits;delete characteristics.reliabilityTargets;
         item={...item,characteristics};
       }
       const inactiveDynamic=item.processData?.dynamicLineBalancing&&item.processData?.accumulation?.speedMode!=='DYNAMIC'&&!(run.dynamicLineBalancingEnabled===true&&item.processData.dynamicLineBalancing.enabled===true);
@@ -1980,6 +1980,9 @@ function scenarioAudit(simulation){
 const EQUIPMENT_RELIABILITY_POLICY=Object.freeze({availabilityTarget:.95,mtbfTargetMinutes:60,mttrTargetMinutes:10});
 function equipmentReliabilityAssessment(equipment,config={},policy=EQUIPMENT_RELIABILITY_POLICY){
   const e=equipment||{},r=e.noiseProfile?.reliability,split=e.processData?.equipment?.stopInputs;
+  const own=e.characteristics?.reliabilityTargets||{};
+  policy={...policy};
+  for(const key of ['mtbfTargetMinutes','mttrTargetMinutes'])if(Number.isFinite(own[key])&&own[key]>0)policy[key]=own[key];
   const target=Number.isFinite(policy.availabilityTarget)&&policy.availabilityTarget>0&&policy.availabilityTarget<1?policy.availabilityTarget:.95;
   const bfTarget=Number.isFinite(policy.mtbfTargetMinutes)&&policy.mtbfTargetMinutes>0?policy.mtbfTargetMinutes:60;
   const trTarget=Number.isFinite(policy.mttrTargetMinutes)&&policy.mttrTargetMinutes>0?policy.mttrTargetMinutes:10;
@@ -2393,7 +2396,10 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
     const failureFraction=diagnosis.durationSeconds>0&&observed?.failureSeconds>0?observed.failureSeconds/diagnosis.durationSeconds:0;
     const r=e.noiseProfile?.reliability,validReliability=simulation.dynamicConfig?.reliabilityEnabled!==false&&r?.mtbfMinutes>0&&r?.mttrMinutes>0;
     const reliabilityWarranted=validReliability&&failureFraction>=.01;
-    const capacityWarranted=deficit>.001;
+    const metrics=simulation.results?.batch?.equipmentStatistics?.[e.id];
+    const running=metrics?.runningSeconds?.mean??simulation.results?.equipmentMetrics?.[e.id]?.runningSeconds;
+    const saturated=diagnosis.durationSeconds>0&&running/diagnosis.durationSeconds>=.9;
+    const capacityWarranted=deficit>.001||saturated;
     return {equipment:e,model,deficit,failureFraction,reliabilityWarranted,capacityWarranted,
       priority:100*deficit+100*failureFraction+(limitingIds.has(e.id)?20:0)+(e.id===reference.id?5:0)};
   }).filter(p=>p.capacityWarranted||p.reliabilityWarranted).sort((a,b)=>b.priority-a.priority||a.equipment.id.localeCompare(b.equipment.id)).slice(0,SCENARIO_POLICY.maxReplacementTargets);
@@ -2417,7 +2423,7 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
         targetFeasibility:'NOT_ESTABLISHED',supplierTarget:false,engineeringReviewRequired:true}}];
   });
 }
-function planScenarios(simulation,{zeroOnly=false,mediumOnly=false}={}){
+function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOnly=false}={}){
   if(simulation.dynamicConfig?.machineDesignEnabled===false||simulation.dynamicConfig?.machineMaximumSpeedEnabled===false)simulation={...simulation,equipment:projectMachineDesign(simulation.equipment,simulation.dynamicConfig)};
   const audit=scenarioAudit(simulation),engineeringEquipment=scenarioEngineeringEquipment(simulation),diagnosis=diagnoseScenarioLosses(simulation);
   const capacityDiagnosis=diagnoseLineEfficiency(simulation.equipment,diagnosis.status==='OBSERVED'?simulation.results:null);
@@ -2427,7 +2433,7 @@ function planScenarios(simulation,{zeroOnly=false,mediumOnly=false}={}){
   const equipmentReliability=(simulation.equipment||[]).filter(e=>e.type!=='CONVEYOR'&&e.processData?.role!=='CONVEYOR').map(e=>equipmentReliabilityAssessment(e,simulation.dynamicConfig));
   equipmentReliability.forEach(r=>checks.push({equipmentId:r.equipmentId,rule:'EQUIPMENT_RELIABILITY',status:r.status==='NOT EVALUATED'?'NOT_EVALUATED':r.status,assessment:r,interpretation:'Engineering screening thresholds; not a replacement mandate.'}));
   function add(kind,tier,equipment,changes,evidence,priority,basis){
-    if(mediumOnly&&tier!=='MEDIUM')return;
+    if(highOnly&&tier!=='HIGH'||mediumOnly&&tier!=='MEDIUM')return;
     if(zeroOnly&&(tier!=='ZERO'||changes.some(c=>c.external||c.analysisOnly||c.path.startsWith('noiseProfile.reliability.')||c.path==='nominalRatePerSecond'||c.path==='processData.geometry.lactMm'||c.path.endsWith('RampUpSeconds')||c.path.endsWith('startupTimeSeconds'))))return;
     changes=changes.filter(c=>c.before!==c.after).map(c=>({...c,originTier:tier}));if(!changes.length)return;
     let disabledReason=null;try{applyScenarioChanges(simulation,changes,{tier,previewOnly:true});}catch(error){disabledReason=error.message;}
@@ -3154,7 +3160,7 @@ function assessScenarioOriginalVerification(simulation,candidate,changes){
 // Mechanism-oriented diagnostic. Never infer a PLC root cause from counts;
 // use them to allocate physical experiments. Replicated scalar metrics are
 // means; a legacy zone snapshot is explicitly a representative round only.
-function scenarioControlDiagnostics(result,equipment=[]){
+function scenarioControlDiagnostics(result,equipment=[],config={}){
   if(!result?.summary||!(result.durationSeconds>0))return null;
   const duration=result.durationSeconds,minutes=duration/60,rows=result.batch?.rows||[],rounds=result.batch?.rounds||1;
   const finite=v=>Number.isFinite(v)?v:null,ratio=(a,b)=>Number.isFinite(a)&&b>0?a/b:null;
@@ -3206,6 +3212,33 @@ function scenarioControlDiagnostics(result,equipment=[]){
       backupSignalPulsingSeconds:read('backupSignalPulsingSeconds'),backupSignalBlockedSeconds:read('backupSignalBlockedSeconds'),overflowUnits:read('overflowUnits')};
   });
   const recommendations=[];
+  for(const machine of machines){
+    const e=equipment.find(item=>item.id===machine.equipmentId);
+    const assessment=equipmentReliabilityAssessment(e,config);
+    const refs=e.characteristics?.reliabilityTargets||{};
+    const exposure=metric(e.id,'reliabilityExposureSeconds');
+    const count=machine.failureCount,seconds=machine.failureSeconds;
+    const failures=count===null?null:Math.round(count*rounds);
+    const mtbf=count>0&&exposure!==null?exposure/count/60:null;
+    const mttr=count>0&&seconds!==null?seconds/count/60:null;
+    const bf=refs.mtbfTargetMinutes>0&&mtbf!==null?mtbf/refs.mtbfTargetMinutes:null;
+    const tr=refs.mttrTargetMinutes>0&&mttr!==null?mttr/refs.mttrTargetMinutes:null;
+    machine.reliability={exposureHours:exposure===null?null:exposure*rounds/3600,failures,observedMtbfMinutes:mtbf,observedMttrMinutes:mttr,
+      references:refs,mtbfRatio:bf,mttrRatio:tr,provisional:failures===null||failures<2,
+      quadrant:bf===null||tr===null?null:bf<1?(tr>1?'REVIEW_BOTH':'IMPROVE_MTBF'):(tr>1?'IMPROVE_MTTR':'MONITOR')};
+    const add=(kind,path,en,es,value,unit)=>recommendations.push({tier:'HIGH',kind,path,equipmentId:e.id,name:e.name,en,es,
+      evidence:[{field:kind,en,es,value,unit}]});
+    if(assessment.status!=='NOT EVALUATED'&&count>0&&seconds>0){
+      if(bf===null||bf<1)add('MTBF','noiseProfile.reliability.mtbfMinutes','Investigate failure frequency','Investigar frecuencia de fallas',failures,'events');
+      if(tr===null||tr>1)add('MTTR','noiseProfile.reliability.mttrMinutes','Investigate repair time','Investigar tiempo de reparación',mttr,'min');
+    }
+    const running=metric(e.id,'runningSeconds');
+    const inlet=zones.some(z=>z.downstreamId===e.id&&z.observedValues.full>0);
+    const outlet=zones.some(z=>z.upstreamId===e.id&&z.observedValues.starved>0);
+    if(machine.outputCount>0&&running>0&&(inlet||outlet||running/duration>=.9)){
+      add('CAPACITY','nominalRatePerSecond','Test sustained machine capacity','Probar capacidad sostenida del equipo',100*running/duration,'%');
+    }
+  }
   for(const zone of zones){
     if(zone.observedRounds!==rounds)continue;
     const machine=equipment.find(e=>e.id===zone.equipmentId),geometry=machine?.processData;

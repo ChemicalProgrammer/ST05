@@ -139,6 +139,9 @@ export function scenarioAudit(simulation){
 export const EQUIPMENT_RELIABILITY_POLICY=Object.freeze({availabilityTarget:.95,mtbfTargetMinutes:60,mttrTargetMinutes:10});
 export function equipmentReliabilityAssessment(equipment,config={},policy=EQUIPMENT_RELIABILITY_POLICY){
   const e=equipment||{},r=e.noiseProfile?.reliability,split=e.processData?.equipment?.stopInputs;
+  const own=e.characteristics?.reliabilityTargets||{};
+  policy={...policy};
+  for(const key of ['mtbfTargetMinutes','mttrTargetMinutes'])if(Number.isFinite(own[key])&&own[key]>0)policy[key]=own[key];
   const target=Number.isFinite(policy.availabilityTarget)&&policy.availabilityTarget>0&&policy.availabilityTarget<1?policy.availabilityTarget:.95;
   const bfTarget=Number.isFinite(policy.mtbfTargetMinutes)&&policy.mtbfTargetMinutes>0?policy.mtbfTargetMinutes:60;
   const trTarget=Number.isFinite(policy.mttrTargetMinutes)&&policy.mttrTargetMinutes>0?policy.mttrTargetMinutes:10;
@@ -552,7 +555,10 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
     const failureFraction=diagnosis.durationSeconds>0&&observed?.failureSeconds>0?observed.failureSeconds/diagnosis.durationSeconds:0;
     const r=e.noiseProfile?.reliability,validReliability=simulation.dynamicConfig?.reliabilityEnabled!==false&&r?.mtbfMinutes>0&&r?.mttrMinutes>0;
     const reliabilityWarranted=validReliability&&failureFraction>=.01;
-    const capacityWarranted=deficit>.001;
+    const metrics=simulation.results?.batch?.equipmentStatistics?.[e.id];
+    const running=metrics?.runningSeconds?.mean??simulation.results?.equipmentMetrics?.[e.id]?.runningSeconds;
+    const saturated=diagnosis.durationSeconds>0&&running/diagnosis.durationSeconds>=.9;
+    const capacityWarranted=deficit>.001||saturated;
     return {equipment:e,model,deficit,failureFraction,reliabilityWarranted,capacityWarranted,
       priority:100*deficit+100*failureFraction+(limitingIds.has(e.id)?20:0)+(e.id===reference.id?5:0)};
   }).filter(p=>p.capacityWarranted||p.reliabilityWarranted).sort((a,b)=>b.priority-a.priority||a.equipment.id.localeCompare(b.equipment.id)).slice(0,SCENARIO_POLICY.maxReplacementTargets);
@@ -576,7 +582,7 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
         targetFeasibility:'NOT_ESTABLISHED',supplierTarget:false,engineeringReviewRequired:true}}];
   });
 }
-export function planScenarios(simulation,{zeroOnly=false,mediumOnly=false}={}){
+export function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOnly=false}={}){
   if(simulation.dynamicConfig?.machineDesignEnabled===false||simulation.dynamicConfig?.machineMaximumSpeedEnabled===false)simulation={...simulation,equipment:projectMachineDesign(simulation.equipment,simulation.dynamicConfig)};
   const audit=scenarioAudit(simulation),engineeringEquipment=scenarioEngineeringEquipment(simulation),diagnosis=diagnoseScenarioLosses(simulation);
   const capacityDiagnosis=diagnoseLineEfficiency(simulation.equipment,diagnosis.status==='OBSERVED'?simulation.results:null);
@@ -586,7 +592,7 @@ export function planScenarios(simulation,{zeroOnly=false,mediumOnly=false}={}){
   const equipmentReliability=(simulation.equipment||[]).filter(e=>e.type!=='CONVEYOR'&&e.processData?.role!=='CONVEYOR').map(e=>equipmentReliabilityAssessment(e,simulation.dynamicConfig));
   equipmentReliability.forEach(r=>checks.push({equipmentId:r.equipmentId,rule:'EQUIPMENT_RELIABILITY',status:r.status==='NOT EVALUATED'?'NOT_EVALUATED':r.status,assessment:r,interpretation:'Engineering screening thresholds; not a replacement mandate.'}));
   function add(kind,tier,equipment,changes,evidence,priority,basis){
-    if(mediumOnly&&tier!=='MEDIUM')return;
+    if(highOnly&&tier!=='HIGH'||mediumOnly&&tier!=='MEDIUM')return;
     if(zeroOnly&&(tier!=='ZERO'||changes.some(c=>c.external||c.analysisOnly||c.path.startsWith('noiseProfile.reliability.')||c.path==='nominalRatePerSecond'||c.path==='processData.geometry.lactMm'||c.path.endsWith('RampUpSeconds')||c.path.endsWith('startupTimeSeconds'))))return;
     changes=changes.filter(c=>c.before!==c.after).map(c=>({...c,originTier:tier}));if(!changes.length)return;
     let disabledReason=null;try{applyScenarioChanges(simulation,changes,{tier,previewOnly:true});}catch(error){disabledReason=error.message;}

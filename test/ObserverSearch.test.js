@@ -22,3 +22,16 @@ test('missing observation coverage stays unknown',()=>{
   assert.equal(zone.observedValues.earlyEmpty,undefined);
   assert.equal(zone.observedValues.starved,undefined);
 });
+
+test('High CAPEX uses each machine’s own targets and pooled failure exposure',()=>{
+  const equipment=['A','B','C'].map((id,i)=>({id,name:id,type:'FILLER',noiseProfile:{reliability:{mtbfMinutes:30,mttrMinutes:3}},
+    characteristics:{reliabilityTargets:{mtbfTargetMinutes:i===0?40:20,mttrTargetMinutes:i===1?2:4}}}));
+  const stats=n=>Object.fromEntries(Object.entries({failureCount:n,failureSeconds:n*180,reliabilityExposureSeconds:3600}).map(([k,mean])=>[k,{mean}]));
+  const result={durationSeconds:4500,summary:{},batch:{rounds:2,equipmentStatistics:{A:stats(2),B:stats(2),C:stats(0)}}};
+  const report=scenarioControlDiagnostics(result,equipment);
+  assert.deepEqual(report.machines.map(m=>m.reliability.quadrant),['IMPROVE_MTBF','IMPROVE_MTTR',null]);
+  assert.equal(report.machines[0].reliability.failures,4);
+  assert.equal(report.machines[0].reliability.exposureHours,2);
+  assert.equal(report.machines[2].reliability.observedMttrMinutes,null);
+  assert.deepEqual(report.recommendations.map(r=>[r.equipmentId,r.kind]),[['A','MTBF'],['B','MTTR']]);
+});

@@ -2,7 +2,7 @@ import {scenarioPairedSummary,planScenarioReplications} from './ScenarioStatisti
 import {resolvePlannedStops} from '../simulation/PlantCalendarSchedule.js';
 import {scenarioSourceReadiness} from './ScenarioReadiness.js';
 import {canonicalSimulationInputSignature} from '../simulation/SimulationProvenance.js';
-import {equipmentReliabilityAssessment,applyScenarioChanges,scenarioPlantValue,SCENARIO_FIELDS} from './ScenarioPlanner.js';
+import {equipmentWithRecordedInactiveReliability,equipmentReliabilityAssessment,applyScenarioChanges,scenarioPlantValue,SCENARIO_FIELDS} from './ScenarioPlanner.js';
 import {applyProductProfile} from '../simulation/ProductProfiles.js';
 import {resolveAccumulationZoneDefinition} from '../simulation/FormatGeometryAdapter.js';
 import {projectMachineDesign} from '../simulation/SimulationValidation.js';
@@ -407,7 +407,7 @@ export function assessScenarioOriginalVerification(simulation,candidate,changes)
   const baseline=plan.baseline,run={durationSeconds:plan.run.durationSeconds,rounds:plan.run.rounds,seed:plan.run.seed,numericalResolution:plan.run.numericalResolution||'PRECISE',engineId:plan.run.engineId,comparisonBasis:'ORIGINAL_FIXED_CALENDAR'};
   const common={policy,baseline,run,candidate:candidate||null,unitOfFlow:baseline.unitOfFlow,durationSeconds:run.durationSeconds,rounds:run.rounds,interpretation:'Descriptive comparison with the exact original horizon, resolution and seeds. Independent short-window statistical evidence is separate; one original round is not an independent confidence interval.'};
   if(!candidate)return {...common,passed:false,status:'NOT_EVALUATED',reason:'CANDIDATE_REQUIRED'};
-  let expected;try{const model=applyScenarioChanges(simulation,changes,{previewOnly:true});expected=canonicalSimulationInputSignature({case:{equipment:model.equipment,unitOfFlow:plan.inputUnit},run:plan.run});}catch(_){return {...common,passed:false,status:'INVALID',reason:'CANDIDATE_CONFIGURATION_INVALID'};}
+  let expected;try{const model=applyScenarioChanges(simulation,changes,{previewOnly:true});expected=canonicalSimulationInputSignature({case:{equipment:equipmentWithRecordedInactiveReliability(model.equipment,candidate.inputSignature),unitOfFlow:plan.inputUnit},run:plan.run});}catch(_){return {...common,passed:false,status:'INVALID',reason:'CANDIDATE_CONFIGURATION_INVALID'};}
   const issue=scenarioComparisonEvidenceIssue(baseline,candidate);
   const matched=baseline.roundMetrics.length===candidate.roundMetrics?.length&&baseline.roundMetrics.every(row=>candidate.roundMetrics.some(r=>r.seed===row.seed));
   if(issue||!matched||candidate.inputSignature!==expected)return {...common,passed:false,status:'INVALID',reason:issue||(!matched?'ORIGINAL_SEEDS_MISMATCH':'ORIGINAL_INPUT_SIGNATURE_MISMATCH')};

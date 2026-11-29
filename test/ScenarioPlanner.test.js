@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
-import {planScenarios,applyScenarioChanges,scenarioSignature,scenarioAudit,scenarioVariableCatalog} from '../src/analysis/ScenarioPlanner.js';
+import {planScenarios,applyScenarioChanges,scenarioSignature,scenarioSourceMatches,scenarioAudit,scenarioVariableCatalog} from '../src/analysis/ScenarioPlanner.js';
 function fixture(){const c={};vm.createContext(c);vm.runInContext(fs.readFileSync('apps-script/DemoCaseFactory.gs','utf8'),c);return {id:'a',name:'Simulation A',equipment:JSON.parse(JSON.stringify(c.createDemoCaseRequest_().equipment)),dynamicConfig:{durationSeconds:60,tickSeconds:.25,sampleEverySeconds:1,seed:17,commands:[]},results:null};}
 test('static design produces three explicit categories without inventing dynamic metrics',()=>{
  const sim=fixture(),snapshot=JSON.stringify(sim),plan=planScenarios(sim);
@@ -80,3 +80,16 @@ test('sensor hypotheses cover all eligible conveyors and machine targets respect
  assert.equal(JSON.stringify(sim),snapshot);
 });
 
+
+test('verified saved scenarios tolerate omitted inactive reliability totals but reject changed rates',()=>{
+  const sim=fixture(),unit=sim.equipment[0];
+  unit.noiseProfile={};
+  const inactive={mtbfMinutes:0,mttrMinutes:0};
+  unit.processData.equipment={stopInputs:{minor:inactive,major:inactive},mtbfMinutes:null,mttrMinutes:null};
+  const entry={sourceSimulationId:sim.id,sourceSignature:scenarioSignature(sim),originalVerification:{passed:true,candidate:{inputSignature:JSON.stringify({equipment:sim.equipment})}}};
+  delete unit.processData.equipment.mtbfMinutes;
+  delete unit.processData.equipment.mttrMinutes;
+  assert.ok(scenarioSourceMatches(sim,entry,scenarioSignature(sim)));
+  unit.nominalRatePerSecond+=1;
+  assert.equal(scenarioSourceMatches(sim,entry,scenarioSignature(sim)),false);
+});

@@ -1956,6 +1956,31 @@ function scenarioSignature(simulation){
   let hash=2166136261;for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}
   return (hash>>>0).toString(16)+':'+text.length;
 }
+// Older case exports stored null aggregate times for disabled failure classes.
+function equipmentWithRecordedInactiveReliability(equipment,signature){
+  let recorded;
+  try{recorded=JSON.parse(signature).equipment;}catch(_){return equipment;}
+  if(!Array.isArray(recorded)||recorded.length!==equipment.length)return equipment;
+  const fields=['mtbfMinutes','mttrMinutes'];
+  function inactive(unit){
+    const data=unit?.processData?.equipment,split=data?.stopInputs;
+    return !unit?.noiseProfile?.reliability&&split&&['minor','major'].every(kind=>fields.every(k=>split[kind]?.[k]===0))&&fields.every(k=>data[k]==null||data[k]===0);
+  }
+  return equipment.map((unit,i)=>{
+    const prior=recorded[i];
+    if(unit.id!==prior?.id||!inactive(unit)||!inactive(prior))return unit;
+    const data={...unit.processData.equipment},old=prior.processData.equipment;
+    for(const k of fields){if(Object.hasOwn(old,k))data[k]=old[k];else delete data[k];}
+    return {...unit,processData:{...unit.processData,equipment:data}};
+  });
+}
+function scenarioSourceMatches(simulation,entry,signature){
+  if(!entry||entry.sourceSimulationId!==simulation.id)return false;
+  if(entry.sourceSignature===signature)return true;
+  if(!entry.originalVerification?.passed)return false;
+  const equipment=equipmentWithRecordedInactiveReliability(simulation.equipment,entry.originalVerification.candidate?.inputSignature);
+  return equipment!==simulation.equipment&&scenarioSignature({...simulation,equipment})===entry.sourceSignature;
+}
 function scenarioActiveProduct(simulation){
   const run=simulation.dynamicConfig||simulation.run||{},id=run.initialFormatId??run.initialProductId;
   return Array.isArray(run.productCatalog)?run.productCatalog.find(product=>product.id===id):undefined;
@@ -3146,7 +3171,7 @@ function assessScenarioOriginalVerification(simulation,candidate,changes){
   const baseline=plan.baseline,run={durationSeconds:plan.run.durationSeconds,rounds:plan.run.rounds,seed:plan.run.seed,numericalResolution:plan.run.numericalResolution||'PRECISE',engineId:plan.run.engineId,comparisonBasis:'ORIGINAL_FIXED_CALENDAR'};
   const common={policy,baseline,run,candidate:candidate||null,unitOfFlow:baseline.unitOfFlow,durationSeconds:run.durationSeconds,rounds:run.rounds,interpretation:'Descriptive comparison with the exact original horizon, resolution and seeds. Independent short-window statistical evidence is separate; one original round is not an independent confidence interval.'};
   if(!candidate)return {...common,passed:false,status:'NOT_EVALUATED',reason:'CANDIDATE_REQUIRED'};
-  let expected;try{const model=applyScenarioChanges(simulation,changes,{previewOnly:true});expected=canonicalSimulationInputSignature({case:{equipment:model.equipment,unitOfFlow:plan.inputUnit},run:plan.run});}catch(_){return {...common,passed:false,status:'INVALID',reason:'CANDIDATE_CONFIGURATION_INVALID'};}
+  let expected;try{const model=applyScenarioChanges(simulation,changes,{previewOnly:true});expected=canonicalSimulationInputSignature({case:{equipment:equipmentWithRecordedInactiveReliability(model.equipment,candidate.inputSignature),unitOfFlow:plan.inputUnit},run:plan.run});}catch(_){return {...common,passed:false,status:'INVALID',reason:'CANDIDATE_CONFIGURATION_INVALID'};}
   const issue=scenarioComparisonEvidenceIssue(baseline,candidate);
   const matched=baseline.roundMetrics.length===candidate.roundMetrics?.length&&baseline.roundMetrics.every(row=>candidate.roundMetrics.some(r=>r.seed===row.seed));
   if(issue||!matched||candidate.inputSignature!==expected)return {...common,passed:false,status:'INVALID',reason:issue||(!matched?'ORIGINAL_SEEDS_MISMATCH':'ORIGINAL_INPUT_SIGNATURE_MISMATCH')};
@@ -3918,5 +3943,5 @@ function buildScenarioStudy(simulation, evaluation) {
   };
 }
 
-return {equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,productVolumeUnits,normalizeFormatCatalog:normalizeFormatCatalog,validateFormatCatalog:validateFormatCatalog,resolvePackingFormats:resolvePackingFormats,applyProductProfile:applyProductProfile,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,searchSettingsSignature:scenarioSearchSettingsSignature,zeroAllowed:zeroFlowChangeAllowed,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics,confirm:assessScenarioConfirmation,verifyOriginal:assessScenarioOriginalVerification,pairedSummary:scenarioPairedSummary};
+return {equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,productVolumeUnits,normalizeFormatCatalog:normalizeFormatCatalog,validateFormatCatalog:validateFormatCatalog,resolvePackingFormats:resolvePackingFormats,applyProductProfile:applyProductProfile,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,searchSettingsSignature:scenarioSearchSettingsSignature,zeroAllowed:zeroFlowChangeAllowed,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics,confirm:assessScenarioConfirmation,verifyOriginal:assessScenarioOriginalVerification,pairedSummary:scenarioPairedSummary};
 })();

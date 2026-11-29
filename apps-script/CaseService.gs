@@ -27,7 +27,7 @@ function cloneCase_(caseId, user) {
 function getCase_(caseId, user, migrateOnOpen) {
   function load() {
     var owned=getOwnedCaseFile_(caseId,user),record=ensureCaseSimulations_(owned.caseData);
-    if(migrateOnOpen&&!owned.folder) {
+    if(migrateOnOpen&&!owned.folder&&!record.archived) {
       try {
         var file=persistCaseRecord_(record,owned);
         record.storageVersion='case-folder-1';
@@ -71,7 +71,8 @@ function setCaseWorkspaceMode_(caseId,mode,user,onlyIfMissing){
     var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
     record.metadata=normalizeCaseMetadata_(record.metadata);
     var current=normalizeWorkspaceMode_(record.metadata.workspaceMode);
-    if(!current||!onlyIfMissing&&current!==mode){
+    if(record.archived&&!onlyIfMissing)requireEditableCase_(record);
+    if(!record.archived&&(!current||!onlyIfMissing&&current!==mode)){
       record.metadata.workspaceMode=mode;
       record.revision=Number(record.revision||1)+1;
       owned.file.setContent(JSON.stringify(record));
@@ -80,9 +81,13 @@ function setCaseWorkspaceMode_(caseId,mode,user,onlyIfMissing){
     return {id:record.id,workspaceMode:normalizeWorkspaceMode_(record.metadata.workspaceMode),revision:record.revision,updatedAt:record.updatedAt};
   });
 }
+function requireEditableCase_(record){
+  if(record.archived===true)throw createSimulatorError_('CASE_ARCHIVED','Unarchive this case before making changes.');
+}
 function deleteCase_(caseId, user) { return withCaseWriteLock_(function(){return deleteCaseUnlocked_(caseId,user);}); }
 function deleteCaseUnlocked_(caseId, user) {
   var owned = getOwnedCaseFile_(caseId, user, true);
+  requireEditableCase_(owned.caseData);
   var summary = { id: owned.caseData.id, name: owned.caseData.name };
   if(owned.folder) {
     // A legacy file may remain if migration cleanup previously failed.
@@ -110,6 +115,7 @@ function saveCaseUnlocked_(request, user) {
   // Full editor requests already contain simulations; read only the manifest.
   var owned = getOwnedCaseFile_(request.id, user, Array.isArray(request.simulations));
   var current = owned.caseData;
+  requireEditableCase_(current);
   // Owned-case saves accept the current draft even if its revision is older.
   // The write lock still serializes writes and the new revision follows the stored one.
 
@@ -283,6 +289,7 @@ function caseStorageComparable_(record,refs){
 // Reuse each simulation file. Skip matching digests; retain changed contents
 // in request memory for best-effort rollback if a later write fails.
 function persistCaseRecord_(record,owned) {
+  if(owned)requireEditableCase_(owned.caseData);
   var folder=owned&&owned.folder;
   if(!folder){var root=getWorkspaceFolders_().cases,matches=root.getFoldersByName(record.id);folder=matches.hasNext()?matches.next():root.createFolder(record.id);}
   var previous=owned&&owned.folder?owned.simulationFiles||owned.caseData.simulationFiles||[]:[],staged=[],updated=[],refs=[];

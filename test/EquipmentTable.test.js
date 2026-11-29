@@ -142,9 +142,11 @@ test('conveyor table mirrors calculated values, manual switches and conditional 
    assert.equal(h.cell('Belt','dynamic-percent').querySelector('input').value,'120');
    const reliability=h.cell('Filler','stop-mode').querySelector('select');reliability.value='split';emit(h,reliability,'change');
    assert.equal(h.cell('Filler','minor-mtbf').querySelector('input').hidden,false);
-   assert.equal(h.cell('Capper','minor-mtbf').querySelector('input').hidden,false);
+   assert.equal(h.cell('Capper','minor-mtbf').querySelector('input').hidden,true);
+   assert.equal(h.cell('Capper','minor-mtbf').querySelector('.equipment-table-na').hidden,false);
    assert.equal(h.cell('Capper','minor-mtbf').querySelector('input').disabled,true);
-   assert.equal(h.cell('Filler','mtbf').querySelector('input').hidden,false);
+   assert.equal(h.cell('Filler','mtbf').querySelector('input').hidden,true);
+   assert.equal(h.cell('Filler','mtbf').querySelector('.equipment-table-na').hidden,false);
    assert.equal(h.cell('Filler','mtbf').querySelector('input').disabled,true);
  }finally{h.close();}
 });

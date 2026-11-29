@@ -4,9 +4,6 @@
   background:color-mix(in srgb,var(--accent) 24%,var(--surface));
   box-shadow:none;
 }
-#equipment-table-view .table-row-selected .equipment-table-control:not(:focus):not([aria-invalid=true]){
-  background-color:var(--accent-soft);color:var(--selected-text);
-}
 #equipment-table-view .equipment-editor-table thead th {
   vertical-align:middle;
   text-align:center;
@@ -179,9 +176,9 @@ window.STEquipmentTable=(function(){
   }
   function syncControl(binding){
     var {original,proxy,card,fallback}=binding;
-    var visible=applicable(original,card);
+    var visible=applicable(original,card)&&!(binding.stopTime&&original.disabled);
     proxy.hidden=!visible;
-    if(!visible)return false;
+    if(!visible){if(binding.stopTime)proxy.disabled=true;return false;}
     if(original.tagName==='OUTPUT'){
       if(proxy.textContent!==original.textContent)proxy.textContent=original.textContent;
     }else{
@@ -206,7 +203,8 @@ window.STEquipmentTable=(function(){
     if(original.tagName==='INPUT')proxy.type=original.type;
     if(original.type==='checkbox')proxy.classList.add('equipment-table-checkbox');
     if(original.tagName==='SELECT')proxy.classList.add('equipment-table-select');
-    var binding={original,proxy,card,fallback};
+    var stopTime=original.matches('.reliability-mtbfMinutes,.reliability-mttrMinutes,[data-stop-class][data-parameter-help^="reliability-"]');
+    var binding={original,proxy,card,fallback,stopTime};
     if(original.tagName!=='OUTPUT')for(var name of ['input','change'])proxy.addEventListener(name,function(event){
       writeThrough(original,proxy,event);
       refresh();
@@ -222,7 +220,7 @@ window.STEquipmentTable=(function(){
     }
     var missing=node('span','equipment-table-na','—');cell.append(cluster,missing);
     cell._tableBindings=list;cell._tableMissing=missing;
-    missing.hidden=list.some(b=>applicable(b.original,card));
+    missing.hidden=list.some(b=>!b.proxy.hidden);
   }
   function evaluationCell(card,cell){
     var verdict=node('button','secondary equipment-table-verdict');verdict.type='button';
@@ -724,7 +722,7 @@ window.STEquipmentTable=(function(){
       selection=new Set([...selection].filter(id=>cards.some(c=>c.dataset.equipmentId===id)));
       paintSelection();
       bindings.forEach(syncControl);
-      host.querySelectorAll('[data-column]').forEach(cell=>{if(cell._tableBindings)cell._tableMissing.hidden=cell._tableBindings.some(b=>applicable(b.original,b.card));});
+      host.querySelectorAll('[data-column]').forEach(cell=>{if(cell._tableBindings)cell._tableMissing.hidden=cell._tableBindings.some(b=>!b.proxy.hidden);});
       rowActions.forEach(syncActions);
       if(!gesture)tableLayouts.forEach(fitColumns);
     }finally{updating=false;}

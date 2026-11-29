@@ -101,11 +101,12 @@ window.STDialog = (function() {
     var task = queue.shift(), options = task.options, focus = document.activeElement;
     var dialog = document.createElement('dialog'); dialog.className = 'message-dialog';
     dialog.setAttribute('aria-labelledby','message-dialog-title');
-    dialog.setAttribute('aria-describedby','message-dialog-message');
+    if(options.message)dialog.setAttribute('aria-describedby','message-dialog-message');
     var heading = document.createElement('header'); heading.className = 'dialog-heading';
     var title = document.createElement('h2'); title.id = 'message-dialog-title'; title.textContent = options.title || __ST_TEXT__('dialog.notice'); heading.appendChild(title);
     var body = document.createElement('div'); body.className = 'dialog-body';if(options.error)dialog.classList.add('error-details-dialog');
-    var message = document.createElement('p'); message.id = 'message-dialog-message'; message.textContent = options.message || ''; body.appendChild(message);if(options.details){var detail=document.createElement('pre');detail.className='error-detail-text';detail.textContent=options.details;body.appendChild(detail);}
+    if(options.message){var message=document.createElement('p');message.id='message-dialog-message';message.textContent=options.message;body.appendChild(message);}
+    if(options.details){var detail=document.createElement('pre');detail.className='error-detail-text';detail.textContent=options.details;body.appendChild(detail);}
     if(options.table){
       dialog.classList.add('table-message-dialog');
       var scroll=document.createElement('div');scroll.className='table-scroll';

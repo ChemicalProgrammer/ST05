@@ -357,23 +357,13 @@
           if(origin==='LOCAL')renderSimulationAnalysis();
           throw new Error(__ST_TEXT__('scenario.stale'));
         }
-        var engineeringWarnings=proposal.evidence?.engineeringWarnings||[],confirmation=__ST_TEXT__('scenario.confirm');
-        if(proposal.analysisOnly)confirmation+='\n\nThese MTBF / MTTR values are exploratory model targets. Attainable intervention, costs and CAPEX classification are not established. The saved simulation will remain unclassified and require feasibility review.';
-        if(proposal.evidence?.independentValidation==='NOT_REPRODUCED_REQUIRES_VALIDATION')confirmation+='\n\nIndependent confirmation did not reproduce the initial gain. This scenario is an unvalidated hypothesis. Run it again and compare results before treating it as an improvement.';
-        if(engineeringWarnings.length)confirmation+='\n\nEngineering review required. The simulated improvement does not resolve these warnings. The new scenario will remain marked for review:\n'+engineeringWarnings.map(function(w){return (source.equipment.find(function(e){return e.id===w.equipmentId;})?.name||w.equipmentId)+' · '+w.rule+': '+w.before+' → '+w.after;}).join('\n');
         var review=await STDialog.open({
-          title:__ST_TEXT__('scenario.create'),message:__ST_TEXT__('scenario.confirm'),
+          title:__ST_TEXT__('scenario.create'),
           table:{columns:['Equipment','Parameter','Current','Proposed'],rows:(proposal.changes||[]).map(function(change){var info=STWhatIf.changeInfo(change,source.equipment);return [info.equipment,info.parameter,info.before,info.after];})},
-          note:confirmation===__ST_TEXT__('scenario.confirm')?'':confirmation.slice(__ST_TEXT__('scenario.confirm').length).trim(),
           buttons:[{id:'cancel',label:__ST_TEXT__('view.cancel')},{id:'ok',label:__ST_TEXT__('scenario.create')}]
         });
         var approved=review.action==='ok';
         if(!approved)return;
-        if(engineeringWarnings.length){
-          proposal=Object.assign({},proposal,{evidence:Object.assign({},proposal.evidence,{engineeringReview:'ACKNOWLEDGED_REQUIRES_REVIEW'})});
-          (source.whatIf?.evaluations||[]).filter(function(entry){return entry.sourceSignature===proposal.sourceSignature&&JSON.stringify(entry.evaluatedChanges)===JSON.stringify(proposal.changes)&&entry.warnings?.length;}).forEach(function(entry){entry.engineeringReviewAcknowledged=true;});
-          window.dispatchEvent(new CustomEvent('st-whatif-change',{detail:{simulation:source}}));
-        }
         await prepareCaseDraft();
         source=activePersistentSimulation();
         if(state.activeCase?.id!==caseId||source?.id!==simulationId||proposal.sourceSignature!==STScenarios.signature(source)){

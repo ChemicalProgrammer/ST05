@@ -518,7 +518,7 @@ var ST_TEXT_RESOURCES = {
   "results.pp": " pp",
   "results.n_a_zero_baseline": "N/A (zero baseline)",
   "shell.open_a_case_first": "Open a case first",
-  "shell.workspace": "Workspace",
+  "shell.workspace": "Case Gallery",
   "shell.cases": "Cases",
   "shell.line_setup": "Line setup",
   "shell.simulation": "Simulation",

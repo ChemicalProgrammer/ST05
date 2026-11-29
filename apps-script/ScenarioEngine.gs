@@ -2380,7 +2380,7 @@ function scenarioProposalNeeds(simulation){
   }
   return needs.sort((a,b)=>(a.availabilityOnlyBpm??a.configuredBpm)-(b.availabilityOnlyBpm??b.configuredBpm));
 }
-function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,documentedIds){
+function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,documentedIds,capacitySites){
   if(!scenarioSourceReadiness(simulation).ready)return [];
   const equipment=scenarioEngineeringEquipment(simulation),product=scenarioActiveProduct(simulation),line=analyzeLinePerformance(equipment,null);
   const reference=line.points.find(p=>p.isPacemaker),referenceUnit=equipment.find(e=>e.id===reference?.id);
@@ -2399,7 +2399,7 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
     const metrics=simulation.results?.batch?.equipmentStatistics?.[e.id];
     const running=metrics?.runningSeconds?.mean??simulation.results?.equipmentMetrics?.[e.id]?.runningSeconds;
     const saturated=diagnosis.durationSeconds>0&&running/diagnosis.durationSeconds>=.9;
-    const capacityWarranted=deficit>.001||saturated;
+    const capacityWarranted=deficit>.001||saturated||capacitySites.has(e.id);
     return {equipment:e,model,deficit,failureFraction,reliabilityWarranted,capacityWarranted,
       priority:100*deficit+100*failureFraction+(limitingIds.has(e.id)?20:0)+(e.id===reference.id?5:0)};
   }).filter(p=>p.capacityWarranted||p.reliabilityWarranted).sort((a,b)=>b.priority-a.priority||a.equipment.id.localeCompare(b.equipment.id)).slice(0,SCENARIO_POLICY.maxReplacementTargets);
@@ -2407,14 +2407,14 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
     const e=p.equipment,changes=[],targetId='REPLACEMENT:'+e.id+':AUTO';
     // Engineering hypotheses are finite, modest changes, not invented supplier
     // capabilities. The complete package is tested before it can be recommended.
-    if(p.capacityWarranted&&!(product?.equipment?.[e.id]?.ratePerMinute>0)){
+    if(p.capacityWarranted&&p.model&&!(product?.equipment?.[e.id]?.ratePerMinute>0)){
       const required=referenceRate/factor(p.model)/60*1.1;
-      const target=Math.min(SCENARIO_FIELDS.nominalRatePerSecond[1],e.nominalRatePerSecond*1.25,Math.max(e.nominalRatePerSecond,required));
+      const target=Math.min(SCENARIO_FIELDS.nominalRatePerSecond[1],e.nominalRatePerSecond*1.25,Math.max(capacitySites.has(e.id)?e.nominalRatePerSecond*1.2:e.nominalRatePerSecond,required));
       if(target>e.nominalRatePerSecond)changes.push({...scenarioChange(e,'nominalRatePerSecond',target),replacementMaximumBpm:Math.max(target*60,Number(e.processData?.equipment?.maximumSpeedBpm)||0)});
     }
     if(p.reliabilityWarranted){
-      changes.push(scenarioChange(e,'noiseProfile.reliability.mtbfMinutes',Math.min(SCENARIO_FIELDS['noiseProfile.reliability.mtbfMinutes'][1],e.noiseProfile.reliability.mtbfMinutes*1.25)));
-      changes.push(scenarioChange(e,'noiseProfile.reliability.mttrMinutes',Math.max(SCENARIO_FIELDS['noiseProfile.reliability.mttrMinutes'][0],e.noiseProfile.reliability.mttrMinutes*.8)));
+      changes.push(scenarioChange(e,'noiseProfile.reliability.mtbfMinutes',Math.min(SCENARIO_FIELDS['noiseProfile.reliability.mtbfMinutes'][1],e.noiseProfile.reliability.mtbfMinutes*2)));
+      changes.push(scenarioChange(e,'noiseProfile.reliability.mttrMinutes',Math.max(SCENARIO_FIELDS['noiseProfile.reliability.mttrMinutes'][0],e.noiseProfile.reliability.mttrMinutes*.5)));
     }
     if(!changes.some(c=>c.before!==c.after))return [];
     return [{equipment:e,changes:scenarioPackage(changes,{interventionType:'REPLACEMENT',originTier:'HIGH',external:true,analysisOnly:true,packageId:targetId,targetId,
@@ -2423,7 +2423,7 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
         targetFeasibility:'NOT_ESTABLISHED',supplierTarget:false,engineeringReviewRequired:true}}];
   });
 }
-function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOnly=false}={}){
+function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOnly=false,capacitySites=new Set()}={}){
   if(simulation.dynamicConfig?.machineDesignEnabled===false||simulation.dynamicConfig?.machineMaximumSpeedEnabled===false)simulation={...simulation,equipment:projectMachineDesign(simulation.equipment,simulation.dynamicConfig)};
   const audit=scenarioAudit(simulation),engineeringEquipment=scenarioEngineeringEquipment(simulation),diagnosis=diagnoseScenarioLosses(simulation);
   const capacityDiagnosis=diagnoseLineEfficiency(simulation.equipment,diagnosis.status==='OBSERVED'?simulation.results:null);
@@ -2575,7 +2575,7 @@ function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOnly=fals
       add(changes.some(c=>c.replacementMaximumBpm!==undefined)?'CAPACITY_REPLACEMENT':'RELIABILITY_INTERVENTION',option.tier,equipment,changes,{targetSource:'USER_DOCUMENTED',interventionType:changes[0]?.interventionType,costClass:SCENARIO_INTERVENTIONS[changes[0]?.interventionType]?.costClass,interpretation:'Supported intervention hypothesis; dynamic benefit and shifted constraints require evaluation.'},changes.some(c=>c.replacementMaximumBpm!==undefined)&&capacityDiagnosis.limitingEquipment.some(e=>e.id===equipment.id)?120:90,'STATIC');
     }
   });
-  for(const replacement of zeroOnly||mediumOnly?[]:automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,documentedReplacementIds))add(replacement.changes.some(c=>c.path==='nominalRatePerSecond')?'CAPACITY_REPLACEMENT':'RELIABILITY_INTERVENTION','HIGH',replacement.equipment,replacement.changes,replacement.evidence,100+replacement.priority,'HYBRID');
+  for(const replacement of zeroOnly||mediumOnly?[]:automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,documentedReplacementIds,capacitySites))add(replacement.changes.some(c=>c.path==='nominalRatePerSecond')?'CAPACITY_REPLACEMENT':'RELIABILITY_INTERVENTION','HIGH',replacement.equipment,replacement.changes,replacement.evidence,100+replacement.priority,'HYBRID');
   // Rank the limited installation sites before combinatorial search. Every
   // subset of these sites (one, two or three) is then a separate hypothesis.
   const medium=candidates.filter(c=>c.tier==='MEDIUM').sort((a,b)=>Number(b.canApply)-Number(a.canApply)||b.priority-a.priority||a.equipmentId.localeCompare(b.equipmentId));

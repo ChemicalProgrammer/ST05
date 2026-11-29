@@ -532,6 +532,11 @@ window.STScenarioExplorer=(function(){
     }
     function compactTerminal(state){return ['NO_DEMONSTRATED_IMPROVEMENT','NO_PROMISING_CANDIDATE','SEARCH_BUDGET_REACHED','NO_ELIGIBLE_TARGETS','INFEASIBLE','CANCELLED','NOT_REPRODUCED'].includes(state);}
     function compactOutcomeNotice(entry){
+      const tested=entry.bestTested,base=entry.baseline;
+      if(entry.tier==='HIGH'&&entry.status==='NO_DEMONSTRATED_IMPROVEMENT'&&tested?.oee>base?.oee&&tested.overflowUnits>base.overflowUnits+1e-6){
+        const es=document.documentElement.lang==='es';
+        return (es?'Mejora sin confirmar':'Unconfirmed gain')+' · OEE '+base.oee.toFixed(3)+'% → '+tested.oee.toFixed(3)+'% · '+(es?'Desbordamiento':'Overflow')+' '+base.overflowUnits.toFixed(2)+' → '+tested.overflowUnits.toFixed(2)+' '+(entry.unitOfFlow||'units');
+      }
       const observed=observedOeeNotice(entry,document.documentElement.lang==='es');if(compactTerminal(entry.status)&&observed)return observed;
       if(entry.status==='NO_ELIGIBLE_TARGETS'&&entry.phaseAudit?.observerScope&&entry.stopReason)return entry.stopReason;
       var message=entry.status==='SEARCH_BUDGET_REACHED'?'Time limit reached. Preliminary evidence only; improvement not confirmed.':entry.status==='NO_PROMISING_CANDIDATE'?'No promising candidate in the short screening. Physical confirmation not performed.':entry.status==='NO_ELIGIBLE_TARGETS'?'No eligible intervention targets for this CAPEX category.':entry.status==='INFEASIBLE'?'No physically valid candidate.':entry.status==='CANCELLED'?'Search stopped. Improvement not confirmed.':entry.status==='NOT_REPRODUCED'?(entry.originalVerificationRequired&&entry.independentCheck?.passed===true?(entry.originalVerification?.status==='NO_ORIGINAL_HORIZON_IMPROVEMENT'?'Short-window gain did not improve the original run; baseline retained.':'Short-window gain confirmed; original-run verification incomplete.'):'Improvement did not reproduce; baseline retained.'):entry.status==='NO_DEMONSTRATED_IMPROVEMENT'?'No demonstrated improvement. Baseline retained.':'';
@@ -1438,6 +1443,13 @@ window.STScenarioExplorer=(function(){
             if(members.length<2||cost>remaining)continue;
             const factors=members.map(c=>({packageId:c.packageId+':'+c.path,label:c.path,changes:[{...c,packagePaths:[c.path]}]}));
             studies.push({site:members[0].equipmentId,design:STScenarioSearch.packageDesign(factors)});remaining-=cost;
+          }
+          // Include an intermediate replacement specification as well as the stronger one.
+          for(const pack of machinePackages){
+            if(!remaining||!pack.changes.every(c=>c.analysisOnly))continue;
+            const changes=pack.changes.map(c=>({...c,after:(c.before+c.after)/2}));
+            studies.push({site:changes[0].equipmentId,design:STScenarioSearch.packageDesign([{...pack,changes}])});
+            remaining--;
           }
           evidence.phaseAudit.machineDiagnosis=diagnosis?.machines;
         }else studies=observerDesigns(source,primaryTier,recommendations,packages,losses,levelScale,limits.maxCandidates);

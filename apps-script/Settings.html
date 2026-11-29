@@ -170,6 +170,13 @@ window.STSettings = (function() {
         }
         section.append(make('h3',zone.name||zone.equipmentId),table,
           make('p',tr('Reblocked before one unit','Rebloqueos antes de producir una unidad')+': '+fmt(o.reblockedBeforeOneUnit)+' · '+tr('Empty within 5 s of flow after prime','Vacío en los primeros 5 s de flujo tras prime')+': '+fmt(o.emptyWithinFiveSecondsOfFlow)));
+        const targets=data.controlDiagnosis?.recommendations?.filter(rec=>rec.equipmentId===zone.equipmentId)||[];
+        section.append(make('h4',tr('Recommended search scope','Alcance recomendado de búsqueda')));
+        if(!targets.length)section.append(make('p',tr('No position or length study recommended.','Sin estudio recomendado de posición o longitud.')));
+        for(const rec of targets){
+          const reason=rec.evidence.map(signal=>(es?signal.es:signal.en)+' '+fmt(signal.value)+' '+signal.unit).join(' · ');
+          section.append(make('p',rec.tier+' CAPEX · '+(es?rec.es:rec.en)+' '+reason));
+        }
         const diagnosis=data.controlDiagnosis?.zones.find(z=>z.equipmentId===zone.equipmentId);
         if(diagnosis?.signals.length){
           const hypotheses=make('details');hypotheses.append(make('summary',tr('Search hypotheses · run averages','Hipótesis de búsqueda · promedios de la corrida')));

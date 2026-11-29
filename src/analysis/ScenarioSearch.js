@@ -472,7 +472,24 @@ export function scenarioControlDiagnostics(result,equipment=[]){
       primeTriggerCount:pt,primePassedUnits:pp,backupTriggerCount:bt,backupPassedUnits:bp,primeTriggersPerPass:ratio(pt,pp),backupTriggersPerPass:ratio(bt,bp),
       backupSignalPulsingSeconds:read('backupSignalPulsingSeconds'),backupSignalBlockedSeconds:read('backupSignalBlockedSeconds'),overflowUnits:read('overflowUnits')};
   });
-  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
+  const recommendations=[];
+  for(const zone of zones){
+    if(zone.observedRounds!==rounds)continue;
+    const machine=equipment.find(e=>e.id===zone.equipmentId),geometry=machine?.processData;
+    const add=(tier,kind,path,fields,en,es)=>{
+      const evidence=zone.signals.filter(signal=>fields.includes(signal.field));
+      if(evidence.length)recommendations.push({tier,kind,path,equipmentId:zone.equipmentId,name:zone.name,evidence,en,es});
+    };
+    const primePath=Number.isFinite(geometry?.accumulation?.primeSensorPositionMm)?'processData.accumulation.primeSensorPositionMm':'processData.geometry.lpPrimeMm';
+    add('ZERO','PRIME',primePath,['earlyEmpty','primeWait'],'Test the restart reserve at the prime sensor.','Probar la reserva de arranque ajustando la posición del prime.');
+    add('ZERO','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',['stopOverflow'],'Test the stopping reserve at the backup sensor.','Probar la reserva de paro ajustando la posición del backup.');
+    // Blocking alone also occurs at the sensor threshold with room left.
+    if(zone.observedValues.starved>0||zone.observedValues.full>0&&zone.observedValues.blocked>0){
+      add('MEDIUM','LENGTH','processData.geometry.lactMm',['full','starved','blocked'],'Test usable length where reserve ran out or a full zone also showed blocking.','Probar longitud útil donde se agotó la reserva o hubo saturación y bloqueo.');
+      add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',['stopOverflow'],'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
+    }
+  }
+  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
 }
 export function scenarioIsPhysicalControl(change){
   return change?.originTier==='ZERO'&&!change.external&&!change.analysisOnly&&/\.(blockedTimeDelaySeconds|clearTimeDelaySeconds|backupSensorPositionMm|lpPrimeMm|conveyorSpeedMmPerSecond|conveyorSpeedFactorPercent|downstreamRampUpSeconds|startupTimeSeconds)$/.test(change.path||'');
@@ -570,7 +587,7 @@ export function zeroFlowChangeAllowed(change,equipment){
 const zeroFlowKey=c=>c.equipmentId+':'+c.path;
 const zeroFlowRead=(e,path)=>path.split('.').reduce((o,k)=>o?.[k],e)??null;
 const zeroFlowRound=x=>Number(x.toPrecision(10));
-export function planZeroFlowOFAT(simulation,{limit=30,levelScale=1}={}){
+export function planZeroFlowOFAT(simulation,{limit=30,levelScale=1,recommendations}={}){
   const equipment=simulation.equipment||[],run=simulation.dynamicConfig||{},product=run.productCatalog?.find(p=>p.id===(run.initialFormatId??run.initialProductId)),projected=projectMachineDesign(equipment,run),resolved=product?applyProductProfile(projected,product):projected;
   const diagnostic=scenarioControlDiagnostics(simulation.results,equipment),groups=[],omitted=[];
   const byId=id=>diagnostic?.machines.find(m=>m.equipmentId===id);
@@ -584,6 +601,7 @@ export function planZeroFlowOFAT(simulation,{limit=30,levelScale=1}={}){
     const risk=(down?.repeatedStarts?30:0)+(z?.pulseConflict?25:0)+Math.min(30,100*((down?.waitingForPrimeSeconds||0)+(up?.blockedSeconds||0))/(diagnostic?.durationSeconds||1));
     const basePath='processData.accumulation.',L=d.usableLengthMm,pack=d.productLengthMm,pulse=pack/d.conveyorSpeedMmPerSecond,prime=d.primeSensorPositionMm,backup=d.backupSensorPositionMm;
     function add(path,kind,levels,priority,baselineEffective){
+      if(recommendations&&!recommendations.some(r=>r.equipmentId===e.id&&r.path===path))return;
       // Interpolate inside the existing physical envelope, then validate the effective setting.
       if(levelScale>0&&levelScale<1&&Number.isFinite(baselineEffective)){
         levels=levels.map(value=>baselineEffective+(value-baselineEffective)*levelScale);

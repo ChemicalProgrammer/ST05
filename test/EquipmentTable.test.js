@@ -508,3 +508,22 @@ test('shared tables reserve full verdicts, all select options and complete heade
   rate.value='350';emit(h,rate);assert.equal(original.value,'350');assert.equal(h.calls.dirty,1);
  }finally{h.close();}
 });
+
+test('Basic puts plant limits last and separates each bound from the parameter name',()=>{
+ const h=fixture();
+ try{
+  const compact=h.d.createElement('div');compact.id='minimal-equipment-table-host';h.d.body.append(compact);
+  for(const side of ['min','max']){
+    const input=h.d.createElement('input');input.type='number';input.className='plant-lactMm-'+side;h.b._fields.append(input);
+  }
+  h.state.bootstrap.uiMode='MINIMAL';h.state.uiView='simulation';h.sync('simulation',false);
+  const toggles=[...h.host.querySelectorAll('.equipment-table-group-toggle')];
+  assert.equal(toggles.at(-2).querySelector('span').textContent,'Reliability');
+  assert.equal(toggles.at(-1).querySelector('span').textContent,'Plant adjustment limits');
+  toggles.at(-1).click();
+  for(const [side,label] of [['min','Min mm'],['max','Max mm']]){
+    assert.equal(h.host.querySelector('th[data-column="plant-lactMm-'+side+'"]').textContent,'Installed length');
+    assert.equal(h.host.querySelector('[data-unit-for="plant-lactMm-'+side+'"]').textContent,label);
+  }
+ }finally{h.close();}
+});

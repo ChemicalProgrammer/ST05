@@ -62,6 +62,8 @@ window.STBasicMode=(function(){
     STPreferences.applyFontScale();
     STPreferences.applyPalette(root.dataset.uiMode);
     if(headerActions.parentNode!==sectionRow)sectionRow.appendChild(headerActions);
+    const utilityHost=root.dataset.workspaceMode==='MINIMAL'?sectionRow:sectionRow.parentNode;
+    if(tools.parentNode!==utilityHost)utilityHost.appendChild(tools);
     mountEquipmentLayout(separate);
     if(state.bootstrap?.uiMode==='MINIMAL'&&STEquipmentFilter.reorderMode()!=='all')STEquipmentFilter.set('all',false);
     var active=Boolean(state.activeCase),view=state.uiView;

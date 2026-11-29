@@ -108,7 +108,7 @@ window.STEquipmentTable=(function(){
   ];
   const plantLimits=group('Plant adjustment limits','Límites de ajuste en planta',limitFields.flatMap(([path,en,es,unit])=>['min','max'].map(side=>{
     const id='plant-'+path.split('.').pop()+'-'+side;
-    return col(id,'.'+id,en+' '+side+' ('+unit+')',es+(side==='min'?' mín.':' máx.')+' ('+unit+')');
+    return col(id,'.'+id,en+' ('+(side==='min'?'Min':'Max')+' '+unit+')',es+' ('+(side==='min'?'Mín.':'Máx.')+' '+unit+')');
   })));
   function source(card,selector){return card._fields?.querySelector(selector)||null;}
   function type(card){return source(card,'.equipment-type')?.value||card.dataset.equipmentType;}
@@ -134,7 +134,7 @@ window.STEquipmentTable=(function(){
   function mixedGroups(cards){
     var general=group('General','General',[col('type','.equipment-type','Type','Tipo'),...machineGeneral.columns.slice(1).map(c=>({...c,kind:['rate','flow'].includes(c.id)?null:'machine'}))]);
     var groups=[general,
-      ...[geometry,upstream,downstream,speeds,dynamic,plantLimits].map(g=>({...g,columns:g.columns.map(c=>({...c,kind:'conveyor'}))})),{...reliability(false),columns:reliability(false).columns.map(c=>({...c,kind:'machine'}))}];
+      ...[geometry,upstream,downstream,speeds,dynamic].map(g=>({...g,columns:g.columns.map(c=>({...c,kind:'conveyor'}))})),{...reliability(false),columns:reliability(false).columns.map(c=>({...c,kind:'machine'}))},{...plantLimits,columns:plantLimits.columns.map(c=>({...c,kind:'conveyor'}))}];
     return groups.map(g=>({...g,columns:g.columns.filter(c=>cards.some(card=>columnApplies(c,card)&&c.selectors.some(sel=>applicable(source(card,sel),card))))})).filter(g=>g.columns.length);
   }
   function columnApplies(column,card){return !column.kind||(column.kind==='conveyor')===(type(card)==='CONVEYOR');}
@@ -541,6 +541,10 @@ window.STEquipmentTable=(function(){
     if(id==='name'){head.classList.add('equipment-table-identity');unit.classList.add('equipment-table-identity');}
     if(id==='evaluation'||id==='delete'){head.classList.add('equipment-table-center');unit.classList.add('equipment-table-center');}
     var handle=node('span','equipment-table-resize');head.append(handle);
+    if(id.startsWith('plant-')){
+      head.setAttribute('aria-label',label);
+      unit.removeAttribute('aria-hidden');
+    }
     colgroup.append(col);headRow.append(head);unitRow.append(unit);
     var descriptor={id,col,head,unit,handle,cells:[],min:44,fit:80,width:80};layout.columns.push(descriptor);
     bindResize(descriptor,layout);

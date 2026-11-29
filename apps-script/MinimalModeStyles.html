@@ -4,13 +4,17 @@ html[data-workspace-mode=MINIMAL] .case-open .workspace-content > section:not(#m
 html[data-workspace-mode=MINIMAL] .case-open #basic-navigation,
 html[data-workspace-mode=MINIMAL] .case-open #toggle-gemini,
 html[data-workspace-mode=MINIMAL] .case-open #equipment-inspector {display:none!important;}
-/* Keep the common second header row; only the navigation tabs are hidden. */
-html[data-workspace-mode=MINIMAL] .case-open #basic-section-row:not(.hidden) {display:flex;flex-basis:100%;justify-content:flex-end;flex-wrap:wrap;}
-html[data-workspace-mode=MINIMAL] .case-open #header-case-actions {flex:0 1 auto;width:auto;min-width:0;max-width:100%;margin-left:auto;justify-content:flex-end;}
+/* Keep simulation and case tools together in the main Basic header. */
+html[data-workspace-mode=MINIMAL] .case-open #basic-section-row:not(.hidden) {
+  display:flex;flex:0 1 auto;max-width:100%;margin-inline-start:auto;
+  align-items:center;justify-content:flex-end;flex-wrap:wrap;border-top:0;padding-top:0;
+}
+html[data-workspace-mode=MINIMAL] .case-open #header-case-actions {flex:0 1 auto;width:auto;min-width:0;max-width:100%;margin:0;justify-content:flex-end;}
 html[data-workspace-mode=MINIMAL] .case-open #simulation-toolbar {flex-wrap:wrap;justify-content:flex-end;}
-@media(max-width:600px){html[data-workspace-mode=MINIMAL] .case-open #header-case-actions {width:100%;flex:1 1 100%;}html[data-workspace-mode=MINIMAL] .case-open #simulation-toolbar {flex:1;}}
-html[data-workspace-mode=MINIMAL] .case-open .breadcrumb {flex:1 1 var(--size-220);}
-html[data-workspace-mode=MINIMAL] .case-open #basic-case-actions {margin-left:auto;}
+html[data-workspace-mode=MINIMAL] .case-open .breadcrumb {flex:1 1 10rem;min-width:0;}
+html[data-workspace-mode=MINIMAL] .case-open #basic-case-actions {
+  flex:0 0 auto;margin:0;padding-inline-start:var(--toolbar-gap);border-inline-start:1px solid var(--line-strong);
+}
 /* Basic uses the same Subsection contract and exterior gutter as every
    workspace. Its grid owns the inter-section gap; don't add sibling margins
    from the shared block-flow layout a second time. */

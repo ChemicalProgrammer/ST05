@@ -1,5 +1,12 @@
 <style>
-.equipment-editor-table tbody tr.table-row-selected > td{background:var(--secondary-soft,#dcecf8);box-shadow:inset 0 -2px var(--primary);}
+#equipment-table-view .equipment-editor-table tbody tr.table-row-selected > td{
+  background:var(--accent-soft);
+  background:color-mix(in srgb,var(--accent) 24%,var(--surface));
+  box-shadow:inset 0 -2px var(--accent);
+}
+#equipment-table-view .table-row-selected .equipment-table-control:not(:focus):not([aria-invalid=true]){
+  background-color:var(--accent-soft);color:var(--selected-text);
+}
 </style>
 <script>
 // Advance presentation adapter. The original cards/inspector own the only
@@ -542,10 +549,18 @@ window.STEquipmentTable=(function(){
     if(id==='evaluation'||id==='delete'){head.classList.add('equipment-table-center');unit.classList.add('equipment-table-center');}
     var handle=node('span','equipment-table-resize');head.append(handle);
     if(id.startsWith('plant-')){
-      head.setAttribute('aria-label',label);
-      unit.removeAttribute('aria-hidden');
+      const pair=id.slice(0,id.lastIndexOf('-'));
+      let title=headRow.lastElementChild;
+      if(title?.dataset.limitPair===pair)title.colSpan++;
+      else{
+        title=node('th','equipment-table-column',parts.name);
+        title.dataset.limitPair=pair;headRow.append(title);
+      }
+      unit.scope='col';unit.dataset.column=id;
+      unit.setAttribute('aria-label',label);unit.removeAttribute('aria-hidden');
+      unit.append(handle);head=unit;
     }
-    colgroup.append(col);headRow.append(head);unitRow.append(unit);
+    colgroup.append(col);if(head!==unit)headRow.append(head);unitRow.append(unit);
     var descriptor={id,col,head,unit,handle,cells:[],min:44,fit:80,width:80};layout.columns.push(descriptor);
     bindResize(descriptor,layout);
     return descriptor;

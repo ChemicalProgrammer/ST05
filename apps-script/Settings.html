@@ -115,7 +115,7 @@ window.STSettings = (function() {
       if(single.length)return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
     }
     function header(){
-      return {schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+      return {controlDiagnosis:window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment),schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
         coverage:'Only instrumented physical zones. Empty conveyor lists indicate missing observations.'};
@@ -170,6 +170,12 @@ window.STSettings = (function() {
         }
         section.append(make('h3',zone.name||zone.equipmentId),table,
           make('p',tr('Reblocked before one unit','Rebloqueos antes de producir una unidad')+': '+fmt(o.reblockedBeforeOneUnit)+' · '+tr('Empty within 5 s of flow after prime','Vacío en los primeros 5 s de flujo tras prime')+': '+fmt(o.emptyWithinFiveSecondsOfFlow)));
+        const diagnosis=data.controlDiagnosis?.zones.find(z=>z.equipmentId===zone.equipmentId);
+        if(diagnosis?.signals.length){
+          const hypotheses=make('details');hypotheses.append(make('summary',tr('Search hypotheses · run averages','Hipótesis de búsqueda · promedios de la corrida')));
+          for(const signal of diagnosis.signals)hypotheses.append(make('p',(es?signal.es:signal.en)+' · '+fmt(signal.value)+' '+(es&&signal.unit==='episodes'?'episodios':signal.unit)+' → '+signal.kind));
+          section.append(hypotheses);
+        }
         const detail=make('details');detail.append(make('summary',tr('Full observation record','Registro completo de observaciones')),make('pre',JSON.stringify(o,null,2)));section.append(detail);content.append(section);
       }
     }

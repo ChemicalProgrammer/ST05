@@ -6912,13 +6912,31 @@ function scenarioControlDiagnostics(result,equipment=[]){
     const packageLength=z.productLengthMm??native?.upstream?.packageLengthMm,speed=z.conveyorSpeedMmPerSecond;
     const pulse=ratio(packageLength,speed),delay=finite(native?.accumulation?.blockedTimeDelaySeconds??native?.speedAndSensors?.blockedTimeDelaySeconds);
     const bt=read('backupTriggerCount'),bp=read('backupPassedUnits'),pt=read('primeTriggerCount'),pp=read('primePassedUnits');
-    return {equipmentId:z.ownerEquipmentId,name:e?.name||z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId||null,downstreamId:z.downstreamControlEquipmentId||null,
+    // All observed episode values below are per-round means for this zone.
+    const signals=[],observedValues={};
+    function signal(kind,field,value,en,es,unit){
+      if(Number.isFinite(value))observedValues[field]=value;
+      if(Number.isFinite(value)&&value>0)signals.push({kind,field,value,en,es,unit});
+    }
+    const observed=observations.length===rounds&&observations.every(r=>r?.observer?.version===1)?observations.map(r=>r.observer):rounds===1&&z.observer?.version===1?[z.observer]:[];
+    const mean=get=>observed.length&&observed.every(o=>Number.isFinite(get(o)))?observed.reduce((n,o)=>n+get(o),0)/observed.length:null;
+    const down=machines.find(m=>m.equipmentId===z.downstreamControlEquipmentId);
+    signal('PRIME','earlyEmpty',mean(o=>o.emptyWithinFiveSecondsOfFlow),'Empty after prime','Vacío después de prime','episodes');
+    signal('CLEAR_DELAY','reblock',mean(o=>o.reblockedBeforeOneUnit),'Reblocked before one unit','Rebloqueo antes de una unidad','episodes');
+    signal('BACKUP_POSITION','stopOverflow',mean(o=>o.backupCommandsWithOverflow),'Backup with overflow','Backup con desbordamiento','episodes');
+    signal('LENGTH','full',mean(o=>o.full?.count),'Full conveyor','Conveyor lleno','episodes');
+    signal('LENGTH','blocked',mean(o=>o.backupStop?.totalSeconds/60),'Blocked with backup','Bloqueo con backup','min');
+    signal('LENGTH','starved',mean(o=>o.emptyFeed?.totalSeconds/60),'Starved at empty conveyor','Sin alimentación con conveyor vacío','min');
+    signal('BACKUP_DELAY','pulse',Number.isFinite(pulse)&&Number.isFinite(delay)&&pulse+1e-9>=delay?pulse:(Number.isFinite(pulse)&&Number.isFinite(delay)?0:null),'Passage pulse reaches block delay','Pulso de paso alcanza el retardo de bloqueo','s');
+    signal('PRIME','primeWait',down?.waitingForPrimeSeconds/60,'Waiting for prime','Espera por prime','min');
+    signal('SPEED','starts',down?.repeatedStarts?down.startRampCount:(Number.isFinite(down?.startRampCount)?0:null),'Repeated downstream starts','Arranques repetidos aguas abajo','starts');
+    return {signals,observedValues,observedRounds:observed.length,equipmentId:z.ownerEquipmentId,name:e?.name||z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId||null,downstreamId:z.downstreamControlEquipmentId||null,
       counterBasis:meanAvailable?'REPLICATION_MEAN':rounds===1?'SINGLE_ROUND':'REPRESENTATIVE_ROUND',packageLengthMm:finite(packageLength),beltSpeedMmPerSecond:finite(speed),normalPulseSeconds:pulse,blockedDelaySeconds:delay,
       pulseConflict:Number.isFinite(pulse)&&Number.isFinite(delay)&&pulse+1e-9>=delay,
       primeTriggerCount:pt,primePassedUnits:pp,backupTriggerCount:bt,backupPassedUnits:bp,primeTriggersPerPass:ratio(pt,pp),backupTriggersPerPass:ratio(bt,bp),
       backupSignalPulsingSeconds:read('backupSignalPulsingSeconds'),backupSignalBlockedSeconds:read('backupSignalBlockedSeconds'),overflowUnits:read('overflowUnits')};
   });
-  return {version:1,durationSeconds:duration,rounds,machines,zones,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
+  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
 }
 function scenarioIsPhysicalControl(change){
   return change?.originTier==='ZERO'&&!change.external&&!change.analysisOnly&&/\.(blockedTimeDelaySeconds|clearTimeDelaySeconds|backupSensorPositionMm|lpPrimeMm|conveyorSpeedMmPerSecond|conveyorSpeedFactorPercent|downstreamRampUpSeconds|startupTimeSeconds)$/.test(change.path||'');
@@ -7036,6 +7054,10 @@ function planZeroFlowOFAT(simulation,{limit=30,levelScale=1}={}){
       }
       const before=zeroFlowRead(e,path),rule=SCENARIO_FIELDS[path],values=[...new Set(levels.filter(Number.isFinite).map(zeroFlowRound))].filter(v=>v!==before&&v!==baselineEffective&&v>=rule[0]&&v<=rule[1]);
       const candidates=[];
+      // Put the physically indicated direction first when the budget is tight.
+      if((kind==='CLEAR_DELAY'&&z?.signals?.some(s=>s.field==='reblock'))||(kind==='BACKUP_POSITION'&&z?.signals?.some(s=>s.field==='stopOverflow'))){
+        values.sort((x,y)=>Number(y>baselineEffective)-Number(x>baselineEffective));
+      }
       for(const after of values){
         const change={equipmentId:e.id,path,before,after,unit:rule[2],originTier:'ZERO'};
         try{
@@ -7046,7 +7068,9 @@ function planZeroFlowOFAT(simulation,{limit=30,levelScale=1}={}){
           candidates.push(change);
         }catch(error){omitted.push({equipmentId:e.id,path,after,reason:error.message});}
       }
-      if(candidates.length)groups.push({id:zeroFlowKey(candidates[0]),equipmentId:e.id,kind,priority:risk+priority,before,baselineEffective,levels:candidates});
+      const signals=(z?.signals||[]).filter(s=>s.kind===kind);
+      const observedPriority=signals.some(s=>['earlyEmpty','reblock','stopOverflow'].includes(s.field))?75:0;
+      if(candidates.length)groups.push({id:zeroFlowKey(candidates[0]),equipmentId:e.id,kind,signals,priority:risk+priority+observedPriority,before,baselineEffective,levels:candidates});
       else omitted.push({equipmentId:e.id,path,reason:'NO_VALID_ALTERNATIVE'});
     }
     const block=a.blockedTimeDelaySeconds??e.processData?.speedAndSensors?.blockedTimeDelaySeconds??d.blockedTimeDelaySeconds;
@@ -7058,7 +7082,8 @@ function planZeroFlowOFAT(simulation,{limit=30,levelScale=1}={}){
     if(Number.isFinite(prime)){
       const reserve=L-prime,count=Math.max(1,Math.ceil(reserve/pack)),maxReserve=Math.max(0,Math.min(L-(Number.isFinite(backup)?backup:0),L));
       const reserveFor=n=>Math.max(0,Math.min(maxReserve,(n-.25)*pack));
-      const targets=[Math.max(1,count-1),count+1,1,count+2].map(reserveFor).filter(v=>Math.max(1,Math.ceil(v/pack))!==count);
+      const counts=z?.signals?.some(s=>s.field==='earlyEmpty')?[count+1,count+2,Math.max(1,count-1),1]:[Math.max(1,count-1),count+1,1,count+2];
+      const targets=counts.map(reserveFor).filter(v=>Math.max(1,Math.ceil(v/pack))!==count);
       if(Number.isFinite(a.primeSensorPositionMm))add(basePath+'primeSensorPositionMm','PRIME',targets.map(v=>L-v),down?.repeatedStarts?50:30,prime);
       else add('processData.geometry.lpPrimeMm','PRIME',targets,down?.repeatedStarts?50:30,reserve);
     }else omitted.push({equipmentId:e.id,path:'processData.geometry.lpPrimeMm',reason:'PRIME_POSITION_UNAVAILABLE'});

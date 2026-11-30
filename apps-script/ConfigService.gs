@@ -12,7 +12,7 @@ function getUserSettings_() {
 function saveUserSettings_(request) {
   var settings = normalizeUserSettings_(request);
   var gemini = request.gemini ? normalizeGeminiSettings_(request.gemini) : null;
-  verifyWorkspaceRoot_(settings.workspaceRootFolderId);
+  if (settings.workspaceRootFolderId) verifyWorkspaceRoot_(settings.workspaceRootFolderId);
   PropertiesService.getUserProperties().setProperty('USER_SETTINGS_JSON', JSON.stringify(settings));
   if (gemini) {
     var props=PropertiesService.getUserProperties();
@@ -44,7 +44,7 @@ function normalizeUserSettings_(settings) {
     if(!folderLink)throw createSimulatorError_('INVALID_USER_SETTINGS', 'Paste a Drive folder URL or its folder ID, not a file or spreadsheet link.');
     rootId=folderLink[1];
   }
-  if (!rootId) {
+  if (typeof settings.workspaceRootFolderId !== 'string') {
     throw createSimulatorError_('INVALID_USER_SETTINGS', 'workspaceRootFolderId is required.');
   }
 

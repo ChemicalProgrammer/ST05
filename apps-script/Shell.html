@@ -68,6 +68,11 @@ window.STShell = function(state,actions) {
     simulationToolbar.classList.toggle('hidden',!active||view==='comparison');
     document.getElementById('header-case-actions').classList.toggle('hidden',!active);
     document.getElementById('workspace-folder-id').disabled=false;
+    document.getElementById('clear-workspace-folder').disabled=!connected||active;
+    document.getElementById('gallery-folder-setup').classList.toggle('hidden',connected||active);
+    document.querySelector('#cases-panel .cases-toolbar').classList.toggle('hidden',!connected);
+    for(const id of ['cases-list','case-pagination'])document.getElementById(id).classList.toggle('hidden',!connected);
+    if(!connected)document.getElementById('new-case-form').classList.add('hidden');
     document.getElementById('workspace-folder-note').classList.toggle('hidden',!active);
     document.getElementById('show-new-case').disabled=!connected; document.getElementById('create-demo-case').disabled=!connected;
     document.getElementById('whatif-empty').classList.add('hidden');

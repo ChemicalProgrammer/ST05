@@ -123,8 +123,7 @@
       state.run.result = null;
       state.isDirty = false;
       ['editor-panel', 'run-panel', 'comparison-panel', 'workspace-tabs', 'engine-panel'].forEach(function(id) { toggle(id, false); });
-      var connected = Boolean(state.bootstrap && state.bootstrap.settings.workspaceRootFolderId);
-      toggle('cases-panel', connected);
+      toggle('cases-panel', Boolean(state.bootstrap));
       shell.sync();
       return true;
     }
@@ -203,14 +202,14 @@
       STSettings.configureGemini(response.data.gemini || {});
       document.getElementById('user-email').textContent = response.data.user.email;
       document.getElementById('workspace-folder-id').value = response.data.settings.workspaceRootFolderId || '';
+      document.getElementById('workspace-folder-id').required=Boolean(response.data.settings.workspaceRootFolderId);
 
 
-      var hasWorkspace = Boolean(response.data.settings.workspaceRootFolderId);
       document.getElementById('workspace-panel').classList.remove('hidden');
-      toggle('cases-panel', hasWorkspace && !state.activeCase);
+      toggle('cases-panel', !state.activeCase);
       toggle('engine-panel', false);
       renderCases(response.data.cases);
-      setStatus(state.activeCase ? '' : (hasWorkspace ? '' : __ST_TEXT__('client.open_settings_to_connect_a_drive_folder_before_creating_a_case')));
+      setStatus('');
       shell.sync();
       if(enteringWorkspace)animateSessionEntry(true);
       if(response.data.caseCatalog?.refreshRequired)refreshCaseCatalog();
@@ -222,14 +221,14 @@
       if(changingFolder && !await showCaseHome()){done({ok:false,error:{message:__ST_TEXT__('autosave.invalid')}});return;}
       callServer('saveUserSettings', [request], function(response) {
         if(response.ok){
-          if(changingFolder)cancelCaseCatalog();
+          if(changingFolder){cancelCaseCatalog();state.bootstrap.cases=[];renderCases([]);}
           state.bootstrap.settings=response.data;
-          var folderInput=document.getElementById('workspace-folder-id');if(folderInput.value===request.workspaceRootFolderId)folderInput.value=response.data.workspaceRootFolderId;
+          var folderInput=document.getElementById('workspace-folder-id');if(folderInput.value===request.workspaceRootFolderId){folderInput.value=response.data.workspaceRootFolderId;folderInput.required=Boolean(folderInput.value);}
 
           state.bootstrap.gemini=Object.assign({},state.bootstrap.gemini,{model:request.gemini.model,generation:request.gemini.generation||state.bootstrap.gemini?.generation,configured:Boolean(request.gemini.apiKey||state.bootstrap.gemini?.configured)},request.gemini.prompts===undefined?{}:{promptOverrides:request.gemini.prompts});
           STSettings.setKeyConfigured(state.bootstrap.gemini.configured);
           shell.sync();
-          if(changingFolder&&!state.activeCase)callServer('getBootstrap',[],function(r){if(r.ok&&state.bootstrap?.settings.workspaceRootFolderId===response.data.workspaceRootFolderId){state.bootstrap.cases=r.data.cases;renderCases(r.data.cases);shell.sync();if(r.data.caseCatalog?.refreshRequired)refreshCaseCatalog();}});
+          if(changingFolder&&response.data.workspaceRootFolderId&&!state.activeCase)callServer('getBootstrap',[],function(r){if(r.ok&&state.bootstrap?.settings.workspaceRootFolderId===response.data.workspaceRootFolderId){state.bootstrap.cases=r.data.cases;renderCases(r.data.cases);shell.sync();if(r.data.caseCatalog?.refreshRequired)refreshCaseCatalog();}});
         }
         done(response);
       });

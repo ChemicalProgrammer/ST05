@@ -567,6 +567,21 @@ window.STSettings = (function() {
     el('settings-dialog').addEventListener('close',refreshSettingsControls);
     el('settings-dialog').addEventListener('cancel',function(e){e.preventDefault();close();});
     function change(){if(resetting)return;promptBudget();version++;failure=null;refresh();clearTimeout(timer);timer=setTimeout(write,600);}
+    const folder=el('workspace-folder-id'),galleryForm=el('gallery-folder-setup'),galleryInput=el('gallery-folder-id'),galleryError=el('gallery-folder-error');
+    el('clear-workspace-folder').onclick=function(){
+      folder.value='';folder.required=false;change();flush();
+    };
+    galleryForm.onsubmit=async function(event){
+      event.preventDefault();
+      if(!galleryInput.value.trim()){galleryInput.value='';galleryInput.reportValidity();return;}
+      const submit=galleryForm.querySelector('button');
+      submit.disabled=true;galleryInput.readOnly=true;galleryError.hidden=true;
+      try{
+        folder.value=galleryInput.value.trim();change();
+        if(await flush())galleryInput.value='';
+        else{galleryError.textContent=el('settings-error').textContent;galleryError.hidden=false;}
+      }finally{submit.disabled=false;galleryInput.readOnly=false;}
+    };
     el('workspace-form').addEventListener('input',change);el('workspace-form').addEventListener('change',change);el('settings-page-gemini').addEventListener('input',change);el('settings-page-gemini').addEventListener('change',change);
   }
   function configureGemini(config){if(!sending&&version===savedVersion){renderModels(config.model||'gemini-2.5-flash');var generation=config.generation||{};el('gemini-temperature').value=generation.temperature??'';el('gemini-response-mode').value=generation.responseMode||'DEFAULT';el('gemini-max-output').value=String(generation.maxOutputTokens||8192);el('gemini-display-mode').value=generation.displayMode||'PROGRESSIVE';if(Array.isArray(config.prompts)){promptDefinitions=config.prompts;renderPrompts(config.promptOverrides||{});}}var changedKey=hasKey!==Boolean(config.configured);hasKey=Boolean(config.configured);if(changedKey)invalidateModels();keyStatus();}

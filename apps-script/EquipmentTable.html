@@ -274,7 +274,10 @@ window.STEquipmentTable=(function(){
   function reorder(card,target,layout){
     if(!target||card===target||!canMove(card)||!layout.cards.includes(target))return;
     // The canonical editor owns topology, validation, autosave and order.
-    card._moveTableRow?.(target,layout.conveyor===null?undefined:layout.conveyor?'conveyors':'equipment');
+    const group=layout.conveyor===null
+      ? (minimal(current)&&!basicFilters.machines?'conveyors':minimal(current)&&!basicFilters.conveyors?'equipment':undefined)
+      : (layout.conveyor?'conveyors':'equipment');
+    card._moveTableRow?.(target,group);
   }
   function rowShift(row,y){row.style.transform=y?'translateY('+y+'px)':'';}
   function stopRowSettlements(rows){
@@ -698,13 +701,25 @@ window.STEquipmentTable=(function(){
     layout.columns.forEach(column=>column.cells.forEach(column.extendDivider));
     table.append(body);scroller.append(table);host.append(scroller);
   }
+  var basicFilters={machines:true,conveyors:true};
+  function syncBasicFilters(){
+    for(const [kind,shown] of Object.entries(basicFilters)){
+      const button=el('minimal-filter-'+kind);
+      const machines=kind==='machines';
+      button.setAttribute('aria-pressed',String(shown));
+      button.setAttribute('aria-label',machines?tr('Show machines','Mostrar equipos'):tr('Show conveyors','Mostrar transportadores'));
+      button.title=shown?(machines?tr('Hide machines','Ocultar equipos'):tr('Hide conveyors','Ocultar transportadores')):button.getAttribute('aria-label');
+    }
+  }
   function refresh(){
     if(!active||updating)return;
     var host=el('equipment-table-view'),list=el('equipment-list');if(!host||!list)return;
     updating=true;
     try{
       var cards=Array.from(list.querySelectorAll('.equipment-card:not(.hidden)'));
-      var mixed=minimal(current),kinds=mixed?[cards]:[cards.filter(c=>type(c)!=='CONVEYOR'),cards.filter(c=>type(c)==='CONVEYOR')];
+      var mixed=minimal(current);
+      if(mixed)cards=cards.filter(card=>basicFilters[type(card)==='CONVEYOR'?'conveyors':'machines']);
+      var kinds=mixed?[cards]:[cards.filter(c=>type(c)!=='CONVEYOR'),cards.filter(c=>type(c)==='CONVEYOR')];
       var groups=mixed?[mixedGroups(cards)]:kinds.map((group,i)=>columnGroups(group,i===1));
       var next=JSON.stringify([mixed,document.documentElement.lang,cards.map(c=>[c.dataset.equipmentId,type(c)]),groups.map(gs=>gs.map(g=>g.columns.map(c=>c.id))),Array.from(collapsedGroups.entries())]);
       var rebuild=next!==signature||renderedCards.length!==cards.length||cards.some((c,i)=>renderedCards[i]!==c);
@@ -715,6 +730,7 @@ window.STEquipmentTable=(function(){
         signature=next;renderedCards=cards;bindings=[];rowActions=[];tableLayouts=[];host.replaceChildren();
         kinds.forEach((items,i)=>{if(items.length)renderTable(host,items,mixed?null:i===1,groups[i],!mixed&&!separate&&kinds.every(g=>g.length));});
         if(!cards.length&&!list.querySelector('.equipment-card'))host.append(node('p','empty',list.querySelector('.empty')?.textContent||tr('No equipment.','Sin equipos.')));
+        else if(mixed&&!cards.length)host.append(node('p','empty',tr('No equipment matches the selected filters.','Ningún equipo coincide con los filtros seleccionados.')));
         host.querySelectorAll('.equipment-table-scroll').forEach((n,i)=>{n.scrollLeft=scrolls[i]||0;});
         if(focusBinding)bindings.find(b=>b.original===focusBinding.original)?.proxy.focus({preventScroll:true});
         if(focusAction)rowActions.find(a=>a.card===focusAction.card)?.symbol.focus({preventScroll:true});
@@ -775,6 +791,13 @@ window.STEquipmentTable=(function(){
     if(!tools||!host||!container)return;
     if(!initialized){
       initialized=true;
+      for(const kind of Object.keys(basicFilters)){
+        el('minimal-filter-'+kind).addEventListener('click',()=>{
+          basicFilters[kind]=!basicFilters[kind];
+          syncBasicFilters();
+          refresh();
+        });
+      }
       el('minimal-equipment-add')?.addEventListener('click',()=>{if(!editsLocked())el('add-equipment')?.click();});
       for(const id of ['minimal-equipment-delete','equipment-table-delete'])el(id)?.addEventListener('click',()=>{
         if(!editsLocked()&&selection.size)rowActions[0]?.card._removeSelectedEquipment([...selection]);
@@ -788,6 +811,7 @@ window.STEquipmentTable=(function(){
       document.fonts?.addEventListener?.('loadingdone',scheduleRefresh);
     }
     var mixed=minimal(state)&&!!state?.activeCase;
+    if(mixed)syncBasicFilters();
     var allowed=mixed||Boolean(state?.activeCase&&state.uiView==='editor'&&['ADVANCE','ADVANCED'].includes(String(state.bootstrap?.uiMode||'').toUpperCase()));
     var home=el('equipment-section-content'),destination=mixed?el('minimal-equipment-table-host'):home;
     if(destination&&host.parentElement!==destination){destination.append(host);signature='';}

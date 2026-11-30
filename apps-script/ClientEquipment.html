@@ -954,6 +954,9 @@ function numericInputValue(input) {
     async function removeEquipment(ids) {
       var record=state.activeCase,simulationId=state.activeSimulationId,targets=new Set(ids);
       if (!await STDialog.confirm(__ST_TEXT__('dialog.delete_equipment'),__ST_TEXT__('dialog.delete_equipment_message')+' ('+targets.size+')',true))return;
+      if(state.activeCase!==record||state.activeSimulationId!==simulationId)return;
+      const leaving=window.STEquipmentTable?.animateRows(targets,true);
+      if(leaving)await leaving;
       if (state.activeCase!==record||state.activeSimulationId!==simulationId||!syncEquipmentFromEditor()) return;
       for(let i=record.equipment.length-1;i>=0;i--)if(targets.has(record.equipment[i].id))record.equipment.splice(i,1);
       STProducts.reconcile();

@@ -298,6 +298,17 @@ window.STEquipmentTable=(function(){
     var style=window.getComputedStyle?.(document.documentElement);
     return {duration:parseFloat(style?.getPropertyValue('--duration-normal'))||180,easing:style?.getPropertyValue('--ease').trim()||'ease-out'};
   }
+  function animateRows(ids,leaving=false){
+    if(!active||reducedMotion())return;
+    const options=motionOptions(),pending=[];
+    for(const {card,row} of rowActions){
+      if(!ids.has(card.dataset.equipmentId)||!row.isConnected||!row.animate)continue;
+      const frames=[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'translateY(0)'}];
+      const animation=row.animate(leaving?frames.reverse():frames,options);
+      if(leaving)pending.push(animation.finished);
+    }
+    if(pending.length)return Promise.allSettled(pending);
+  }
   function settleRows(layout,before){
     if(!active||updating||reducedMotion())return;
     var {duration,easing}=motionOptions();
@@ -859,6 +870,6 @@ window.STEquipmentTable=(function(){
     // Do not rebuild or remeasure the scrollable table for a lock change.
     bindings.forEach(syncControl);rowActions.forEach(syncActions);paintSelection();
   }
-  return {limitFields,sync:sync,refresh:refresh,wantsTable:wantsTable,setLocked:setLocked};
+  return {limitFields,animateRows,sync:sync,refresh:refresh,wantsTable:wantsTable,setLocked:setLocked};
 })();
 </script>

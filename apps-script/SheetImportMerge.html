@@ -96,8 +96,6 @@ window.STSheetImportMerge=(function(){
   function defaults(preview,record,equipment){record.rateDivisor=record.rateDivisors?.[record.target];var current=equipment.find(function(e){return e.id===record.target;}),incoming=preview.equipment[record.index];record.selected={};fieldsFor(preview).forEach(function(f){var v=incomingValue(preview,record,f);record.selected[f.id]=!errorsFor(preview,f.col,record.row).length&&(!current||v!=null&&(!equal(f.read(current),v)||f.id==='critical'&&v===true&&!isReference(current)));});return record;}
   function create(preview,current,sourceImport){
     var bindings=(sourceImport?.bindings||[]).slice(),sourceKey=key(preview.source);
-    // Migration for full imports made before selective reload existed.
-    if(!bindings.length&&sourceImport?.source){(sourceImport.rows||[]).forEach(function(r){var id='sheet-row-'+r.row;if(current.some(function(e){return e.id===id;}))bindings.push({equipmentId:id,sourceKey:key(sourceImport.source),sourceName:r.values.name,row:r.row});});}
     var records=preview.equipment.map(function(unit,index){
       var incomingName=name(unit.name),candidates=new Set();
       var stableId=preview.sourceRows?.find(function(row){return row.row===unit.characteristics?.sourceSheetRow;})?.equipmentId;

@@ -11,7 +11,7 @@ function createCaseUnlocked_(request, user) {
 }
 
 function caseIdExists_(root,id){
-  return root.getFoldersByName(id).hasNext()||root.getFilesByName(id+'.case.json').hasNext();
+  return root.getFoldersByName(id).hasNext();
 }
 
 function cloneCase_(caseId, user) {
@@ -40,7 +40,7 @@ function setCaseArchived_(caseId, archived, user) {
   return withCaseWriteLock_(function(){
     var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
     var roots=getWorkspaceFolders_(),target=archived?roots.archived:roots.cases;
-    var item=owned.folder||owned.file,moved=owned.root!==target;
+    var item=owned.folder,moved=owned.root!==target;
     if(moved){
       if(caseIdExists_(target,record.id))throw createSimulatorError_('CASE_CONFLICT','A case with this identifier already exists in the destination.');
       item.moveTo(target);
@@ -51,7 +51,7 @@ function setCaseArchived_(caseId, archived, user) {
       try{owned.file.setContent(JSON.stringify(record));}
       catch(error){if(moved)item.moveTo(owned.root);throw error;}
     }
-    if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false,owned.folder?record.id:null);
+    if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false);
     return toCaseSummary_(record,owned.file);
   });
 }
@@ -72,7 +72,7 @@ function setCaseWorkspaceMode_(caseId,mode,user,onlyIfMissing){
       record.metadata.workspaceMode=mode;
       record.revision=Number(record.revision||1)+1;
       owned.file.setContent(JSON.stringify(record));
-      if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false,owned.folder?record.id:null);
+      if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false);
     }
     return {id:record.id,workspaceMode:normalizeWorkspaceMode_(record.metadata.workspaceMode),revision:record.revision,updatedAt:record.updatedAt};
   });
@@ -85,15 +85,7 @@ function deleteCaseUnlocked_(caseId, user) {
   var owned = getOwnedCaseFile_(caseId, user, true);
   requireEditableCase_(owned.caseData);
   var summary = { id: owned.caseData.id, name: owned.caseData.name };
-  if(owned.folder) {
-    // A legacy file may remain if migration cleanup previously failed.
-    var legacy=owned.root.getFilesByName(owned.caseData.id+'.case.json');
-    while(legacy.hasNext()){
-      var file=legacy.next(),record=tryReadCaseFile_(file);
-      if(record&&record.id===owned.caseData.id&&record.ownerEmail===user.email)file.setTrashed(true);
-    }
-  }
-  (owned.folder || owned.file).setTrashed(true);
+  owned.folder.setTrashed(true);
   if(typeof updateCaseIndex_==='function')updateCaseIndex_(owned.caseData,owned.file,user,true);
   return summary;
 }
@@ -251,36 +243,24 @@ function getOwnedCaseFile_(caseId, user, metadataOnly) {
 
 function readOwnedCaseAt_(root,normalizedId,user,metadataOnly,key){
   var folders=root.getFoldersByName(normalizedId);
-  if(folders.hasNext()) {
-    var folder=folders.next(),manifest=findCaseManifest_(folder,normalizedId);
-    if(manifest) {
-      var record=tryReadCaseFile_(manifest);
-      if(!record||record.id!==normalizedId||record.ownerEmail!==user.email)throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
-      record.archived=key==='archived';
-      if(metadataOnly)return {root:root,file:manifest,folder:folder,caseData:record};
-      if(!['case-folder-1','case-folder-2'].includes(record.storageVersion)||!Array.isArray(record.simulationFiles))throw createSimulatorError_('INVALID_CASE','The case manifest is invalid.');
-      var references=record.simulationFiles;
-      record.simulations=references.map(function(entry){
-        if(entry&&entry.inline!==undefined){
-          if(!entry.inline||typeof entry.inline!=='object'||Array.isArray(entry.inline)||entry.inline.id!==entry.id)throw createSimulatorError_('INVALID_CASE','The saved inline simulation is invalid.');
-          return entry.inline;
-        }
-        if(!entry||!/^(?:simulation-[a-z0-9-]+|[a-z0-9]{1,12}-simulation-[0-9]+)\.json$/i.test(entry.fileName))throw createSimulatorError_('INVALID_CASE','The simulation manifest is invalid.');
-        var matches=folder.getFilesByName(entry.fileName),simulation=matches.hasNext()?tryReadCaseFile_(matches.next()):null;
-        if(!simulation||simulation.id!==entry.id)throw createSimulatorError_('INVALID_CASE','A saved simulation could not be read.');
-        return simulation;
-      });
-      // Storage references stay server-side; inline data must not be sent twice.
-      delete record.simulationFiles;
-      return {root:root,file:manifest,folder:folder,caseData:record,simulationFiles:references};
-    }
-  }
-  var files=root.getFilesByName(normalizedId+'.case.json'),file=files.hasNext()?files.next():null;
-  if(!file)return null;
-  var caseData=tryReadCaseFile_(file);
-  if(!caseData||caseData.id!==normalizedId||caseData.ownerEmail!==user.email)throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
-  caseData.archived=key==='archived';
-  return {root:root,file:file,caseData:caseData};
+  if(!folders.hasNext())return null;
+  var folder=folders.next(),manifest=findCaseManifest_(folder,normalizedId);
+  if(!manifest)return null;
+  var record=tryReadCaseFile_(manifest);
+  if(!record||record.id!==normalizedId||record.ownerEmail!==user.email)throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
+  record.archived=key==='archived';
+  if(record.storageVersion!=='case-folder-1'||!Array.isArray(record.simulationFiles))throw createSimulatorError_('INVALID_CASE','The case manifest is invalid.');
+  if(metadataOnly)return {root:root,file:manifest,folder:folder,caseData:record};
+  var references=record.simulationFiles;
+  record.simulations=references.map(function(entry){
+    if(!entry||!/^(?:simulation-[a-z0-9-]+|[a-z0-9]{1,12}-simulation-[0-9]+)\.json$/i.test(entry.fileName))throw createSimulatorError_('INVALID_CASE','The simulation manifest is invalid.');
+    var matches=folder.getFilesByName(entry.fileName),simulation=matches.hasNext()?tryReadCaseFile_(matches.next()):null;
+    if(!simulation||simulation.id!==entry.id)throw createSimulatorError_('INVALID_CASE','A saved simulation could not be read.');
+    return simulation;
+  });
+  // Storage references stay server-side; inline data must not be sent twice.
+  delete record.simulationFiles;
+  return {root:root,file:manifest,folder:folder,caseData:record,simulationFiles:references};
 }
 
 // Prefer identified manifests, while continuing to open existing folders.
@@ -305,7 +285,7 @@ function persistCaseRecord_(record,owned) {
   if(owned)requireEditableCase_(owned.caseData);
   var folder=owned&&owned.folder;
   if(!folder){var root=getWorkspaceFolders_().cases,matches=root.getFoldersByName(record.id);folder=matches.hasNext()?matches.next():root.createFolder(record.id);}
-  var previous=owned&&owned.folder?owned.simulationFiles||owned.caseData.simulationFiles||[]:[],staged=[],updated=[],refs=[];
+  var previous=owned?owned.simulationFiles||owned.caseData.simulationFiles||[]:[],staged=[],updated=[],refs=[];
   var previousById=new Map(previous.map(function(entry){return [entry.id,entry];})),usedNames=new Set(previous.map(function(entry){return entry.fileName;})),storedFiles;
   var externalCount=previous.filter(function(entry){return !!entry.fileName;}).length;
   function storedFile(name){
@@ -314,8 +294,8 @@ function persistCaseRecord_(record,owned) {
     if(!storedFiles){storedFiles=new Map();var files=folder.getFiles();while(files.hasNext()){var file=files.next(),fileName=file.getName();if(!storedFiles.has(fileName))storedFiles.set(fileName,file);}}
     return storedFiles.get(name)||null;
   }
-  var manifest=owned&&owned.folder?owned.file:findCaseManifest_(folder,record.id);
-  if(manifest&&(!owned||!owned.folder))throw createSimulatorError_('CASE_CONFLICT','A case folder already contains a saved case. Reload before saving.');
+  var manifest=owned?owned.file:findCaseManifest_(folder,record.id);
+  if(manifest&&!owned)throw createSimulatorError_('CASE_CONFLICT','A case folder already contains a saved case. Reload before saving.');
   try {
     record.simulations.forEach(function(simulation,index){
       var json=JSON.stringify(simulation),digest=simulationContentDigest_(json),old=previousById.get(simulation.id);
@@ -331,7 +311,7 @@ function persistCaseRecord_(record,owned) {
       do{name=Utilities.getUuid().replace(/-/g,'').slice(0,12)+'-simulation-'+String(index+1).padStart(2,'0')+'.json';}while(usedNames.has(name));
       usedNames.add(name);staged.push(large?folder.createFile(Utilities.newBlob(json,MimeType.PLAIN_TEXT,name)):folder.createFile(name,json,MimeType.PLAIN_TEXT));refs.push({id:simulation.id,fileName:name,digest:digest});
     });
-    var unchanged=manifest&&owned&&owned.folder&&caseStorageComparable_(record,refs)===caseStorageComparable_(owned.caseData,previous);
+    var unchanged=manifest&&owned&&caseStorageComparable_(record,refs)===caseStorageComparable_(owned.caseData,previous);
     if(unchanged){record.revision=owned.caseData.revision;record.updatedAt=owned.caseData.updatedAt;owned.unchanged=true;}
     else{
       var general=Object.assign({},record,{storageVersion:'case-folder-1',simulationFiles:refs});delete general.simulations;
@@ -345,7 +325,6 @@ function persistCaseRecord_(record,owned) {
   try {
     var retained=new Set(refs.map(function(entry){return entry.fileName;}));
     previous.forEach(function(entry){if(entry.fileName&&!retained.has(entry.fileName)){var file=storedFile(entry.fileName);if(file)file.setTrashed(true);}});
-    if(owned&&!owned.folder)owned.file.setTrashed(true);
   }catch(error){console.error(JSON.stringify({event:'CASE_STORAGE_CLEANUP_FAILED',type:error.name||'Error'}));}
   return manifest;
 }
@@ -486,4 +465,3 @@ function toCaseSummary_(caseData, file) {
     dataClassification: typeof metadata.dataClassification === 'string' ? metadata.dataClassification : null
   };
 }
-

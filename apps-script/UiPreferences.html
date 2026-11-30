@@ -182,13 +182,6 @@ window.STPreferences = (function() {
     window.dispatchEvent(new Event('st-save-policy-change'));
     caseChanged?.();return true;
   }
-  function initializeCaseOptions() {
-    var record=caseProvider?.();if(!record)return;
-    record.metadata=record.metadata||{};
-    // Migrate browser defaults into the draft; persist on the next user save.
-    if(!record.metadata.consoleOptions)record.metadata.consoleOptions=caseOptions();
-    if(typeof record.metadata.includeDOE!=='boolean')record.metadata.includeDOE=read('scenarioDoe')==='yes';
-  }
   document.addEventListener('DOMContentLoaded', function() {
     applyFontScale();
     document.getElementById('settings-font-scale')?.addEventListener('change',function(event){setFontScale(event.target.value);window.dispatchEvent(new Event('resize'));});
@@ -219,8 +212,6 @@ window.STPreferences = (function() {
     setTheme(theme);renderColors();syncSeparateColorsCheckbox();
     window.STLanguage?.setLanguage('en');
   }
-  return {reset:reset,caseOptions:caseOptions,setCaseOptions:setCaseOptions,initializeCaseOptions:initializeCaseOptions, connectCase:function(provider,changed,colorsChanged){caseProvider=provider;caseChanged=changed;caseColorsChanged=colorsChanged||changed;},read: read, write: write, setTheme: setTheme,setAccent:setAccent,setSecondaryAccent:setSecondaryAccent,currentColors:currentColors,savedCaseColors:savedCaseColors,separateCaseColors:function(){return separateCaseColors;},setSeparateCaseColors:setSeparateCaseColors,loadCaseColors:loadCaseColors,captureCaseColors:captureCaseColors,caseColorsNeedSave:caseColorsNeedSave,automaticThemeAt:automaticThemeAt,setFontScale:setFontScale,applyFontScale:applyFontScale, applyPalette:applyPalette,resolveInterfaceMode:resolveInterfaceMode };
+  return {reset:reset,caseOptions:caseOptions,setCaseOptions:setCaseOptions,connectCase:function(provider,changed,colorsChanged){caseProvider=provider;caseChanged=changed;caseColorsChanged=colorsChanged||changed;},read: read, write: write, setTheme: setTheme,setAccent:setAccent,setSecondaryAccent:setSecondaryAccent,currentColors:currentColors,savedCaseColors:savedCaseColors,separateCaseColors:function(){return separateCaseColors;},setSeparateCaseColors:setSeparateCaseColors,loadCaseColors:loadCaseColors,captureCaseColors:captureCaseColors,caseColorsNeedSave:caseColorsNeedSave,automaticThemeAt:automaticThemeAt,setFontScale:setFontScale,applyFontScale:applyFontScale, applyPalette:applyPalette,resolveInterfaceMode:resolveInterfaceMode };
 })();
 </script>
-
-

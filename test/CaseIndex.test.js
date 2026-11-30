@@ -40,7 +40,11 @@ function runtime(){
  ctx.getUserSettings_=()=>({workspaceRootFolderId:workspace});ctx.getWorkspaceFolders_=()=>({cases:folder(workspace),archived:folder(workspace+'/archived'),index:folder(workspace+'/index'),legacy:folder(workspace+'/legacy')});
  ctx.getGeminiClientConfig_=()=>({configured:false});ctx.getInterfaceMode_=()=> 'BASIC';ctx.requireCurrentUser_=()=>owner;
  ctx.ST_CASE_INDEX_LIMITS.maxReadsPerBatch=2;
- function seed(id,email=owner.email){return folder(workspace).createFile(id+'.case.json',JSON.stringify({id,name:'Case '+id,ownerEmail:email,revision:1,updatedAt:'2026-10-06',equipment:[],simulations:[{id:'sim-a',name:'A',results:{largeReplay:'x'.repeat(100000)}}]}));}
+ function seed(id,email=owner.email){
+  const root=folder(workspace),child=root.createFolder(id);
+  const sim=child.createFile('abcd-simulation-01.json',JSON.stringify({id:'sim-a',name:'A',results:{largeReplay:'x'.repeat(100000)}}));
+  return child.createFile(id+'.case.json',JSON.stringify({storageVersion:'case-folder-1',id,name:'Case '+id,ownerEmail:email,revision:1,updatedAt:'2026-10-06',equipment:[],simulationFiles:[{id:'sim-a',fileName:sim.name}]}));
+ }
  function refresh(){let result=ctx.refreshCaseCatalog_(owner);while(result.hasMore)result=ctx.refreshCaseCatalog_(owner,result.cursor);return result;}
  return {ctx,seed,refresh,reads,logs,folder:()=>folder(workspace),setWorkspace:id=>{workspace=id;},caseReads:()=>reads.filter(n=>n.endsWith('.case.json')).length};
 }
@@ -57,7 +61,7 @@ test('cold bootstrap never reads case blobs; the catalog builds in bounded batch
 });
 
 test('catalog reads only modified cases, drops deleted files and excludes other owners and malformed JSON',()=>{
- const h=runtime(),a=h.seed('a'),b=h.seed('b');h.seed('foreign','someone@example.test');h.folder().createFile('invalid.case.json','{bad');h.refresh();
+ const h=runtime(),a=h.seed('a'),b=h.seed('b');h.seed('foreign','someone@example.test');h.folder().createFolder('invalid').createFile('invalid.case.json','{bad');h.refresh();
  assert.deepEqual(Array.from(h.ctx.getCaseCatalog_(owner).cases,c=>c.id).sort(),['a','b']);
  const changed=JSON.parse(a.content);changed.name='New name';changed.revision=2;a.setContent(JSON.stringify(changed));b.setTrashed(true);
  const reads=h.caseReads();const page=h.refresh();assert.equal(page.cases.length,1);assert.equal(page.cases[0].name,'New name');
@@ -119,43 +123,17 @@ test('folder storage keeps general data separate, reuses unchanged simulations a
  h.ctx.deleteCase_('split',owner);assert(child.trashed);h.refresh();assert.equal(h.ctx.getCaseCatalog_(owner).cases.length,0);assert.throws(()=>h.ctx.getCase_('split',owner));
 });
 
-test('legacy cases migrate on save and a failed manifest commit retains the previous simulations',()=>{
- const h=runtime(),legacy=h.seed('legacy');const record=h.ctx.getCase_('legacy',owner);record.expectedRevision=1;
- h.ctx.saveCase_(record,owner);assert(legacy.trashed);const child=h.folder().getFoldersByName('legacy').next(),manifest=manifestFile(child);
- const original=manifest.content;const next=h.ctx.getCase_('legacy',owner);next.expectedRevision=2;next.name='Failed draft';next.simulations[0].name='New simulation';manifest.fail=true;
- assert.throws(()=>h.ctx.saveCase_(next,owner),e=>e.simulatorError.code==='CASE_SAVE_FAILED');assert.equal(manifest.content,original);
- const recovered=h.ctx.getCase_('legacy',owner);assert.equal(recovered.revision,2);assert.equal(recovered.simulations[0].name,'A');
- assert.equal([...child.files.values()].filter(f=>!f.trashed&&f.name.includes('simulation-')).length,1);
- manifest.fail=false;h.ctx.saveCase_(next,owner);assert.equal(h.ctx.getCase_('legacy',owner).name,'Failed draft');assert.equal(h.ctx.getCase_('legacy',owner).simulations[0].name,'New simulation');
-});
-
-test('failed legacy migration leaves the old file usable and foreign folder ownership is enforced',()=>{
- const h=runtime(),legacy=h.seed('a');const original=h.folder().createFolder;
- h.folder().createFolder=function(name){const child=original.call(this,name),create=child.createFile;child.createFile=function(name,content){if(name.endsWith('.case.json'))throw Error('commit failed');return create.call(this,name,content);};return child;};
- const record=h.ctx.getCase_('a',owner);record.expectedRevision=1;assert.throws(()=>h.ctx.saveCase_(record,owner));assert(!legacy.trashed);assert.equal(h.ctx.getCase_('a',owner).revision,1);
- h.folder().createFolder=original;h.ctx.createCase_({id:'foreign-folder',name:'Private'}, {email:'another@example.test'});
- assert.throws(()=>h.ctx.getCase_('foreign-folder',owner),e=>e.simulatorError.code==='CASE_NOT_FOUND');assert.throws(()=>h.ctx.deleteCase_('foreign-folder',owner));h.refresh();assert(!h.ctx.getCaseCatalog_(owner).cases.some(c=>c.id==='foreign-folder'));
-});
-
-test('deletion removes a leftover owned legacy file so migration cleanup errors cannot resurrect a case',()=>{
- const h=runtime(),legacy=h.seed('leftover'),trash=legacy.setTrashed;legacy.setTrashed=()=>{throw Error('cleanup failed');};
- const record=h.ctx.getCase_('leftover',owner);record.expectedRevision=1;h.ctx.saveCase_(record,owner);assert(!legacy.trashed);h.refresh();assert.equal(h.ctx.getCaseCatalog_(owner).cases.length,1);assert.equal(h.ctx.getCaseCatalog_(owner).cases[0].revision,2);
- legacy.setTrashed=trash;h.ctx.deleteCase_('leftover',owner);assert(legacy.trashed);h.refresh();assert.equal(h.ctx.getCaseCatalog_(owner).cases.length,0);
-});
-
 test('deleting an owned folder uses its manifest without requiring valid simulation results',()=>{
  const h=runtime();h.ctx.createCase_({id:'broken',name:'Broken simulation'},owner);const child=h.folder().getFoldersByName('broken').next();const manifest=JSON.parse(manifestFile(child).content);child.files.get(manifest.simulationFiles[0].fileName).setContent('{bad');
  assert.throws(()=>h.ctx.getCase_('broken',owner));h.reads.length=0;h.ctx.deleteCase_('broken',owner);assert(child.trashed);assert(!h.reads.some(n=>n.includes('simulation-')));
 });
 
-test('opening a flat case in the active folder only reads the existing file',()=>{
- const h=runtime(),file=h.seed('flat'),before=file.content;
- h.folder().createFolder=()=>{throw Error('Unexpected folder creation');};
- const result=h.ctx.getCase('flat');
- assert(result.ok);assert.equal(result.data.simulations[0].id,'sim-a');
- assert.equal(file.content,before);assert(!file.trashed);
+test('loose JSON files are ignored by the gallery and cannot be opened as stored cases',()=>{
+ const h=runtime(),file=h.folder().createFile('flat.case.json',JSON.stringify({id:'flat',name:'Old',ownerEmail:owner.email}));
+ assert.equal(h.refresh().cases.length,0);
+ assert.equal(h.ctx.getCase('flat').ok,false);
+ assert(!file.trashed);
 });
-
 
 test('Save fingerprints avoid simulation reads and rewrite only the edited JSON',()=>{
  const h=runtime();h.ctx.createCase_({id:'dirty-only',name:'Original',simulations:[{id:'a',name:'A'},{id:'b',name:'B'}]},owner);
@@ -226,19 +204,6 @@ test('old generic manifests and long simulation filenames remain readable withou
  assert.equal(h.ctx.getCase_('old-names',owner).revision,1);assert.equal(h.ctx.getCaseCatalog_(owner).cases[0].fileId,manifest.getId());
 });
 
-test('existing inline data is preserved across failed and successful migration to separate JSON',()=>{
- const h=runtime();h.ctx.createCase_({id:'inline-legacy',name:'Legacy',simulations:[{id:'a',name:'Original'}]},owner);
- const child=h.folder().getFoldersByName('inline-legacy').next(),manifest=manifestFile(child),general=JSON.parse(manifest.content);
- const simulation=h.ctx.getCase_('inline-legacy',owner).simulations[0];
- child.files.get(general.simulationFiles[0].fileName).setTrashed(true);
- general.storageVersion='case-folder-2';general.simulationFiles=[{id:simulation.id,inline:simulation}];manifest.setContent(JSON.stringify(general));
- const record=h.ctx.getCase_('inline-legacy',owner);record.expectedRevision=1;const before=manifest.content;
- manifest.fail=true;assert.throws(()=>h.ctx.saveCase_(record,owner));assert.equal(manifest.content,before);assert.equal(h.ctx.getCase_('inline-legacy',owner).simulations[0].name,'Original');
- manifest.fail=false;h.ctx.saveCase_(record,owner);const stored=JSON.parse(manifest.content);assert.equal(stored.storageVersion,'case-folder-1');assert(stored.simulationFiles[0].fileName);assert(!stored.simulationFiles[0].inline);
- assert.deepEqual(JSON.parse(JSON.stringify(h.ctx.getCase_('inline-legacy',owner).simulations)),JSON.parse(JSON.stringify(record.simulations)));
- assert.doesNotThrow(()=>h.ctx.saveCase_(record,owner),'an idempotent retry may use the earlier revision');
-});
-
 test('changed simulations retain file identity, unchanged simulations are not read or written, and no replacement files are created',()=>{
  const h=runtime();h.ctx.createCase_({id:'in-place',name:'Case',simulations:[{id:'a',name:'A'},{id:'b',name:'B'}]},owner);
  const child=h.folder().getFoldersByName('in-place').next(),manifest=manifestFile(child),refs=JSON.parse(manifest.content).simulationFiles;
@@ -264,7 +229,7 @@ test('a later simulation write failure restores previously updated simulation co
 test('complete gallery export reads an owned case without migrating legacy files or writing to Drive',()=>{
  const h=runtime(),legacy=h.seed('export-legacy'),before=h.folder().files.size;
  const response=h.ctx.getCompleteCaseForExport('export-legacy');assert(response.ok);assert.equal(response.data.simulations.length,1);assert(response.data.simulations[0].results.largeReplay);
- assert.equal(legacy.trashed,false);assert.equal(h.folder().files.size,before);assert.equal(h.folder().getFolders().hasNext(),false);
+ assert.equal(legacy.trashed,false);assert.equal(h.folder().files.size,before);assert.equal(h.folder().getFolders().hasNext(),true);
  h.seed('foreign-export','someone@example.test');assert.equal(h.ctx.getCompleteCaseForExport('foreign-export').ok,false);
 });
 
@@ -275,17 +240,17 @@ test('archiving persists across catalog refresh, preserves case files and is rev
  const response=h.ctx.setCaseArchived('archive-legacy',true);
  assert(response.ok);assert.equal(response.data.archived,true);assert.equal(response.data.revision,2);
  const after=JSON.parse(legacy.content);
- assert.deepEqual(after.simulations,before.simulations);assert.equal(after.updatedAt,before.updatedAt);assert(!legacy.trashed);
+ assert.deepEqual(after.simulationFiles,before.simulationFiles);assert.equal(after.updatedAt,before.updatedAt);assert(!legacy.trashed);
  assert.equal(h.ctx.getBootstrap().data.cases[0].archived,true);assert.equal(h.refresh().cases[0].archived,true);
  assert.equal(h.ctx.setCaseArchived('archive-legacy',true).data.revision,2);
  assert.equal(h.ctx.setCaseArchived('archive-legacy','true').ok,false);
  assert.throws(()=>h.ctx.setCaseArchived_('archive-legacy',false,{email:'other@example.test'}),e=>e.simulatorError.code==='CASE_NOT_FOUND');
  const draft=h.ctx.getCase_('archive-legacy',owner);draft.archived=false;draft.expectedRevision=1;
  assert.throws(()=>h.ctx.saveCase_(draft,owner),e=>e.simulatorError.code==='CASE_ARCHIVED');
- assert.equal(h.ctx.getWorkspaceFolders_().archived.files.get(legacy.name),legacy);
+ assert.equal(h.ctx.getWorkspaceFolders_().archived.getFoldersByName('archive-legacy').next().files.get(legacy.name),legacy);
  const restored=h.ctx.setCaseArchived('archive-legacy',false);
  assert(restored.ok);assert.equal(restored.data.archived,false);
- assert.equal(h.folder().files.get(legacy.name),legacy);
+ assert.equal(h.folder().getFoldersByName('archive-legacy').next().files.get(legacy.name),legacy);
  assert.equal(h.refresh().cases[0].archived,false);
 });
 
@@ -308,10 +273,11 @@ test('case workspace mode is owned metadata and survives independent opens and o
 
 test('catalog and opens ignore the retired location and preserve archive moves',()=>{
  const h=runtime(),roots=h.ctx.getWorkspaceFolders_();
- const retired=h.seed('old');retired.moveTo(roots.legacy);
+ const retired=roots.legacy.createFolder('old');
+ retired.createFile('old.case.json',JSON.stringify({id:'old',ownerEmail:owner.email}));
  assert.equal(h.refresh().cases.length,0);
  assert.throws(()=>h.ctx.getCase_('old',owner));
- assert.equal(roots.legacy.files.get(retired.name),retired);
+ assert.equal(roots.legacy.getFoldersByName('old').next(),retired);
  h.ctx.createCase_({id:'old',name:'Current'},owner);
  const child=roots.cases.getFoldersByName('old').next();
  assert(h.ctx.setCaseArchived('old',true).ok);
@@ -325,6 +291,6 @@ test('a failed archive write restores the parent',()=>{
  const h=runtime(),roots=h.ctx.getWorkspaceFolders_(),file=h.seed('retry');
  file.fail=true;
  assert.throws(()=>h.ctx.setCaseArchived_('retry',true,owner));
- assert.equal(roots.cases.files.get(file.name),file);
+ assert.equal(roots.cases.getFoldersByName('retry').next().files.get(file.name),file);
  assert.equal(roots.archived.files.size,0);
 });

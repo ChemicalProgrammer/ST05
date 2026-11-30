@@ -272,9 +272,9 @@ window.STScenarioExplorer=(function(){
     while(entries.length>16||JSON.stringify(entries).length>262144)entries.shift();
     live.whatIf.measurements=entries;sim.whatIf=live.whatIf;if(!silent)changed(live);
   }
-  function doeEnabled(){var record=caseProvider?.();return record?record.metadata?.includeDOE===true:window.STPreferences?.read('scenarioDoe')==='yes';}
+  function doeEnabled(){return caseProvider?.()?.metadata?.includeDOE===true;}
   function currentSearchSettings(automaticBasic){return STScenarioSearch.settings(automaticBasic?{automaticBasic:true}:caseProvider?.()?.metadata?.scenarioSearch);}
-  function setDOE(enabled){var record=caseProvider?.();if(!record&&!STPreferences.write('scenarioDoe',enabled?'yes':'no'))return false;if(record){record.metadata=record.metadata||{};record.metadata.includeDOE=enabled;caseChanged?.();}window.dispatchEvent(new Event('st-doe-change'));return true;}
+  function setDOE(enabled){var record=caseProvider?.();if(!record)return false;record.metadata=record.metadata||{};record.metadata.includeDOE=enabled;caseChanged?.();window.dispatchEvent(new Event('st-doe-change'));return true;}
   // Compact Basic comparisons are presentation only. Use a real matched
   // pair (prefer the original horizon); do not project shorter-window gains
   // onto a different baseline or replace missing observations with zeros.

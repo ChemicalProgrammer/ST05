@@ -1,14 +1,16 @@
-**Asunto:** LineLab para evaluar líneas de envasado y probar mejoras
+**Asunto:** LineLab · Qué pueden probar en el modo Basic
 
 Hola, equipo:
 
-Les comparto LineLab, un simulador que permite evaluar cómo trabaja una línea de envasado y probar qué pasaría si hacemos un cambio antes de llevarlo a planta.
+Como ya conocen parte de LineLab, les comparto qué pueden probar en **Basic**. La idea fue que evaluar una línea y probar mejoras fuera más intuitivo y amigable.
 
-Les recomiendo empezar con **Basic**. Es el modo más intuitivo y amigable: cargan los datos de sus equipos y transportadores desde una plantilla de Google Sheets, revisan las velocidades en la V-Graph y corren la simulación para ver la eficiencia y cuántas botellas se producen. Con esos resultados pueden buscar mejoras de Zero, Medium o High CAPEX, desde ajustar un sensor hasta ampliar un transportador o reemplazar una máquina. Cada escenario muestra qué habría que cambiar y cuánto mejoró en la simulación, si se encontró una mejora.
+- **Todo en una sola vista (one page).** En la misma página cargan los equipos y transportadores desde Google Sheets, revisan la V-Graph, corren la simulación y comparan escenarios.
+- **Velocidades y resultados.** La V-Graph les permite comparar las velocidades de las máquinas. Al simular, pueden ver la eficiencia de la línea, cuántas botellas produce por minuto y cuántas produce en total.
+- **Escenarios de mejora.** El observador identifica dónde conviene probar cambios. Pueden evaluar ajustes de sensores (Zero CAPEX), ampliar un transportador (Medium CAPEX) o reemplazar una máquina (High CAPEX). Si hay una mejora, verán qué cambiar y cuánto aporta frente a la simulación base.
 
-**Standard** permite trabajar con varios productos y formatos y elegir qué variables probar. **Advance** agrega más detalle de los equipos y permite comparar los resultados simulados con datos reales de planta.
+Para profundizar, **Standard** permite trabajar con varios productos y formatos y elegir qué variables probar. **Advance** agrega parámetros de equipo y la comparación con datos reales de planta.
 
-La **simulación 2D** ayuda a entender lo que vemos en los números. Por ejemplo, podemos observar dónde se acumulan las botellas, cuándo se activa un sensor y por qué el siguiente equipo se queda esperando producto.
+La **simulación 2D** ayuda a interpretar los resultados. Por ejemplo, si una máquina pasa tiempo esperando producto, pueden observar qué sucede en el transportador que la alimenta y cuándo se activa el sensor que permite su arranque.
 
 Saludos,  
 Josué

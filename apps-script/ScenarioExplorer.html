@@ -1,7 +1,7 @@
 <style>
 .analysis-recommendation .scenario-search-progress,.analysis-recommendation[aria-busy=true] .scenario-preview-status{display:none}
 .analysis-recommendation .scenario-activity:not([hidden]){cursor:pointer}
-/* Notes remain available in the trace and results dialog. */
+/* Keep the card summary compact. */
 #minimal-scenario-cards .analysis-recommendation > :is(.scenario-preview-status,.scenario-result-notice){display:none!important}
 .analysis-recommendation .scenario-activity:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .analysis-recommendation .scenario-result-notice{font-size:var(--font-caption);color:var(--muted)}
@@ -302,27 +302,6 @@ window.STScenarioExplorer=(function(){
       return label+' · OEE '+before.toFixed(3)+'% → '+after.toFixed(3)+'% ('+delta+' pp) · '+(es?'Mejora observada pendiente de validación.':'Observed gain pending validation.');
     }
     return '';
-  }
-  function compactDifference(before,after){
-    if(!Number.isFinite(before)||!Number.isFinite(after))return {delta:null,percent:null};
-    var delta=after-before;
-    return {delta,percent:before!==0?100*delta/Math.abs(before):null};
-  }
-  function compactInputRows(entry,changes,equipment){
-    return (changes||[]).filter(c=>c.before!==c.after).map(c=>{
-      var info=STWhatIf.changeInfo(c,equipment),group=entry?.phaseAudit?.ofat?.groups?.find(g=>g.id===c.equipmentId+':'+c.path);
-      var derived=!Number.isFinite(c.before)&&Number.isFinite(group?.baselineEffective);
-      var before=derived?group.baselineEffective:c.before,after=c.after,unit=c.unit||STScenarios.fields[c.path]?.[2]||'';
-      return {name:info.equipment+' · '+info.parameter,before,after,unit,derived};
-    });
-  }
-  function compactPerformanceRows(pair,rateUnit,countUnit){
-    var base=pair.baseline||{},candidate=pair.candidate||{},physical=base.scenarioFidelity!=='FLUID_SCREEN_V1'&&candidate.scenarioFidelity!=='FLUID_SCREEN_V1';
-    if(!pair.baseline)return [];
-    var rows=[{name:'OEE',before:physical?base.oee:null,after:physical?candidate.oee:null,unit:'%',differenceUnit:'pp'},
-      {name:'Throughput',before:base.throughput,after:candidate.throughput,unit:rateUnit}];
-    if(Number.isFinite(base.overflowUnits)||Number.isFinite(candidate.overflowUnits))rows.push({name:'Overflow',before:base.overflowUnits,after:candidate.overflowUnits,unit:countUnit});
-    return rows;
   }
   function savedEntries(simulation){return simulation.whatIf?.evaluations||[];}
   function changed(simulation){window.dispatchEvent(new CustomEvent('st-whatif-change',{detail:{simulation:simulation}}));}
@@ -1074,7 +1053,7 @@ window.STScenarioExplorer=(function(){
     run.classList.add('scenario-search');save.classList.add('scenario-create');actions.setAttribute('role','group');actions.setAttribute('aria-label','Scenario actions');if(!project.compact)actions.append(configure);actions.append(run,save);host.append(actions);
     var results=iconButton('Scenario results','list',showResults);results.classList.add('scenario-results');actions.insertBefore(results,save);
     var resultsDialog=el('dialog','','scenario-results-dialog'),resultsHeading=el('div','','dialog-heading'),resultsBody=el('div','','dialog-body'),resultsFooter=el('div','','dialog-actions');
-    resultsDialog.setAttribute('aria-label','Scenario results');var resultsClose=iconButton('Close scenario results','x',function(){resultsDialog.close();});resultsClose.className='ghost icon-button';var resultsDone=button('Done',function(){resultsDialog.close();});resultsHeading.append(el('h2','Scenario results'),resultsClose);var historyButton=button(traceText('View analysis progress'),function(){resultsDialog.close();showTrace(true);});resultsFooter.append(historyButton,resultsDone);resultsDialog.append(resultsHeading,resultsBody,resultsFooter);host.append(resultsDialog);
+    resultsDialog.setAttribute('aria-label','Scenario results');var resultsClose=iconButton('Close scenario results','x',function(){resultsDialog.close();});resultsClose.className='ghost icon-button';var resultsDone=button('Done',function(){resultsDialog.close();});resultsHeading.append(el('h2','Scenario results'),resultsClose);resultsFooter.append(resultsDone);resultsDialog.append(resultsHeading,resultsBody,resultsFooter);host.append(resultsDialog);
     var clearNotice=el('div','','scenario-clear-notice');clearNotice.setAttribute('role','status');host.append(clearNotice);
     var clearResultButton=iconButton('Delete generated scenario results','trash',function(){
       if(activeHost)return;
@@ -1094,133 +1073,47 @@ window.STScenarioExplorer=(function(){
         if(latest?.progressTrace?.steps?.length){progressTrace=latest.progressTrace.steps;tracePercent=latest.progressTrace.percent;traceOutcome=latest.progressTrace.outcome;traceSummary=Object.assign({},latest.progressTrace.summary);activity.hidden=false;paintOverallProgress();}if(latest)renderWarnings(latest.warnings||[],!previousSaveDisabled,latest.evaluatedChanges,latest);syncSavedWarning();clearNotice.replaceChildren();changed(simulation);
       });undo.className='ghost';clearNotice.replaceChildren(el('span','Result deleted.'),undo);changed(simulation);
     });clearResultButton.classList.add('scenario-clear-result');actions.append(clearResultButton);
-    function appendCompactComparison(parent,rows,title){
-      if(!rows.length)return;
-      var tr=value=>window.STLanguage?.translate(value)||value;
-      var body=parameterTable(parent,['Variable','Original value','Scenario value','Numerical difference','Percentage difference'].map(tr),'scenario-compact-comparison',tr(title));
-      function number(value,unit,signed){
-        if(!Number.isFinite(value))return '—';
-        var normalized=Math.abs(value)<1e-10?0:value;
-        var formatted=normalized.toLocaleString(document.documentElement.lang==='es'?'es-MX':'en-US',{maximumFractionDigits:3});
-        return (signed&&normalized>0?'+':'')+formatted+(unit?(unit==='%'?'%':' '+unit):'');
-      }
-      rows.forEach(value=>{
-        var row=el('tr'),difference=compactDifference(value.before,value.after),original=el('td',number(value.before,value.unit));
-        if(value.derived){original.title=tr('Derived original value');original.setAttribute('aria-label',original.textContent+' · '+original.title);}
-        row.append(el('td',tr(value.name)),original,el('td',number(value.after,value.unit)),
-          el('td',number(difference.delta,value.differenceUnit||value.unit,true)),el('td',number(difference.percent,'%',true)));
-        body.append(row);
-      });
-    }
-    function compactResultStatus(parent,pair,entry,historical){
-      var tr=value=>window.STLanguage?.translate(value)||value;
-      if(!pair.baseline)return;
-      var message=historical?tr('Historical')+' · ':'';
-      message+=pair.verified?tr('Verified on original run'):pair.candidate?tr('Preliminary comparison — improvement not confirmed.'):tr('No candidate value available.');
-      if(Number.isFinite(pair.durationSeconds)&&pair.durationSeconds>0)message+=' · '+formatTarget(pair.durationSeconds/60)+' min'+(pair.rounds>0?' × '+pair.rounds+' '+tr('rounds'):'');
-      if(entry?.warnings?.length||entry?.status==='ENGINEERING_REVIEW_REQUIRED')message+=' · '+tr('Engineering review required.');
-      var note=el('p',message,'scenario-baseline-note');note.setAttribute('role','status');parent.append(note);
-    }
     function showResults(){
-      historyButton.hidden=!progressTrace.length;
-      resultsBody.replaceChildren();var historical=syncSavedWarning();
-      var entry=project.compact?compactDialogOutcome(latest):historical?displayedOutcome(latest):latest?.status==='NOT_EVALUATED'?latest:latest?.evaluatedChanges?latest:latest?.lastResult||latest,changes=entry?.evaluatedChanges;
-      if(project.compact){
-        var tr=value=>window.STLanguage?.translate(value)||value,pair=compactComparison(entry),labels=STFlowUnits.labels(pair.unitOfFlow||source.unitOfFlow);
-        if(historical){var warning=el('p',historical.message,'scenario-history-notice');warning.setAttribute('role','alert');resultsBody.append(warning);}
-        const es=document.documentElement.lang==='es',original=entry?.originalVerification,independent=entry?.independentCheck;
-        const hasOriginal=!!(original?.baseline&&original?.candidate),hasIndependent=!!(independent?.baseline&&independent?.candidate);
-        const phase=hasOriginal?(es?'Simulación original vs. candidato':'Original run vs. candidate'):hasIndependent?(es?'Confirmación independiente':'Independent confirmation'):(es?'Exploración preliminar':'Preliminary search');
-        if(pair.candidate)resultsBody.append(el('h3',phase+(Number.isFinite(pair.durationSeconds)?' · '+(pair.durationSeconds/60)+' min':'')+(pair.rounds?' × '+pair.rounds:'')));
-        if(!entry?.candidate&&entry?.observedScenario)changes=entry.observedScenario.changes;
-        var comparisonRows=compactPerformanceRows(pair,labels.rate,labels.count);
-        // Only retained/evaluated inputs, never speculative untested proposals.
-        var inputRows=compactInputRows(entry,Array.isArray(changes)?changes:[],source.equipment);
-        if(comparisonRows.length||inputRows.length)appendCompactComparison(resultsBody,comparisonRows.concat(inputRows),'Scenario results');
-        else resultsBody.append(el('p',tr('No evaluated scenario available.')));
-        if(!inputRows.length&&comparisonRows.length)resultsBody.append(el('p',tr('No retained input changes.'),'scenario-baseline-note'));
-        if(entry&&entry!==latest&&!historical){var previousNote=el('p',tr('Previous analysis. Recalculate before creating a scenario.'),'scenario-history-notice');previousNote.setAttribute('role','status');resultsBody.append(previousNote);}
-        if(hasOriginal&&hasIndependent){
-          const title=(es?'Confirmación independiente':'Independent confirmation')+' · '+independent.durationSeconds/60+' min × '+independent.rounds;
-          resultsBody.append(el('h3',title));
-          appendCompactComparison(resultsBody,compactPerformanceRows(independent,labels.rate,labels.count),title);
+      const historical=syncSavedWarning();
+      const entry=project.compact?compactDialogOutcome(latest):historical?displayedOutcome(latest):
+        latest?.status==='NOT_EVALUATED'||Array.isArray(latest?.evaluatedChanges)?latest:latest?.lastResult||latest;
+      let changes=entry?.evaluatedChanges;
+      if(!entry?.candidate&&Array.isArray(entry?.observedScenario?.changes))changes=entry.observedScenario.changes;
+      if(!Array.isArray(changes)&&entry?.linkedSimulationId){
+        const linked=caseProvider?.()?.simulations?.find(sim=>sim.id===entry.linkedSimulationId);
+        if(linked&&(!entry.linkedSignature||STScenarios.signature(linked)===entry.linkedSignature))changes=linked.scenario?.changes;
+      }
+      const es=document.documentElement.lang==='es',tr=text=>window.STLanguage?.translate(text)||text;
+      const headers=es?['Equipo','Variable',historical?'Valor base anterior':'Valor base','Valor propuesto']:
+        ['Equipment','Variable',historical?'Previous baseline':'Baseline value','Proposed value'];
+      resultsBody.replaceChildren();
+      const table=parameterTable(resultsBody,headers,'scenario-results-changes',tr('Scenario results'));
+      function addRow(equipment,parameter,before,after){
+        const row=el('tr');
+        row.append(el('td',equipment),el('td',tr(parameter)),el('td',before),el('td',after));
+        table.append(row);
+      }
+      function format(value,unit){
+        if(value==null)return '—';
+        return (Number.isFinite(value)?value.toLocaleString(es?'es-MX':'en-US',{maximumSignificantDigits:10}):String(value))+(unit?' '+unit:'');
+      }
+      for(const change of changes||[]){
+        const info=STWhatIf.changeInfo(change,source.equipment);
+        const original=change.before??entry?.phaseAudit?.ofat?.groups?.find(group=>group.id===change.equipmentId+':'+change.path)?.baselineEffective;
+        if(original!==change.after&&change.after!=null){
+          const rate=change.path==='nominalRatePerSecond',unit=rate?(es?'unidades/min':'units/min'):change.unit||STScenarios.fields[change.path]?.[2]||'';
+          addRow(info.equipment,info.parameter,format(rate&&Number.isFinite(original)?original*60:original,unit),format(rate?change.after*60:change.after,unit));
         }
-        compactResultStatus(resultsBody,pair,entry,!!historical||!!(entry&&entry!==latest));
-        resultsDialog.showModal();return;
-      }
-      if(historical){var warning=el('p','','scenario-history-notice');warning.innerHTML=STIcons.svg('warning');warning.append(document.createTextNode(historical.message));resultsBody.append(warning);}
-      if(entry?.message)resultsBody.append(el('p',entry.message,'scenario-saved-outcome'));
-      if(!resultNotice.hidden)resultsBody.append(el('p',resultNotice.textContent,'chart-note'));
-      if(!changes){var linked=(caseProvider?.()?.simulations||[]).find(s=>s.id===entry?.linkedSimulationId);if(linked&&(!entry.linkedSignature||STScenarios.signature(linked)===entry.linkedSignature))changes=linked.scenario?.changes;}
-      var evaluatedInputs=Array.isArray(changes);
-      if(!changes){if(historical)changes=[];else try{changes=selected();}catch(error){changes=[];}}
-      changes=(changes||[]).filter(c=>c.before!==c.after||c.replacementMaximumBpm!==undefined&&c.replacementMaximumBpm!==source.equipment.find(e=>e.id===c.equipmentId)?.processData?.equipment?.maximumSpeedBpm);
-      var inputs=changes.filter(c=>!c.path.startsWith('noiseProfile.reliability.'));
-      if(inputs.length){resultsBody.append(el('h3',evaluatedInputs?'Changed inputs':'Proposed inputs'));if(!evaluatedInputs)resultsBody.append(el('p','Run Find best scenario to determine which changes are retained.','chart-note'));var changeRows=parameterTable(resultsBody,['Equipment','Input',historical?(document.documentElement.lang==='es'?'Base anterior':'Previous baseline'):'Current','Target'],'scenario-results-changes','Inputs to change');inputs.forEach(c=>{var info=STWhatIf.changeInfo(c,source.equipment),row=el('tr'),scale=c.path==='nominalRatePerSecond'?60:1,unit=c.path==='nominalRatePerSecond'?'units/min':c.unit||'',before=Number.isFinite(c.before)?formatTarget(c.before*scale)+' '+unit:info.before,after=Number.isFinite(c.after)?formatTarget(c.after*scale)+' '+unit:info.after;row.append(el('td',info.equipment),el('td',info.parameter),el('td',String(before)),el('td',String(after)));changeRows.append(row);if(c.replacementMaximumBpm!==undefined){var equipment=source.equipment.find(e=>e.id===c.equipmentId),capacity=el('tr');capacity.append(el('td',info.equipment),el('td','Maximum speed (units/min)'),el('td',String(historical?'—':equipment?.processData?.equipment?.maximumSpeedBpm??'—')),el('td',String(c.replacementMaximumBpm)));changeRows.append(capacity);}});}
-      if(Array.isArray(entry?.evaluatedChanges)){
-        var flowSummary=el('p','','chart-note scenario-flow-summary'),doe=entry.doe;
-        var flowText=inputs.length?inputs.length+' speed, sensor or conveyor input change(s) retained.':'No speed, sensor or conveyor input changes retained.';
-        if(doe)flowText+=' DOE: '+(doe.observations?.length||0)+' / '+doe.combinations+' combinations'+(doe.analysis?.complete?' completed.':' evaluated.')+(doe.anova?.complete?' ANOVA completed.':'');
-        else if(entry.doeSkippedReason)flowText+=' DOE omitted: '+entry.doeSkippedReason;
-        else if(entry.method==='BOUNDED_COORDINATE_SEARCH'||entry.method==='SELECTED_CHANGES')flowText+=' DOE was not used.';
-        else flowText+=' DOE execution details are not available for this saved result.';
-        flowSummary.textContent=flowText;resultsBody.append(flowSummary);
-      }
-      var reliabilityChanges=changes.filter(c=>c.path.startsWith('noiseProfile.reliability.')),considered=new Set((entry?.reliabilityTargetSearch?.ranking||[]).map(r=>r.equipmentId));reliabilityChanges.forEach(c=>considered.add(c.equipmentId));
-      if(considered.size){
-        resultsBody.append(el('h3','Equipment times (min)'));
-        var es=document.documentElement.lang==='es',baseLabel=historical?(es?'base anterior':'previous baseline'):'current';
-        var timeRows=parameterTable(resultsBody,['Equipment','MTBF '+baseLabel,'MTBF target','MTTR '+baseLabel,'MTTR target'],'scenario-results-times','Equipment MTBF and MTTR targets');
-        var listed=historical?Array.from(considered,id=>source.equipment.find(e=>e.id===id)||{id,name:id}):source.equipment.filter(e=>considered.has(e.id));
-        listed.forEach(e=>{
-          var current=e.noiseProfile?.reliability||{},change=field=>reliabilityChanges.find(c=>c.equipmentId===e.id&&c.path==='noiseProfile.reliability.'+field);
-          var before=field=>historical?change(field)?.before:current[field],after=field=>change(field)?.after??before(field),row=el('tr');
-          row.append(el('td',e.name),el('td',formatTarget(before('mtbfMinutes'))),el('td',formatTarget(after('mtbfMinutes'))),el('td',formatTarget(before('mttrMinutes'))),el('td',formatTarget(after('mttrMinutes'))));timeRows.append(row);
-        });
-      }
-      if(!inputs.length&&!considered.size)resultsBody.append(el('p','No input changes retained.'));
-      if(entry?.phaseAudit?.conveyorDiagnosis){
-        const d=entry.phaseAudit.conveyorDiagnosis,es=document.documentElement.lang==='es',tx=(en,sp)=>es?sp:en;
-        const title=tx('Conveyor loss diagnosis','Diagnóstico de pérdidas por conveyor');
-        resultsBody.append(el('h3',title));
-        const table=parameterTable(resultsBody,[tx('Conveyor','Conveyor'),tx('Blocked with backup (min)','Bloqueado con backup (min)'),tx('Backup episodes','Episodios de bloqueo'),tx('Starved with empty conveyor (min)','Sin alimentación con conveyor vacío (min)'),tx('Empty episodes','Episodios de vacío'),tx('Estimated extra length per episode (m)','Longitud adicional estimada por episodio (m)')],'scenario-results-changes',title);
-        function lossRow(site,label){
-          const row=el('tr');
-          for(const value of [label,(site.backupSeconds/60).toFixed(2),site.backupEpisodes.toFixed(1),(site.emptySeconds/60).toFixed(2),site.emptyEpisodes.toFixed(1),(site.suggestedExtraMm/1000).toFixed(2)])row.append(el('td',value));
-          table.append(row);
-        }
-        resultsBody.append(el('p',(d.source==='ORIGINAL'?tx('Original simulation','Simulación original'):tx('Screening baseline','Base de exploración'))+' · '+d.durationSeconds/60+' min · '+tx('Means per round. Empty intervals start after the first product.','Promedios por ronda. El vacío se cuenta después del primer producto.'),'chart-note'));
-        const name=id=>source.equipment.find(e=>e.id===id)?.name||id;
-        for(const site of d.rows)lossRow(site,name(site.id)+' · n='+site.rounds);
-        if(!d.rows.length)resultsBody.append(el('p',tx('No synchronized conveyor observations available.','Sin observaciones sincronizadas de conveyor.')));
-        const check=entry.independentCheck;
-        for(const id of new Set((entry.evaluatedChanges||[]).map(c=>c.equipmentId))){
-          const base=check?.baseline?.conveyorLoss?.find(x=>x.id===id),candidate=check?.candidate?.conveyorLoss?.find(x=>x.id===id);
-          if(base&&candidate){
-            lossRow(base,name(id)+' · '+tx('Confirmation baseline','Base de confirmación')+' · n='+base.rounds);
-            lossRow(candidate,name(id)+' · '+tx('Confirmed run candidate','Candidato en confirmación')+' · n='+candidate.rounds);
-          }
+        if(change.replacementMaximumBpm!=null){
+          const maximum=historical?null:source.equipment.find(unit=>unit.id===change.equipmentId)?.processData?.equipment?.maximumSpeedBpm;
+          const unit=es?'unidades/min':'units/min';
+          if(maximum!==change.replacementMaximumBpm)addRow(info.equipment,es?'Velocidad máxima':'Maximum speed',format(maximum,unit),format(change.replacementMaximumBpm,unit));
         }
       }
-      if(entry?.phaseAudit?.ofat){var of=entry.phaseAudit.ofat;resultsBody.append(el('h3','OFAT — Individual physical sensitivity'));var ot=parameterTable(resultsBody,['Equipment','Parameter','Level','Δ throughput','Overflow'],'scenario-results-changes','Matched physical OFAT');of.observations.forEach(o=>{var c=o.changes[0],info=STWhatIf.changeInfo(c,source.equipment),row=el('tr');row.append(el('td',info.equipment),el('td',info.parameter),el('td',formatTarget(c.after)+' '+c.unit),el('td',formatTarget(o.gain)),el('td',formatTarget(o.result?.overflowUnits)));ot.append(row);});resultsBody.append(el('p','Evaluated '+of.observations.length+' / '+of.eligibleProbes+' available individual levels; '+of.omittedProbes+' omitted by budget.','chart-note'));}
-      if(entry?.phaseAudit?.controlDiagnosis){
-        var diagnostic=entry.phaseAudit.controlDiagnosis,observed=diagnostic.sourceDiagnostic,ff=diagnostic.failureRemovalGain,es=document.documentElement.lang==='es',tx=(a,b)=>es?b:a;
-        resultsBody.append(el('h3',tx('Physical loss diagnosis','Diagnóstico físico de pérdidas')));
-        if(ff)resultsBody.append(el('p',tx('Matched physical OEE','OEE físico comparable')+' '+diagnostic.baseline.oee.toFixed(2)+'% → '+diagnostic.failureFree.oee.toFixed(2)+'% '+tx('without MTBF/MTTR failures','sin fallas MTBF/MTTR')+' · Δ '+ff.throughput.toFixed(2)+' '+STFlowUnits.labels(entry.unitOfFlow).rate+' · '+diagnostic.run.durationSeconds/60+' min × '+diagnostic.run.rounds+' '+tx('rounds','réplicas'),'chart-note'));
-        if(observed?.zones?.length){
-          var dz=parameterTable(resultsBody,[tx('Conveyor','Transportador'),tx('Prime triggers / pass','Prime / paso'),tx('Backup triggers / pass','Backup / paso'),tx('Normal pulse / delay (s)','Pulso normal / retardo (s)')],'scenario-results-times',tx('Source sensor diagnostic','Diagnóstico de sensores en la simulación original'));
-          observed.zones.forEach(z=>{var row=el('tr');row.append(el('td',z.name),el('td',formatTarget(z.primeTriggersPerPass)),el('td',formatTarget(z.backupTriggersPerPass)),el('td',formatTarget(z.normalPulseSeconds)+' / '+formatTarget(z.blockedDelaySeconds)+(z.pulseConflict?' · REVIEW':'')));dz.append(row);});
-          resultsBody.append(el('p',tx('Sensor counters: ','Contadores de sensores: ')+[...new Set(observed.zones.map(z=>z.counterBasis))].join(', ')+'. '+tx('Indicators are not proven root causes.','Los indicadores no demuestran la causa raíz.'),'chart-note'));
-        }
-        if(diagnostic.persistence?.machines?.length){var mt=parameterTable(resultsBody,[tx('Equipment','Equipo'),tx('Ramps/output · base','Rampas/producción · base'),tx('Ramps/output · no failures','Rampas/producción · sin fallas'),tx('Prime wait · no failures (%)','Espera Prime · sin fallas (%)')],'scenario-results-times',tx('Persistence of restarts without modeled failures','Persistencia de arranques sin fallas modeladas'));diagnostic.persistence.machines.forEach(m=>{var row=el('tr');row.append(el('td',m.name),el('td',formatTarget(m.baselineRampsPerOutput)),el('td',formatTarget(m.failureFreeRampsPerOutput)),el('td',formatTarget(m.failureFreePrimeWaitPercent)));mt.append(row);});}
-        if(diagnostic.controlRanking?.length){
-          var ct=parameterTable(resultsBody,[tx('Control','Control'),tx('Level','Nivel'),tx('Δ throughput','Δ producción')],'scenario-results-changes',tx('Matched physical isolated control gains','Ganancias físicas de controles aislados'));
-          diagnostic.controlRanking.slice(0,8).forEach(item=>{var probe=diagnostic.observations.find(p=>p.packageId===item.packageId&&p.level===item.level),c=probe?.changes?.[0],info=c?STWhatIf.changeInfo(c,source.equipment):null,row=el('tr');row.append(el('td',info?info.equipment+' · '+info.parameter:item.packageId),el('td',item.level+(c?' · '+formatTarget(c.after)+' '+(c.unit||''):'')),el('td',formatTarget(item.gain)));ct.append(row);});
-        }
+      if(!table.children.length){
+        const row=el('tr'),cell=el('td',es?'Sin cambios de variables para mostrar.':'No variable changes to display.');
+        cell.colSpan=headers.length;row.append(cell);table.append(row);
       }
-      if(entry?.independentCheck){var check=entry.independentCheck,ic=check.statisticalEvidence?.metrics?.throughput;resultsBody.append(el('h3','Independent short-window confirmation'),el('p',(check.durationSeconds/60)+' min × '+check.rounds+' · '+check.baseline.oee.toFixed(2)+'% → '+check.candidate.oee.toFixed(2)+'% OEE · '+check.delta.throughputPerMinute.toFixed(2)+' '+STFlowUnits.labels(entry.unitOfFlow).rate+(Number.isFinite(ic?.lower)?' · confidence interval ['+ic.lower.toFixed(2)+', '+ic.upper.toFixed(2)+']':''),'chart-note'));}
-      if(entry?.originalVerification){var original=entry.originalVerification;resultsBody.append(el('h3','Original-run verification'),el('p',original.candidate&&original.baseline?original.durationSeconds/60+' min × '+original.rounds+' · '+original.baseline.oee.toFixed(2)+'% → '+original.candidate.oee.toFixed(2)+'% OEE · '+original.delta?.throughputPerMinute?.toFixed(2)+' '+STFlowUnits.labels(entry.unitOfFlow).rate+' · '+original.status:original.reason||original.status,'chart-note'));}
-      if(entry?.independentCheck?.passed===false||entry?.originalVerificationRequired&&entry.originalVerification?.passed!==true)resultsBody.append(el('p','Targets require further validation.','chart-note'));
       resultsDialog.showModal();
     }
     function formatTarget(value){return Number.isFinite(value)?value.toFixed(2):'—';}

@@ -1,17 +1,25 @@
-**Asunto:** LineLab · Qué pueden probar en el modo Basic
+**Asunto:** LineLab · Novedades y tutorial con la Línea G
 
 Hola, equipo:
 
-Como ya conocen parte de LineLab, les comparto qué pueden probar en **Basic**. La idea fue que evaluar una línea y probar mejoras fuera más intuitivo y amigable.
+Les comparto los cambios que hicimos para esta versión del simulador.
 
-- **Todo en una sola vista (one page).** En la misma página cargan los equipos y transportadores desde Google Sheets, revisan la V-Graph, corren la simulación y comparan escenarios.
-- **Velocidades y resultados.** La V-Graph les permite comparar las velocidades de las máquinas. Al simular, pueden ver la eficiencia de la línea, cuántas botellas produce por minuto y cuántas produce en total.
-- **Escenarios de mejora.** El observador identifica dónde conviene probar cambios. Pueden evaluar ajustes de sensores (Zero CAPEX), ampliar un transportador (Medium CAPEX) o reemplazar una máquina (High CAPEX). Si hay una mejora, verán qué cambiar y cuánto aporta frente a la simulación base.
-- **Análisis con Gemini.** Basic no tiene un agente integrado. Para analizar los resultados, desarrollamos una Gema de Gemini. Pueden cargar el caso exportado, las observaciones o el reporte estadístico y preguntarle, por ejemplo, qué equipo limita la producción o qué cambios propone cada escenario.
+- Elegimos el nombre **LineLab** para distinguirlo de otros simuladores de líneas.
+- **Basic** tiene una interfaz compacta e intuitiva. Todo está en una sola página (*one page*), desde la tabla de equipos y la V-Graph hasta los resultados y escenarios.
+- El observador detecta dónde se pierde producción. Pueden comparar ajustes de sensores (Zero CAPEX), cambios de longitud de transportadores (Medium CAPEX) y reemplazos de máquinas (High CAPEX).
+- Desarrollamos una **Gema de Gemini** para analizar el caso, las observaciones y las estadísticas que se exportan desde Basic.
 
-Para profundizar, **Standard** permite trabajar con varios productos y formatos y elegir qué variables probar. **Advance** agrega parámetros de equipo y la comparación con datos reales de planta. Es el único modo que incluye la función de agente integrado, actualmente deshabilitada.
+**Material que les comparto**
 
-La **simulación 2D** ayuda a interpretar los resultados. Por ejemplo, si una máquina pasa tiempo esperando producto, pueden observar qué sucede en el transportador que la alimenta y cuándo se activa el sensor que permite su arranque.
+- Hoja de Google Sheets para importar el caso de la **Línea G** y video que muestra cómo hacerlo.
+- Video tutorial de Basic, desde la carga de equipos hasta la comparación de escenarios.
+
+**Qué agregan los otros modos**
+
+- **Standard:** varios productos y formatos, y selección de las variables que quieren probar.
+- **Advance:** parámetros adicionales por equipo, comparación con datos reales de planta y agente integrado, actualmente deshabilitado.
+
+La vista 2D ayuda a ver dónde se acumula producto y qué máquina se queda esperando.
 
 Saludos,  
 Josué

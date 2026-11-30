@@ -85,7 +85,7 @@ function createCase(request) {
 function getCase(caseId,defaultMode) {
   return executeServerAction_(function(user) {
     if(defaultMode&&normalizeWorkspaceMode_(defaultMode))setCaseWorkspaceMode_(caseId,defaultMode,user,true);
-    return getCase_(caseId, user, true);
+    return getCase_(caseId, user);
   });
 }
 
@@ -94,7 +94,7 @@ function setCaseWorkspaceMode(caseId,mode){
 }
 
 function getCompleteCaseForExport(caseId) {
-  return executeServerAction_(function(user){return getCase_(caseId,user,false);});
+  return executeServerAction_(function(user){return getCase_(caseId,user);});
 }
 
 function setCaseArchived(caseId, archived) {

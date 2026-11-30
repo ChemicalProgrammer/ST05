@@ -23,8 +23,6 @@ function getWorkspaceFolders_() {
       return child;
     },configurable:true});
   });
-  var legacy=root.getFoldersByName('SimulatorTemplate Cases');
-  folders.legacy=legacy.hasNext()?legacy.next():null;
   ST_WORKSPACE_FOLDERS_ = {id:settings.workspaceRootFolderId,folders:folders};
   return folders;
 }

@@ -148,19 +148,12 @@ test('deleting an owned folder uses its manifest without requiring valid simulat
  assert.throws(()=>h.ctx.getCase_('broken',owner));h.reads.length=0;h.ctx.deleteCase_('broken',owner);assert(child.trashed);assert(!h.reads.some(n=>n.includes('simulation-')));
 });
 
-test('opening through the RPC migrates an unchanged legacy case without editing its revision or data',()=>{
- const h=runtime(),legacy=h.seed('open-migration'),original=JSON.parse(legacy.content);
- const response=h.ctx.getCase('open-migration');assert(response.ok);assert(legacy.trashed);assert.equal(response.data.storageVersion,'case-folder-1');assert.equal(response.data.revision,original.revision);assert.equal(response.data.updatedAt,original.updatedAt);
- const child=h.folder().getFoldersByName('open-migration').next(),manifest=JSON.parse(manifestFile(child).content);assert.equal(manifest.revision,1);assert.equal(manifest.simulations,undefined);assert.equal(manifest.simulationFiles.length,1);
- assert.deepEqual(JSON.parse(JSON.stringify(response.data.simulations)),original.simulations);assert.equal(h.ctx.getCaseCatalog_(owner).cases[0].fileId,manifestFile(child).getId());
- const before=child.files.size;const next=h.ctx.getCase('open-migration');assert(next.ok);assert.equal(child.files.size,before,'opening a migrated case creates no additional simulation files');
-});
-
-test('failed automatic migration keeps a legacy case accessible and retries on the next open',()=>{
- const h=runtime(),legacy=h.seed('retry-migration'),create=h.folder().createFolder;
- h.folder().createFolder=()=>{throw Error('private conversion details');};const first=h.ctx.getCase('retry-migration');assert(first.ok);assert(first.data.storageMigrationPending);assert(!legacy.trashed);assert.equal(first.data.revision,1);assert(!h.logs.join('').includes('private conversion details'));
- h.folder().createFolder=create;const second=h.ctx.getCase('retry-migration');assert(second.ok);assert(!second.data.storageMigrationPending);assert(legacy.trashed);assert.equal(second.data.revision,1);
- const foreign=h.seed('foreign-open','other@example.test');assert.equal(h.ctx.getCase('foreign-open').ok,false);assert(!foreign.trashed);assert(!h.folder().getFoldersByName('foreign-open').hasNext());
+test('opening a flat case in the active folder only reads the existing file',()=>{
+ const h=runtime(),file=h.seed('flat'),before=file.content;
+ h.folder().createFolder=()=>{throw Error('Unexpected folder creation');};
+ const result=h.ctx.getCase('flat');
+ assert(result.ok);assert.equal(result.data.simulations[0].id,'sim-a');
+ assert.equal(file.content,before);assert(!file.trashed);
 });
 
 
@@ -222,14 +215,14 @@ test('unchanged saves retain separate files and skip manifest and catalog writes
  assert.equal(manifest.content,original);assert(!h.reads.some(n=>n.includes('simulation-')));assert.deepEqual(h.logs,[]);
 });
 
-test('old generic manifests and long simulation filenames remain readable and migrate safely',()=>{
+test('old generic manifests and long simulation filenames remain readable without renaming on save',()=>{
  const h=runtime();h.ctx.createCase_({id:'old-names',name:'Old'},owner);
  const child=h.folder().getFoldersByName('old-names').next(),manifest=manifestFile(child),general=JSON.parse(manifest.content);
  const ref=general.simulationFiles[0],file=child.files.get(ref.fileName),oldName='simulation-12345678-abcd-4321-9876-123456789abc.json';
  file.setName(oldName);ref.fileName=oldName;manifest.setContent(JSON.stringify(general));manifest.setName('case.json');
  h.ctx.getWorkspaceFolders_().index.files.get(h.ctx.caseIndexName_(owner)).setTrashed(true);h.refresh();assert.equal(h.ctx.getCaseCatalog_(owner).cases[0].id,'old-names');
  const record=h.ctx.getCase_('old-names',owner);record.expectedRevision=1;h.ctx.saveCase_(record,owner);
- assert.equal(manifest.name,'old-names.case.json');assert.equal(JSON.parse(manifest.content).simulationFiles[0].fileName,oldName);
+ assert.equal(manifest.name,'case.json');assert.equal(JSON.parse(manifest.content).simulationFiles[0].fileName,oldName);
  assert.equal(h.ctx.getCase_('old-names',owner).revision,1);assert.equal(h.ctx.getCaseCatalog_(owner).cases[0].fileId,manifest.getId());
 });
 
@@ -313,43 +306,25 @@ test('case workspace mode is owned metadata and survives independent opens and o
 });
 
 
-test('refresh migrates owned legacy folders by archived state and keeps simulation file IDs across moves',()=>{
+test('catalog and opens ignore the retired location and preserve archive moves',()=>{
  const h=runtime(),roots=h.ctx.getWorkspaceFolders_();
- for(const [id,archived] of [['active-old',false],['archived-old',true]]){
-   h.ctx.createCase_({id,name:id},owner);
-   const child=roots.cases.getFoldersByName(id).next(),manifest=manifestFile(child);
-   const contents=JSON.parse(manifest.content);contents.archived=archived;manifest.setContent(JSON.stringify(contents));
-   child.moveTo(roots.legacy);
- }
- const foreign=roots.legacy.createFolder('foreign');
- foreign.createFile('foreign.case.json',JSON.stringify({id:'foreign',name:'Foreign',ownerEmail:'another@example.test'}));
- h.reads.length=0;
- assert.equal(h.refresh().cases.length,2);
- assert(!h.reads.some(name=>name.includes('-simulation-')));
- assert(roots.legacy.getFoldersByName('foreign').hasNext());
- assert(roots.cases.getFoldersByName('active-old').hasNext());
- const child=roots.archived.getFoldersByName('archived-old').next(),manifest=manifestFile(child);
- const sim=child.files.get(JSON.parse(manifest.content).simulationFiles[0].fileName);
- assert(h.ctx.getCase_('archived-old',owner).archived);
- assert(h.ctx.setCaseArchived('archived-old',false).ok);
- assert.equal(roots.cases.getFoldersByName('archived-old').next(),child);
- assert(h.ctx.setCaseArchived('archived-old',true).ok);
- assert.equal(roots.archived.getFoldersByName('archived-old').next(),child);
- assert.equal(child.files.get(sim.name),sim);
- assert.equal(h.refresh().cases.filter(c=>c.archived).length,1);
+ const retired=h.seed('old');retired.moveTo(roots.legacy);
+ assert.equal(h.refresh().cases.length,0);
+ assert.throws(()=>h.ctx.getCase_('old',owner));
+ assert.equal(roots.legacy.files.get(retired.name),retired);
+ h.ctx.createCase_({id:'old',name:'Current'},owner);
+ const child=roots.cases.getFoldersByName('old').next();
+ assert(h.ctx.setCaseArchived('old',true).ok);
+ assert.equal(roots.archived.getFoldersByName('old').next(),child);
+ assert.equal(h.refresh().cases[0].archived,true);
+ assert(h.ctx.setCaseArchived('old',false).ok);
+ assert.equal(roots.cases.getFoldersByName('old').next(),child);
 });
 
-test('a failed legacy move can be opened and retried; a failed archive write restores the parent',()=>{
- const h=runtime(),roots=h.ctx.getWorkspaceFolders_();
- const old=h.seed('retry');old.moveTo(roots.legacy);
- const move=old.moveTo;
- old.moveTo=()=>{throw Error('Drive unavailable');};
- assert.equal(h.refresh().cases.length,1);
- assert.equal(h.ctx.getCase_('retry',owner).id,'retry');
- old.moveTo=move;h.refresh();
- assert.equal(roots.cases.files.get(old.name),old);
- old.fail=true;
+test('a failed archive write restores the parent',()=>{
+ const h=runtime(),roots=h.ctx.getWorkspaceFolders_(),file=h.seed('retry');
+ file.fail=true;
  assert.throws(()=>h.ctx.setCaseArchived_('retry',true,owner));
- assert.equal(roots.cases.files.get(old.name),old);
+ assert.equal(roots.cases.files.get(file.name),file);
  assert.equal(roots.archived.files.size,0);
 });

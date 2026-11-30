@@ -136,7 +136,6 @@ var ST_TEXT_RESOURCES = {
   "filter.reorder":"Show machines and conveyors to reorder the complete line.",
   "batch.compare_note":"Replication statistics are compared separately. The standard result comparison below uses round 1. Compare batch means only with matching duration, round count and seed lists.",
   "batch.evidence":"These proposals use round 1 as dynamic evidence. Replication averages are available in Results; proposed gains remain unverified.",
-  "client.case_loaded_migration_pending":"Case loaded. Drive folder conversion could not finish; it will retry when you reopen or save the case.",
   "batch.first_ready":"Round 1 is ready. Other rounds are calculating in the background.",
   "batch.wait_for_events":"Events changed. The other rounds will be recalculated when round 1 playback finishes.",
   "batch.events_changed":"Events added during round 1 changed the result. Recalculating the other rounds with the final event schedule.",

@@ -39,13 +39,13 @@ function refreshCaseCatalog_(user,cursor) {
     if(cursor&&(!data.scan||data.scan.id!==cursor))return {cases:caseCatalogEntries_(data),hasMore:!!data.scan,cursor:data.scan?.id||null};
     if(!cursor) {
       var queue=[],liveIds=new Set(),known=new Map(data.entries.map(e=>[e.fileId,e]));
-      for(var location of ['cases','archived','legacy']){
+      for(var location of ['cases','archived']){
         var parent=roots[location];
         if(!parent)continue;
         var enqueue=function(file,name,folderName){
           var id=file.getId(),modified=caseFileModifiedAt_(file),cached=known.get(id);
           liveIds.add(id);
-          if(location==='legacy'||!cached||cached.fileModifiedAt!==modified||cached.archived!==(location==='archived'))
+          if(!cached||cached.fileModifiedAt!==modified||cached.archived!==(location==='archived'))
             queue.push({fileId:id,name:name,folderName:folderName,location:location,modifiedAt:modified});
         };
         var files=parent.getFiles();
@@ -68,7 +68,7 @@ function refreshCaseCatalog_(user,cursor) {
     var scan=data.scan,started=Date.now(),reads=0;
     while(scan.position<scan.queue.length&&reads<ST_CASE_INDEX_LIMITS.maxReadsPerBatch&&(reads===0||Date.now()-started<ST_CASE_INDEX_LIMITS.maxBatchMs)) {
       var item=scan.queue[scan.position++];
-      if(!['cases','archived','legacy'].includes(item.location))continue;
+      if(!['cases','archived'].includes(item.location))continue;
       var parent=roots[item.location],container=parent;
       if(!parent)continue;
       if(item.folderName){var children=parent.getFoldersByName(item.folderName);if(!children.hasNext())continue;container=children.next();}
@@ -78,17 +78,7 @@ function refreshCaseCatalog_(user,cursor) {
       var record=tryReadCaseFile_(current);reads++;
       data.entries=data.entries.filter(function(e){return e.fileId!==item.fileId;});
       if(record&&record.ownerEmail===user.email&&record.id+'.case.json'===item.name&&typeof record.name==='string') {
-        if(item.location==='legacy'){
-          // Move only verified owned cases. Leave foreign files and collisions intact.
-          if(caseIdExists_(roots.cases,record.id)||caseIdExists_(roots.archived,record.id))continue;
-          if(!item.folderName&&parent.getFoldersByName(record.id).hasNext())continue;
-          try{
-            (item.folderName?container:current).moveTo(record.archived?roots.archived:roots.cases);
-          }catch(error){
-            // Keep the case available from its old location and retry on refresh.
-            console.error(JSON.stringify({event:'CASE_FOLDER_MIGRATION_PENDING',type:error?.name||'Error'}));
-          }
-        }else record.archived=item.location==='archived';
+        record.archived=item.location==='archived';
         var existing=data.entries.find(function(e){return e.id===record.id;});
         if(item.folderName||!existing?.folderName){
           data.entries=data.entries.filter(function(e){return e.id!==record.id;});

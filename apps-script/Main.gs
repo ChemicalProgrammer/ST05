@@ -5,7 +5,7 @@ function doGet() {
   try {
     output.setFaviconUrl('https://www.salesforceicons.com/SLDS/icons/utility/flow_alt_120.png');
   } catch (error) {
-    console.warn('SimuLine favicon could not be configured: ' + error.message);
+    console.warn('LineLab favicon could not be configured: ' + error.message);
   }
   return output;
 }

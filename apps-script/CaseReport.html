@@ -27,21 +27,31 @@ window.STCaseReport=(()=>{
       const {points,missingPack}=STLinePerformance.bottleProfile(line,evidence,analysis,format,pack);
       let html='<section class="simulation"><h2>'+esc(t('Simulation','Simulación')+' · '+(sim.name||sim.id||'—'))+'</h2>';
       if(format)html+='<p>'+esc(t('Format','Formato')+' · '+format.name)+'</p>';
-      if(r?.summary){
-        const v=STMinimalMode.resultValues(r),theory=STBasicMode.theoreticalEfficiency(eq);
-        const count=r.batch?.rounds??r.replicationStatus?.rounds??r.rounds??1;
-        html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+esc(fmt(r.durationSeconds/60))+' min · '+esc(count)+' '+(count===1?t('round','ronda'):t('rounds · average','rondas · promedio'))+'</p><div class="kpis">';
-        for(const [label,n,unit] of [[t('Theoretical equipment efficiency','Eficiencia teórica de equipos'),theory,'%'],[t('Simulated efficiency','Eficiencia simulada'),v.oee,'%'],[t('Throughput','Ritmo de producción'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count]]){
-          html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(unit)+'</strong></div>';
-        }
-        html+='</div>';
-      }
       html+='<h3>'+t('Equipment and conveyors','Equipos y transportadores')+'</h3>';
-      if(eq.length)html+=table(['#',t('Name','Nombre'),t('Speed','Velocidad')],line.map((e,i)=>{
-        const unit=STFlowUnits.labels(e.processData?.flowUnits?.output||e.unitOfFlow).rate;
-        return [i+1,e.name,Number.isFinite(e.nominalRatePerSecond)?fmt(60*e.nominalRatePerSecond)+' '+unit:'—'];
-      }));
-      else html+='<p>'+t('No equipment configured.','Sin equipos configurados.')+'</p>';
+      const printed=new Set();
+      for(const group of STEquipmentTable.reportGroups(eq)){
+        html+='<h4>'+esc(group.name)+'</h4>';
+        for(let i=0;i<group.columns.length;i+=4){
+          const columns=group.columns.slice(i,i+4);
+          html+=table([t('Equipment','Equipo'),...columns],group.rows.map(row=>{
+            printed.add(row.name);return [row.name,...row.values.slice(i,i+4)];
+          }));
+        }
+      }
+      // Saved models can be exported even when the live editor is not mounted.
+      for(const [index,item] of eq.entries()){
+        if(printed.has((index+1)+'. '+item.name))continue;
+        const rows=[];
+        function read(obj,path){
+          for(const [key,val] of Object.entries(obj)){
+            const label=path?path+' › '+key:key;
+            if(val&&typeof val==='object')read(val,label);
+            else if(val!=null)rows.push([label,val]);
+          }
+        }
+        read(item,'');html+='<h4>'+esc(item.name)+'</h4>'+table([t('Parameter','Parámetro'),t('Value','Valor')],rows);
+      }
+      if(!eq.length)html+='<p>'+t('No equipment configured.','Sin equipos configurados.')+'</p>';
       if(points.length){
         html+='<h3>V-Graph · bpm</h3><p class="legend"><b>● '+t('Normal','Normal')+'</b>　<i>◆ '+t('Recommended','Recomendada')+'</i></p>';
         const max=Math.max(1,...points.flatMap(p=>[p.normalBpm||0,p.recommendedBpm||0]));
@@ -60,6 +70,19 @@ window.STCaseReport=(()=>{
         }
         if(missingPack)html+='<p>'+t('Set bottles per case to convert case rates.','Define las botellas por caja para convertir las velocidades de cajas.')+'</p>';
       }
+      else html+='<h3>V-Graph</h3><p>'+t('No machine speeds available.','Sin velocidades de equipos disponibles.')+'</p>';
+      if(r?.summary){
+        const v=STMinimalMode.resultValues(r),theory=STBasicMode.theoreticalEfficiency(eq);
+        const count=r.batch?.rounds??r.replicationStatus?.rounds??r.rounds??1;
+        html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+esc(fmt(r.durationSeconds/60))+' min · '+esc(count)+' '+(count===1?t('round','ronda'):t('rounds · average','rondas · promedio'))+'</p><div class="kpis">';
+        for(const [label,n,unit] of [[t('Theoretical equipment efficiency','Eficiencia teórica de equipos'),theory,'%'],[t('Simulated efficiency','Eficiencia simulada'),v.oee,'%'],[t('Throughput','Ritmo de producción'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count]]){
+          html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(unit)+'</strong></div>';
+        }
+        html+='</div>';
+      }
+      else html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+t('No saved numerical results.','Sin resultados numéricos guardados.')+'</p>';
+      const spatial=sim.simulation2d?.summary;
+      if(spatial?.durationSeconds>0)html+='<h3>'+t('2D simulation','Simulación 2D')+'</h3><p>'+fmt(spatial.durationSeconds/60)+' min'+(Number.isFinite(spatial.materialBalance?.outputBottles)?' · '+fmt(spatial.materialBalance.outputBottles)+' '+t('bottles produced','botellas producidas'):'')+'</p>';
       if(r?.summary){
         const data=STSettings.conveyorObservationExport(sim,record);
         html+='<h3>'+t('Simulation observations','Observaciones de la simulación')+'</h3>';
@@ -88,9 +111,11 @@ window.STCaseReport=(()=>{
           html+='</ul>';
         }else html+='<p>'+(totals.size?t('No adjustment recommended by the observer.','El observador no recomendó ajustes.'):t('No observer findings available.','No hay hallazgos disponibles del observador.'))+'</p>';
       }
+      else html+='<h3>'+t('Simulation observations','Observaciones de la simulación')+'</h3><p>'+t('No observations available.','Sin observaciones disponibles.')+'</p>';
+      html+='<h3>'+t('CAPEX scenarios','Escenarios CAPEX')+'</h3>';
       const evaluations=sim.whatIf?.evaluations||[];
       if(evaluations.length){
-        const rows=evaluations.map(entry=>{
+        for(const entry of evaluations){
           const e=entry.candidate?entry:entry.lastResult||entry;
           const pair=[e.originalVerification,e.independentCheck,e,e.observedScenario].find(p=>p?.candidate&&p?.baseline);
           const gain=pair?.candidate?.oee-pair?.baseline?.oee;
@@ -99,15 +124,25 @@ window.STCaseReport=(()=>{
           const status=stale?t('Inputs changed','Datos modificados'):confirmed?t('Confirmed','Confirmado'):pair?t('Pending validation','Pendiente de validación'):t('No confirmed gain','Sin mejora confirmada');
           const tier=entry.tier||entry.searchScope;
           const label={ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')}[tier]||entry.name||tier;
-          return [label,Number.isFinite(pair?.candidate?.oee)?fmt(pair.candidate.oee)+' %':'—',Number.isFinite(gain)?(gain>0?'+':'')+fmt(gain)+' pp':'—',status];
-        });
-        html+='<h3>'+t('CAPEX scenarios','Escenarios CAPEX')+'</h3>'+table([t('Scenario','Escenario'),'OEE',t('Change vs. base','Cambio vs. base'),t('Status','Estado')],rows);
-      }
-      const spatial=sim.simulation2d?.summary;
-      if(spatial?.durationSeconds>0)html+='<h3>'+t('2D simulation','Simulación 2D')+'</h3><p>'+fmt(spatial.durationSeconds/60)+' min'+(Number.isFinite(spatial.materialBalance?.outputBottles)?' · '+fmt(spatial.materialBalance.outputBottles)+' '+t('bottles produced','botellas producidas'):'')+'</p>';
+          html+='<h4>'+esc(label)+'</h4><p>'+esc(status)+' · OEE '+esc(Number.isFinite(pair?.candidate?.oee)?fmt(pair.candidate.oee)+' %':'—')+(Number.isFinite(gain)?' ('+(gain>0?'+':'')+fmt(gain)+' pp)':'')+'</p>';
+          const changes=e.evaluatedChanges?.length?e.evaluatedChanges:e.observedScenario?.changes||[];
+          const rows=[];
+          function addChange(c){
+            if(c.packageChanges?.length){for(const child of c.packageChanges)addChange({...child,equipmentId:child.equipmentId||c.equipmentId});return;}
+            const info=STWhatIf.changeInfo(c,eq),rate=c.path==='nominalRatePerSecond';
+            const item=eq.find(item=>item.id===c.equipmentId);
+            const unit=STFlowUnits.labels(item?.processData?.flowUnits?.output||item?.unitOfFlow).rate;
+            rows.push([info.equipment,window.STLanguage?.translate(info.parameter)||info.parameter,rate&&Number.isFinite(c.before)?fmt(60*c.before)+' '+unit:info.before,rate&&Number.isFinite(c.after)?fmt(60*c.after)+' '+unit:info.after]);
+            if(Number.isFinite(c.replacementMaximumBpm))rows.push([info.equipment,t('Maximum speed','Velocidad máxima'),stale?'—':fmt(item?.processData?.equipment?.maximumSpeedBpm),fmt(c.replacementMaximumBpm)+' '+unit]);
+          }
+          changes.forEach(addChange);
+          if(!rows.length)rows.push(['—',t('No evaluated changes recorded.','No hay cambios evaluados registrados.'),'—','—']);
+          html+=table([t('Equipment','Equipo'),t('Parameter','Parámetro'),t('Current','Actual'),t('Proposed','Propuesto')],rows);
+        }
+      }else html+='<p>'+t('No saved scenarios.','Sin escenarios guardados.')+'</p>';
       return html+'</section>';
     }
-    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+esc(sim.name||sim.id)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;break-inside:avoid}.kpis div{background:#f3f6f7;border-top:2px solid '+primary+';padding:8px}.kpis span,.kpis strong{display:block}.kpis strong{font-size:14pt}li{margin-bottom:5px;break-inside:avoid}header{border-top:5px solid '+primary+';padding-top:10px}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header>'+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+simulationSection()+'</html>';
+    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+esc(sim.name||sim.id)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;break-inside:avoid}.kpis div{background:#f3f6f7;border-top:2px solid '+primary+';padding:8px}.kpis span,.kpis strong{display:block}.kpis strong{font-size:14pt}li{margin-bottom:5px;break-inside:avoid}header{border-top:5px solid '+primary+';padding-top:10px}.wordmark{font-weight:750;letter-spacing:-.045em;color:'+primary+'}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header><span class="wordmark">LineLab</span> · '+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+simulationSection()+'</html>';
   }
   function print(win,record){
     win.document.open();win.document.write(build(record));win.document.close();

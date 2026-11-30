@@ -157,6 +157,34 @@ window.STEquipmentTable=(function(){
     return groups.map(g=>({...g,columns:g.columns.filter(c=>cards.some(card=>columnApplies(c,card)&&c.selectors.some(sel=>applicable(source(card,sel),card))))})).filter(g=>g.columns.length);
   }
   function columnApplies(column,card){return !column.kind||(column.kind==='conveyor')===(type(card)==='CONVEYOR');}
+  // Print the full editor schema, independent of grid filters and folded categories.
+  function reportGroups(equipment){
+    const byId=new Map(Array.from(document.querySelectorAll('#equipment-list .equipment-card'),card=>[card.dataset.equipmentId,card]));
+    const groups=[machineGeneral,physical,geometry,upstream,downstream,speeds,dynamic,reliability(false),plantLimits];
+    return groups.map(g=>{
+      const rows=[];
+      for(const [index,item] of equipment.entries()){
+        const card=byId.get(item.id);if(!card)continue;
+        const belt=type(card)==='CONVEYOR';
+        const machineOnly=g===physical||g.en==='Reliability';
+        if(g!==machineGeneral&&(machineOnly===belt))continue;
+        const values=g.columns.map(c=>{
+          if(belt&&g===machineGeneral&&['critical','maximum'].includes(c.id))return null;
+          const selectors=c.id==='flow'?[belt?'.equipment-transport-unit':'.equipment-material-flow']:c.selectors;
+          const fields=selectors.map(sel=>source(card,sel)).filter(Boolean);
+          if(!fields.length)return null;
+          return fields.map(control=>{
+            if(control.disabled&&g.en==='Reliability')return '—';
+            if(control.type==='checkbox')return control.checked?tr('Yes','Sí'):tr('No','No');
+            if(control.tagName==='SELECT')return control.selectedOptions[0]?.textContent||'—';
+            return String(control.value??control.textContent??'').trim()||'—';
+          }).join(' · ');
+        });
+        rows.push({name:(index+1)+'. '+item.name,values});
+      }
+      return {name:tr(g.en,g.es),columns:g.columns.map(c=>tr(c.en,c.es)),rows};
+    }).filter(g=>g.rows.length);
+  }
   function captionFor(original,fallback){
     var label=original.closest('label');
     var caption=label?Array.from(label.childNodes).filter(n=>n.nodeType===3).map(n=>n.nodeValue).join(' ').trim():'';
@@ -870,6 +898,6 @@ window.STEquipmentTable=(function(){
     // Do not rebuild or remeasure the scrollable table for a lock change.
     bindings.forEach(syncControl);rowActions.forEach(syncActions);paintSelection();
   }
-  return {limitFields,animateRows,sync:sync,refresh:refresh,wantsTable:wantsTable,setLocked:setLocked};
+  return {reportGroups,limitFields,animateRows,sync:sync,refresh:refresh,wantsTable:wantsTable,setLocked:setLocked};
 })();
 </script>

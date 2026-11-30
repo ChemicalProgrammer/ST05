@@ -1,5 +1,5 @@
 /**
- * Deterministic conveyor-design calculations based on the SimuLine / CAT
+ * Deterministic conveyor-design calculations based on the LineLab / CAT
  * engineering worksheet.  All linear rates below use millimetres per second
  * so the result can be consumed directly by the event simulation.
  */
@@ -226,7 +226,7 @@ function createAudit(values, calculated) {
       'INPUT_INTEGRITY',
       inputsReady ? 'PASS' : 'NOT_EVALUATED',
       inputsReady
-        ? 'Required SimuLine inputs are physically usable.'
+        ? 'Required LineLab inputs are physically usable.'
         : 'Installed length, Prime reserve, package length, upstream discharge pitch, upstream BPM, and conveyor speed factor are required.'
     ),
     goal(

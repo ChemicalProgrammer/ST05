@@ -1,4 +1,4 @@
-# Guía de interfaz de SimuLine
+# Guía de interfaz de LineLab
 
 Esta guía aplica a las pantallas, diálogos y gráficas de Apps Script, en Basic y Advance. Antes de crear un control, busca un componente equivalente. Usa [DesignTokens.html](../apps-script/DesignTokens.html) para los valores compartidos, [UiStandards.html](../apps-script/UiStandards.html) para las reglas transversales y el módulo de estilos de cada pantalla para su distribución.
 
@@ -91,7 +91,7 @@ Implementación central: [UiStandards.html](../apps-script/UiStandards.html), se
 
 ## Catálogo de componentes reutilizables
 
-Para consultar las muestras directamente en la aplicación, abre el diálogo **Sistema de diseño · SimuLine** con **Ctrl + Shift + S** (en Mac también Cmd + Shift + S), cuando el foco esté dentro de la aplicación de Apps Script. El catálogo y su interacción viven en [DesignReference.html](../apps-script/DesignReference.html), con pestañas **Controles**, **Navegación**, **Tipografía**, **Márgenes** y **Tarjetas**. **Todas las pestañas muestran exactamente tres columnas:** **Control o diseño** (vista previa), **Explicación** (cuándo usarlo) y **Nombre del control** (nombre oficial y selector/token para pedir cambios). En pantallas estrechas, las tres columnas se mantienen mediante desplazamiento horizontal. Los estilos de tarjetas y botones reutilizables viven en [ComponentStyles.html](../apps-script/ComponentStyles.html), incluidos en el encabezado de la aplicación después de los estilos de tema. No modifica casos ni resultados. Los controles de ejemplo son independientes del motor.
+Para consultar las muestras directamente en la aplicación, abre el diálogo **Sistema de diseño · LineLab** con **Ctrl + Shift + S** (en Mac también Cmd + Shift + S), cuando el foco esté dentro de la aplicación de Apps Script. El catálogo y su interacción viven en [DesignReference.html](../apps-script/DesignReference.html), con pestañas **Controles**, **Navegación**, **Tipografía**, **Márgenes** y **Tarjetas**. **Todas las pestañas muestran exactamente tres columnas:** **Control o diseño** (vista previa), **Explicación** (cuándo usarlo) y **Nombre del control** (nombre oficial y selector/token para pedir cambios). En pantallas estrechas, las tres columnas se mantienen mediante desplazamiento horizontal. Los estilos de tarjetas y botones reutilizables viven en [ComponentStyles.html](../apps-script/ComponentStyles.html), incluidos en el encabezado de la aplicación después de los estilos de tema. No modifica casos ni resultados. Los controles de ejemplo son independientes del motor.
 
 | Nombre oficial | Clase/módulo | Función y alcance |
 | --- | --- | --- |
@@ -541,7 +541,7 @@ un navegador real.
 - **Registro y gráficas:** el checkbox «Mostrar conteo por turnos» pertenece a la misma cuadrícula que el intervalo, los FPS y la ventana de gráfica; ocupa la segunda columna de la segunda fila. Se conserva el mismo control e identificador `run-track-shifts`.
 - **Importación de equipos:** se conserva una fila para el destino y tipo de máquina. No muestres la nota repetida «Equipo nuevo — agregado al final de la línea» cuando se elige agregar, ni al cambiar temporalmente ese destino; los diagnósticos y advertencias accionables sí permanecen.
 
-## Encabezado principal de SimuLine
+## Encabezado principal de LineLab
 
 El header global `.topbar` reutiliza `--subsection-header-gradient`: un degradado vertical sutil (12 % de `--secondary` mezclado con `--surface` arriba, `--surface` abajo). Se aplica de borde a borde en Basic y Advance, con los estilos Classic y Elegant, sin cambiar la altura, padding, navegación, botones, comportamiento sticky/pin ni borde inferior. Evita usar `background` como shorthand en estilos que sobrescriban la imagen del gradiente; emplea `background-color` y `background-image`.
 

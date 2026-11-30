@@ -1,4 +1,4 @@
-# Asset Effectiveness Model (AEM): referencia y aplicación en SimuLine
+# Asset Effectiveness Model (AEM): referencia y aplicación en LineLab
 
 Fecha inicial: 2026-10-23. Referencia histórica de integración, ampliada el 2026-10-27. No implementa cambios en cálculos, interfaz ni importadores.
 
@@ -75,7 +75,7 @@ Estas identidades usan razones entre 0 y 1. Con tiempos coherentes, AE ≤ AU �
 
 La referencia describe OEE como producción conforme a velocidad de diseño durante el tiempo programado para operar. Las páginas adicionales revisadas el 27 de octubre (sección VII y figura 5) precisan una excepción: setup se conserva como Unplanned Downtime en OEE, mientras AEM lo clasifica en Plant Decision. Por ello, excluir las decisiones de planta no garantiza que ambos denominadores sean iguales. AEM amplía el análisis al calendario completo y a la capacidad no utilizada por causas de negocio.
 
-Por las fórmulas aportadas, OE podría coincidir numéricamente con OEE si ambos utilizan exactamente el mismo T3, velocidad estándar, calidad, unidades y frontera de producción. Esta es una condición matemática, no una equivalencia automática con el OEE guardado actualmente por SimuLine. AU tampoco debe renombrarse OEE.
+Por las fórmulas aportadas, OE podría coincidir numéricamente con OEE si ambos utilizan exactamente el mismo T3, velocidad estándar, calidad, unidades y frontera de producción. Esta es una condición matemática, no una equivalencia automática con el OEE guardado actualmente por LineLab. AU tampoco debe renombrarse OEE.
 
 ## 5. Revisión del estado actual del repositorio
 
@@ -226,7 +226,7 @@ En este ejemplo, T1 − T5 = 630 min de pérdida total equivalente, mientras el 
 4. Incorporar AE/AU/OE/RE y tiempos reconciliados en Real data y reportes.
 5. Separar o renombrar la pérdida equivalente actual para evitar confusión con UPDT AEM, preservando los registros anteriores.
 
-La información es aplicable a SimuLine: aporta una base precisa para distinguir pérdidas de calendario, decisiones de planta, paros no planificados y pérdidas de rendimiento. La integración funcional queda pendiente de esas definiciones y del contrato de importación.
+La información es aplicable a LineLab: aporta una base precisa para distinguir pérdidas de calendario, decisiones de planta, paros no planificados y pérdidas de rendimiento. La integración funcional queda pendiente de esas definiciones y del contrato de importación.
 
 
 ## 9. Primera integración implementada — 2026-10-23

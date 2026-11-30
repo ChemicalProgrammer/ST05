@@ -12,7 +12,7 @@ function createErrorReportDraft_(request,user){
   var attachment=Utilities.newBlob(json,'application/json',name+'-complete.json');
   if(attachment.getBytes().length>12*1024*1024)attachment=Utilities.zip([attachment],name+'-complete.zip');
   if(attachment.getBytes().length>18*1024*1024)throw createSimulatorError_('ERROR_REPORT_SIZE','Automatic attachment unavailable.');
-  var recipient=getErrorReportEmail_(),subject='SimuLine · '+String(request.title||'Error details').replace(/[\r\n]+/g,' ').slice(0,180);
+  var recipient=getErrorReportEmail_(),subject='LineLab · '+String(request.title||'Error details').replace(/[\r\n]+/g,' ').slice(0,180);
   var message=[request.title,request.message,request.details].filter(v=>typeof v==='string'&&v).join('\n\n');
   if(message.length>256*1024)throw createSimulatorError_('ERROR_REPORT_SIZE','Automatic draft unavailable.');
   var boundary='st-report-'+Utilities.getUuid().replace(/-/g,'');

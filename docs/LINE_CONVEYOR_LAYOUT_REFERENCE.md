@@ -131,6 +131,6 @@ Cada fila conserva la expresión de medida y su resultado aritmético. **El tota
 - **Separaciones físicas:** los Conveyors 1, 4, 5 y 6 son tramos funcionales; comprobar si están compuestos por varios módulos motorizados.
 - **Sensores:** vincular color, fabricante, referencia y distancia desde el inicio de cada conveyor para su posterior parametrización.
 
-### Convención para integración con SimuLine
+### Convención para integración con LineLab
 
 Usar `CV-01` a `CV-14` en identificadores estructurados y **Conveyor 1** a **Conveyor 14** en pantalla. Mantener los sensores internos como propiedades de su máquina, separados de los sensores de conveyor. Falta definir velocidades, capacidades, anchos y controles antes de emplear estos tramos como geometría definitiva.

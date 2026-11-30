@@ -134,7 +134,7 @@ Se reconstruyó el formato mostrado a partir de 98 mm de longitud y paso de desc
 | L73, referencia L414 vacía | Tratándola como cero se reproducen 13.3 s y el supuesto de cola llena. Sustituir L414 por L41 daría 7.4 s. Confirmar el criterio de inventario antes de cambiar la fórmula. |
 | L80, paso repetido | Con paso de 141 mm y sobrevelocidad de 5 %, la fórmula transcrita reproduce 20.9, pero multiplica mm por mm. Usando velocidad alta × paso × (1 + sobrevelocidad) / 1,000 resulta 25.91 m/min. Confirmar si la fórmula original tiene una referencia incorrecta. |
 
-## Comparación con SimuLine (ST04)
+## Comparación con LineLab (ST04)
 
 Revisión de `main` en `583a083`. El cálculo de ingeniería está en [ConveyorEngineering.js](../src/simulation/ConveyorEngineering.js), la resolución de geometría y procedencia en [FormatGeometryAdapter.js](../src/simulation/FormatGeometryAdapter.js), y el dibujo en [Simulation2D.html](../apps-script/Simulation2D.html).
 

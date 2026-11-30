@@ -1,5 +1,7 @@
 # Reconstruir la aplicación con Gemini Pro
 
+Para **analizar casos existentes**, usar la [Gema analista de LineLab](GEMA_ANALISTA_LINELAB.md). Incluye el prompt completo para simulación Basic, observaciones, comparación CAPEX y V-Graph.
+
 Este paquete está preparado para adjuntar las bases en un chat de Gemini Pro.
 No requiere Gemini Code Assist, terminal, Node, npm ni clasp. El usuario crea los
 archivos entregados en un proyecto nuevo del editor Apps Script.

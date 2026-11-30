@@ -69,6 +69,8 @@ window.STShell = function(state,actions) {
     document.getElementById('header-case-actions').classList.toggle('hidden',!active);
     document.getElementById('workspace-folder-id').disabled=false;
     document.getElementById('clear-workspace-folder').disabled=!connected||active;
+    document.querySelectorAll('#cases-panel [data-gallery-connected]').forEach(node=>node.classList.toggle('hidden',!connected));
+    document.querySelectorAll('#cases-panel [data-gallery-setup]').forEach(node=>node.classList.toggle('hidden',connected||active));
     document.getElementById('gallery-folder-setup').classList.toggle('hidden',connected||active);
     document.querySelector('#cases-panel .cases-toolbar').classList.toggle('hidden',!connected);
     for(const id of ['cases-list','case-pagination'])document.getElementById(id).classList.toggle('hidden',!connected);

@@ -97,7 +97,8 @@
 
       <section id="cases-panel" class="fold-card hidden" aria-labelledby="cases-title">
         <div class="fold-heading">
-          <div class="subsection-heading-copy"><h3 id="cases-title" class="subsection-heading-title"><button id="toggle-cases-gallery" class="fold-toggle" type="button" data-subsection-toggle aria-expanded="true" aria-controls="cases-content"><?= __ST_TEXT__('view.your_cases') ?></button></h3><p class="subsection-description">Browse, filter, and manage your saved simulation cases.</p></div>
+          <div class="subsection-heading-copy"><h3 id="cases-title" class="subsection-heading-title"><button id="toggle-cases-gallery" class="fold-toggle" type="button" data-subsection-toggle aria-expanded="true" aria-controls="cases-content"><span data-gallery-connected><?= __ST_TEXT__('view.your_cases') ?></span><span data-gallery-setup class="hidden">Connect a Drive folder</span></button></h3><p data-gallery-connected class="subsection-description">Browse, filter, and manage your saved simulation cases.</p><p data-gallery-setup class="subsection-description hidden">Validate the folder where your simulation cases will be saved.</p></div>
+          <div data-gallery-setup class="fold-tools button-row hidden"><button id="gallery-folder-validate" form="gallery-folder-setup" type="submit">Validate</button></div>
           <div class="cases-toolbar fold-tools button-row" role="group" aria-labelledby="cases-title">
             <div class="gallery-search"><button type="button" id="case-search-toggle" class="ghost icon-button" data-icon="search" aria-label="<?= __ST_TEXT__('view.search_your_cases') ?>" title="<?= __ST_TEXT__('view.search_your_cases') ?>" aria-controls="case-search" aria-expanded="false"></button><label class="gallery-search-glyph" for="case-search" data-icon="search" aria-hidden="true"></label><input id="case-search" type="search" inert aria-label="<?= __ST_TEXT__('view.search_your_cases') ?>" placeholder="<?= __ST_TEXT__('view.search_cases') ?>" autocomplete="off"></div>
             <select hidden id="case-filter" aria-label="<?= __ST_TEXT__('view.filter_cases') ?>"><option value="all"><?= __ST_TEXT__('view.active_cases') ?></option><option value="ready"><?= __ST_TEXT__('view.ready_to_simulate') ?></option><option value="draft"><?= __ST_TEXT__('view.drafts') ?></option><option value="archived"><?= __ST_TEXT__('view.archived_cases') ?></option></select>
@@ -113,9 +114,8 @@
         </div>
         <div id="cases-content" class="fold-content">
           <form id="gallery-folder-setup" class="hidden">
-            <p>Set the Drive folder ID to load and save your cases.</p>
-            <label for="gallery-folder-id"><?= __ST_TEXT__('view.drive_folder_id') ?></label>
-            <div class="button-row"><input id="gallery-folder-id" autocomplete="off" required><button type="submit">Save</button></div>
+            <label for="gallery-folder-id">Drive ID or URL</label>
+            <input id="gallery-folder-id" autocomplete="off" placeholder="https://drive.google.com/drive/folders/1AbC123Example" required>
             <p id="gallery-folder-error" role="alert" hidden></p>
           </form>
           <form id="new-case-form" class="new-case-form hidden">

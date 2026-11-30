@@ -1,17 +1,19 @@
-# LineLab Basic in one minute
+# LineLab Basic walkthrough
+
+**Target length:** About 1 minute 26 seconds at 145 words per minute.
 
 **Recording setup.** Open the blank template and a completed copy in separate tabs. Record the baseline, scenario search and cloned simulation ahead of time. Cut from each Run click to its completed result. Use the same line, duration and round count throughout. Read only the Voiceover column.
 
 | Time | On screen | Voiceover |
 |---|---|---|
-| 0:00–0:04 | Welcome screen. Enter the Case Gallery. | Welcome to LineLab. Here’s a one-minute tour. |
-| 0:04–0:10 | Paste the Drive folder ID, click Validate, then open Template. | Connect your Drive folder. Open the blank template and enter your line data. |
-| 0:10–0:16 | Show the completed sheet. In the gallery, click **+ → From an import sheet** and paste its link. | Choose “From an import sheet” and paste the link to create your case. |
-| 0:16–0:23 | Pan down the equipment table in line order, then show the V-Graph. | Check your machines and conveyors. The V-Graph shows how machine speeds compare in bottles per minute. |
-| 0:23–0:30 | Run the simulation. At the cut, show “Time skip · Simulation complete,” then highlight baseline efficiency. | Run the baseline. Here’s the line’s efficiency, throughput, and total bottle count. |
-| 0:30–0:38 | Start the scenario search. Cut to the three CAPEX cards, then open Zero CAPEX results. | Search for improvements across three investment levels. Open Zero CAPEX to see exactly which settings change. |
-| 0:38–0:48 | Clone Zero CAPEX, confirm the changes and run it. Cut to the completed result. Show baseline and clone efficiencies side by side. | Clone that scenario and run it again. Compare its efficiency with the baseline to see whether the gain holds. |
-| 0:48–0:56 | Open Settings. Highlight Complete case, Statistical Report and Simulation observations. | In Settings, export the case, statistics, and observations for a closer look with the LineLab Gemini Gem. |
-| 0:56–1:00 | Return to the two efficiency values. Hold for the closing line. | That’s how you test a change before trying it on the line. |
+| 0:00–0:05 | Welcome screen. Enter the Case Gallery. | Welcome to LineLab. Let’s take a quick tour of Basic mode. |
+| 0:05–0:14 | Paste the Drive folder ID, click Validate, then open Template. | Connect the Drive folder where you’ll save your cases. Open the blank template and list your equipment in line order. |
+| 0:14–0:23 | Show the completed sheet. In the gallery, click **+ → From an import sheet** and paste its link. | Once the sheet is ready, choose “From an import sheet.” Paste its link to create a case with your equipment. |
+| 0:23–0:34 | Pan down the equipment table in line order, then show the V-Graph. | Check the machines and conveyors you imported. The V-Graph puts machine speeds on the same scale, so you can compare them in bottles per minute. |
+| 0:34–0:42 | Run the simulation. At the cut, show “Time skip · Simulation complete,” then highlight baseline efficiency. | Run the baseline to see the line’s efficiency, its average output per minute, and how many bottles it produced. |
+| 0:42–0:53 | Start the scenario search. Cut to the three CAPEX cards, then open Zero CAPEX results. | Search for improvements across three investment levels. Open Zero CAPEX to see which sensor settings to change and the proposed value for each one. |
+| 0:53–1:06 | Clone Zero CAPEX, confirm the changes and run it. Cut to the completed result. Show baseline and clone efficiencies side by side. | Clone the Zero CAPEX scenario to test those settings in a separate simulation. Run it for the same duration and compare both efficiencies to see whether the gain holds. |
+| 1:06–1:18 | Open Settings. Highlight Complete case, Statistical Report and Simulation observations. | In Settings, export the complete case, statistical report, and observer findings. Then ask the LineLab Gemini Gem which machines spent the most time waiting for bottles. |
+| 1:18–1:26 | Return to the two efficiency values. Hold for the closing line. | You can now use that comparison to decide which change is worth testing on the actual line. |
 
-**Optional result callout.** If the clone improves efficiency, replace “Compare its efficiency with the baseline to see whether the gain holds” with “Efficiency went from [baseline]% to [clone]%.” Use the two completed simulations’ displayed values.
+**Optional result callout.** If the clone improves efficiency, replace “Run it for the same duration and compare both efficiencies to see whether the gain holds.” with “Efficiency went from [baseline]% to [clone]%.” Use the two completed simulations’ displayed values.

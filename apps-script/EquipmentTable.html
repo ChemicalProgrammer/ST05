@@ -10,6 +10,12 @@
 }
 .equipment-editor-table tbody td:has(> .equipment-table-resize):not(.equipment-table-identity) {position:relative;}
 .equipment-editor-table tbody td > .equipment-table-resize {inset-inline-end:0;}
+#minimal-equipment-table-host.equipment-view-transition {overflow:clip;box-sizing:border-box;}
+@media (prefers-reduced-motion:no-preference) {
+  #minimal-equipment .equipment-filter-toggle {
+    transition:background-color var(--duration-normal) var(--ease),color var(--duration-normal) var(--ease),border-color var(--duration-normal) var(--ease);
+  }
+}
 </style>
 <script>
 // Advance presentation adapter. The original cards/inspector own the only
@@ -798,9 +804,13 @@ window.STEquipmentTable=(function(){
       initialized=true;
       for(const kind of Object.keys(basicFilters)){
         el('minimal-filter-'+kind).addEventListener('click',()=>{
+          const host=el('minimal-equipment-table-host');
+          const fromHeight=host.getBoundingClientRect().height;
+          cancelViewMotion();
           basicFilters[kind]=!basicFilters[kind];
           syncBasicFilters();
           refresh();
+          animateViewChange(host,fromHeight);
         });
       }
       el('minimal-equipment-add')?.addEventListener('click',()=>{if(!editsLocked())el('add-equipment')?.click();});

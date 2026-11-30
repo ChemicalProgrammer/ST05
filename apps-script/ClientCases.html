@@ -202,7 +202,6 @@
       STSettings.configureGemini(response.data.gemini || {});
       document.getElementById('user-email').textContent = response.data.user.email;
       document.getElementById('workspace-folder-id').value = response.data.settings.workspaceRootFolderId || '';
-      document.getElementById('workspace-folder-id').required=Boolean(response.data.settings.workspaceRootFolderId);
 
 
       document.getElementById('workspace-panel').classList.remove('hidden');
@@ -223,7 +222,7 @@
         if(response.ok){
           if(changingFolder){cancelCaseCatalog();state.bootstrap.cases=[];renderCases([]);}
           state.bootstrap.settings=response.data;
-          var folderInput=document.getElementById('workspace-folder-id');if(folderInput.value===request.workspaceRootFolderId){folderInput.value=response.data.workspaceRootFolderId;folderInput.required=Boolean(folderInput.value);}
+          var folderInput=document.getElementById('workspace-folder-id');if(folderInput.value===request.workspaceRootFolderId)folderInput.value=response.data.workspaceRootFolderId;
 
           state.bootstrap.gemini=Object.assign({},state.bootstrap.gemini,{model:request.gemini.model,generation:request.gemini.generation||state.bootstrap.gemini?.generation,configured:Boolean(request.gemini.apiKey||state.bootstrap.gemini?.configured)},request.gemini.prompts===undefined?{}:{promptOverrides:request.gemini.prompts});
           STSettings.setKeyConfigured(state.bootstrap.gemini.configured);

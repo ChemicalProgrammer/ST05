@@ -14,6 +14,6 @@
 | 0:42–0:53 | Start the scenario search. Cut to the three CAPEX cards, then open Zero CAPEX results. | Search for improvements across three investment levels. Open Zero CAPEX to see which sensor settings to change and the proposed value for each one. |
 | 0:53–1:06 | Clone Zero CAPEX, confirm the changes and run it. Cut to the completed result. Show baseline and clone efficiencies side by side. | Clone the Zero CAPEX scenario to test those settings in a separate simulation. Run it for the same duration and compare both efficiencies to see whether the gain holds. |
 | 1:06–1:18 | Open Settings. Highlight Complete case, Statistical Report and Simulation observations. | In Settings, export the complete case, statistical report, and observer findings. Then ask the LineLab Gemini Gem which machines spent the most time waiting for bottles. |
-| 1:18–1:26 | Return to the two efficiency values. Hold for the closing line. | You can now use that comparison to decide which change is worth testing on the actual line. |
+| 1:18–1:26 | Fade from Settings to the LineLab logo. Hold the end card through the final word. | From your line data to a tested scenario, you now have the evidence to plan your next plant trial. |
 
 **Optional result callout.** If the clone improves efficiency, replace “Run it for the same duration and compare both efficiencies to see whether the gain holds.” with “Efficiency went from [baseline]% to [clone]%.” Use the two completed simulations’ displayed values.

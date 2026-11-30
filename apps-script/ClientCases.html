@@ -246,14 +246,20 @@
     function createDraftCase(event) {
       event.preventDefault();
       var input = document.getElementById('new-case-name');
+      input.value=input.value.trim();
+      if(!input.reportValidity())return;
+      var session=state.bootstrap,epoch=state.requestEpoch;
       setBusy('new-case-form', true);
       callServer('createCase', [{ name: input.value,metadata:{workspaceMode:state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL'} }], function(response) {
         setBusy('new-case-form', false);
+        if(state.bootstrap!==session||state.requestEpoch!==epoch)return;
         if (!response.ok) return showError(response.error);
         input.value = '';
         toggle('new-case-form', false);
+        cancelCaseCatalog();
+        session.cases=(session.cases||[]).filter(item=>item.id!==response.data.id).concat([response.data]);
+        renderCases(session.cases);
         openCase(response.data.id,'editor');
-        initialize();
       });
     }
 

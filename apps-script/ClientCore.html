@@ -164,11 +164,43 @@
       document.getElementById('sign-out').addEventListener('click', lockWorkspace);
       document.getElementById('home-cases').addEventListener('click', showCaseHome);
       document.getElementById('open-settings').addEventListener('click', STSettings.open);
-      document.getElementById('show-new-case').addEventListener('click', function() {
-        if(STMinimalMode.isMinimal()){STMinimalMode.openImport();return;}
+      const createButton=document.getElementById('show-new-case'),createOptions=document.getElementById('create-case-options');
+      function showCreateOptions(open){
+        createOptions.classList.toggle('hidden',!open);
+        createButton.setAttribute('aria-expanded',String(open));
+      }
+      function showCaseNameForm(){
         setSubsectionExpanded(document.getElementById('toggle-cases-gallery'),true);
-        toggle('new-case-form', true); document.getElementById('new-case-name').focus();
+        toggle('new-case-form',true);
+        document.getElementById('new-case-name').focus();
+      }
+      createButton.setAttribute('aria-controls','create-case-options');
+      createButton.onclick=function(){
+        if(!STMinimalMode.isMinimal()){showCaseNameForm();return;}
+        const open=createOptions.classList.contains('hidden');
+        showCreateOptions(open);
+        if(open)createOptions.firstElementChild.focus();
+      };
+      document.getElementById('create-case-from-sheet').onclick=function(){
+        showCreateOptions(false);
+        toggle('new-case-form',false);
+        STMinimalMode.openImport();
+      };
+      document.getElementById('create-case-from-scratch').onclick=function(){
+        showCreateOptions(false);
+        showCaseNameForm();
+      };
+      const createMenu=createButton.parentElement;
+      createMenu.addEventListener('keydown',function(event){
+        if(event.key==='Escape'&&!createOptions.classList.contains('hidden')){
+          showCreateOptions(false);createButton.focus();event.preventDefault();
+        }
       });
+      function dismissCreateOptions(event){
+        if(!createMenu.contains(event.target)&&!createOptions.classList.contains('hidden'))showCreateOptions(false);
+      }
+      document.addEventListener('click',dismissCreateOptions);
+      document.addEventListener('focusin',dismissCreateOptions);
       document.getElementById('download-case-template').onclick=downloadGalleryTemplate;
       document.getElementById('refresh-case-catalog').onclick=refreshCaseCatalog;
       document.getElementById('workspace-form').addEventListener('submit', function(event){event.preventDefault();});

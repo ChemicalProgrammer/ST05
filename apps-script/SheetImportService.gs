@@ -1,3 +1,144 @@
+// Translate only workbook-owned labels and controlled values. User names are always literal.
+var ST_SHEET_ES_={
+  "Equipment": "Equipos",
+  "Products & Formats": "Productos y formatos",
+  "Real Data": "Datos reales",
+  "Equipment Template": "Plantilla de equipos",
+  "Case": "Caso",
+  "Simulation": "Simulación",
+  "Site": "Planta",
+  "Packaging line": "Línea de empaque",
+  "Format": "Formato",
+  "Container size": "Tamaño del envase",
+  "Bottles per case": "Botellas por caja",
+  "Date of analysis": "Fecha del análisis",
+  "By": "Responsable",
+  "Product": "Producto",
+  "Bottle length": "Longitud de botella",
+  "Case length": "Longitud de caja",
+  "Geometry": "Geometría",
+  "Upstream": "Aguas arriba",
+  "Downstream": "Aguas abajo",
+  "Speed & Sensors": "Velocidad y sensores",
+  "Machine capacity": "Capacidad de máquina",
+  "Material": "Material",
+  "Upstream · Conveyor Analysis": "Aguas arriba · Análisis del transportador",
+  "Machine timing": "Tiempos de máquina",
+  "Operating speed": "Velocidad de operación",
+  "Upstream timing": "Tiempos aguas arriba",
+  "Conveyor": "Transportador",
+  "Reliability": "Confiabilidad",
+  "Type": "Tipo",
+  "Equipment name": "Nombre del equipo",
+  "Critical machine": "Máquina crítica",
+  "Minor MTBF": "MTBF de paros menores",
+  "Minor MTTR": "MTTR de paros menores",
+  "Major MTBF": "MTBF de paros mayores",
+  "Major MTTR": "MTTR de paros mayores",
+  "General MTBF": "MTBF general",
+  "General MTTR": "MTTR general",
+  "Machine nominal speed": "Velocidad nominal de máquina",
+  "Machine max speed": "Velocidad máxima de máquina",
+  "Conveyor Speed": "Velocidad del transportador",
+  "Accumulation": "Acumulación",
+  "Total length": "Longitud total",
+  "Prime zone": "Zona de reserva prime",
+  "Discharge actual": "Longitud de descarga instalada",
+  "Coding actual": "Longitud de codificación instalada",
+  "Package length": "Longitud del envase o caja",
+  "Discharge pitch": "Paso de descarga",
+  "Upstream startup time": "Tiempo de arranque aguas arriba",
+  "Bottles discharged at stop": "Botellas descargadas al parar",
+  "Downstream infeed pitch": "Paso de entrada aguas abajo",
+  "Downstream ramp-up including Prime delay": "Rampa aguas abajo con retardo de prime",
+  "Speed factor vs discharge": "Factor de velocidad respecto a la descarga",
+  "Coding speed factor vs previous": "Factor de velocidad de codificación respecto al anterior",
+  "Conveyor speed factor vs previous": "Factor de velocidad respecto al transportador anterior",
+  "Back-up blocked delay": "Retardo de bloqueo del sensor de acumulación",
+  "Back-up clear delay": "Retardo de liberación del sensor de acumulación",
+  "Insurance factor": "Reserva adicional",
+  "Overspeed vs infeed screw": "Sobrevelocidad respecto al tornillo de entrada",
+  "Equipment ID": "ID de equipo",
+  "Internal capacity": "Capacidad interna",
+  "Material flow": "Flujo de material",
+  "Upstream Discharge Velocity": "Velocidad de descarga aguas arriba",
+  "Time to First Package After Restart": "Tiempo hasta el primer envase tras el rearranque",
+  "Residence time": "Tiempo de residencia",
+  "Stop Response": "Respuesta al paro",
+  "units/min": "unidades/min",
+  "input bottles/cases": "botellas/cajas de entrada",
+  "packages": "envases",
+  "bottles": "botellas",
+  "Catalog": "Catálogo",
+  "Volume": "Volumen",
+  "Dimensions": "Dimensiones",
+  "Packing": "Empaque",
+  "Name": "Nombre",
+  "Volume Unit": "Unidad de volumen",
+  "Length": "Longitud",
+  "Width": "Ancho",
+  "Height": "Altura",
+  "Bottles per Case": "Botellas por caja",
+  "Line Time": "Tiempo de línea",
+  "Production": "Producción",
+  "Indicators": "Indicadores",
+  "Total time": "Tiempo total",
+  "Business external downtime": "Paro externo al negocio",
+  "Plant available time": "Tiempo disponible de planta",
+  "Plant decision downtime": "Paro por decisión de planta",
+  "Production available time": "Tiempo disponible de producción",
+  "Unplanned line downtime": "Paro no planeado de línea",
+  "Reported run time": "Tiempo de operación reportado",
+  "Line rate loss": "Pérdida de velocidad de línea",
+  "Time balance": "Balance de tiempo",
+  "Shift 1": "Turno 1",
+  "Shift 2": "Turno 2",
+  "Shift 3": "Turno 3",
+  "cases": "cajas",
+  "Tolerance": "Tolerancia",
+  "Equipment check": "Verificación de equipos",
+  "Equipment Downtime": "Tiempo de paro por equipo",
+  "MTBF/MTTR Check": "Verificación de MTBF/MTTR",
+  "Reported downtime": "Paro reportado",
+  "Expected downtime": "Paro esperado",
+  "Expected − reported": "Esperado − reportado",
+  "Variance": "Variación",
+  "Check": "Verificación",
+  "Calculated values": "Valores calculados",
+  "PENDING": "PENDIENTE",
+  "REVIEW MINUTES": "REVISAR MINUTOS",
+  "WITHIN TOLERANCE": "DENTRO DE TOLERANCIA",
+  "REVIEW VARIANCE": "REVISAR VARIACIÓN",
+  "REVIEW": "REVISAR",
+  "PARTIAL CHECK": "VERIFICACIÓN PARCIAL",
+  "BLOWER": "Soplador",
+  "BLOWMOLDER": "Sopladora de botellas",
+  "CONVEYOR": "Transportador",
+  "PACEMAKER": "Máquina de referencia",
+  "PUCKER": "Colocadora de portabotellas",
+  "FILLER": "Llenadora",
+  "CAPPER": "Tapadora",
+  "FEEDER": "Alimentador",
+  "DEPUCKER": "Retiradora de portabotellas",
+  "SLEEVER": "Aplicadora de mangas",
+  "CASE_PACKER": "Encajonadora",
+  "PALLETIZER": "Paletizadora",
+  "CUSTOM": "Personalizado",
+  "Y": "Sí",
+  "N": "No",
+  "BOTTLES/BOTTLES": "BOTELLAS/BOTELLAS",
+  "BOTTLES/CASES": "BOTELLAS/CAJAS",
+  "CASES/CASES": "CAJAS/CAJAS"
+};
+var ST_SHEET_EN_=Object.fromEntries(Object.entries(ST_SHEET_ES_).map(function(pair){return [pair[1],pair[0]];}));
+function sheetText_(value,language,reading){
+  if(typeof value!=='string'||(!reading&&language!=='es'))return value;
+  var dictionary=reading?ST_SHEET_EN_:ST_SHEET_ES_;
+  var parts=value.match(/^(.+?)(\s*\[)([^\]]+)(\])$/s);
+  function translate(word){return Object.prototype.hasOwnProperty.call(dictionary,word)?dictionary[word]:word;}
+  return parts?translate(parts[1])+parts[2]+translate(parts[3])+parts[4]:translate(value);
+}
+function readSheetText_(value){return sheetText_(value,null,true);}
 // Basic v8 display order, expressed as one-based columns of the equipment interchange layout.
 var ST_BASIC_SHEET_ORDER_=[1,2,3,31,10,11,12,13,14,15,16,17,18,19,20,32,21,22,23,24,25,26,27,28,29,4,5,6,7,8,9,30];
 function equipmentColumnLetter_(n){return n<=26?String.fromCharCode(64+n):'A'+String.fromCharCode(64+n-26);}
@@ -81,7 +222,7 @@ function sheetImportColumns_(layout) {
   return columns;
 }
 function detectSheetImportLayout_(headers){
-  var g=headers.map(function(row){return String(row[0]||'');}).join(' ').toLowerCase(),h=headers.map(function(row){return String(row[1]||'');}).join(' ').toLowerCase();
+  var g=headers.map(function(row){return String(readSheetText_(row[0])||'');}).join(' ').toLowerCase(),h=headers.map(function(row){return String(readSheetText_(row[1])||'');}).join(' ').toLowerCase();
   var speed=/conveyor\s*speed/.test(g),accumulation=/accumulation/.test(h);
   if(speed&&accumulation&&/m\s*\/\s*min\b/.test(g)&&/(?:\(\s*s\s*\)|\[\s*s\s*\]|\bseconds?\b|\bsec\b)/.test(h))return 'plant-sheet-v2';
   if(speed||accumulation)throw createSimulatorError_('INVALID_SHEET_LAYOUT','The updated layout requires G = Conveyor Speed (m/min) and H = Accumulation (s).');
@@ -114,9 +255,9 @@ function readSheetImport_(request,mode,requireCompatible) {
   var book = openImportSpreadsheet_(reference.id);
   var name = typeof request.sheetName === 'string' ? request.sheetName.trim() : '';
   var sheets = book.getSheets();
-  var sheet = name ? book.getSheetByName(name) : reference.gid !== null ? sheets.filter(function(s){return String(s.getSheetId()) === reference.gid;})[0] : sheets[0];
-  if(!name&&reference.gid===null)sheet=book.getSheetByName?.('Equipment')||sheet;
-  if(sheet&&['Products & Formats','Real Data','Datos reales'].includes(sheet.getName()))sheet=book.getSheetByName('Equipment');
+  var sheet = name ? book.getSheetByName(name)||(['Equipment','Equipos'].includes(name)?book.getSheetByName(name==='Equipment'?'Equipos':'Equipment'):null) : reference.gid !== null ? sheets.filter(function(s){return String(s.getSheetId()) === reference.gid;})[0] : sheets[0];
+  if(!name&&reference.gid===null)sheet=book.getSheetByName?.('Equipment')||book.getSheetByName?.('Equipos')||sheet;
+  if(sheet&&['Products & Formats','Real Data'].includes(readSheetText_(sheet.getName())))sheet=book.getSheetByName('Equipment')||book.getSheetByName('Equipos');
   if (!sheet) throw createSimulatorError_('SHEET_TAB_NOT_FOUND','The worksheet was not found. Enter its exact tab name.');
   var lastRow=sheet.getLastRow();
   var inlineMarker=sheet.getMaxColumns()>=30?sheet.getRange(1,30).getValues()[0][0]:'';
@@ -139,7 +280,7 @@ function readSheetImport_(request,mode,requireCompatible) {
   }
   var layout=detectSheetImportLayout_(sheet.getRange(start-2,inlineStops?physical(11):7,2,2).getValues()),width=sheetImportColumns_(layout).length,lastColumn=capacityColumn?'AE':inlineStops?'AC':String.fromCharCode(64+width);
   var policy=sheetModeColumns_(mode);
-  function headingAt(column){column=physical(column);return sheet.getMaxColumns()>=column?String(sheet.getRange(start-1,column,1,1).getValues()?.[0]?.[0]||'').trim():'';}
+  function headingAt(column){column=physical(column);return sheet.getMaxColumns()>=column?String(readSheetText_(sheet.getRange(start-1,column,1,1).getValues()?.[0]?.[0])||'').trim():'';}
   var rateColumn=inlineStops?10:6,rateHeader=headingAt(rateColumn);
   var sourceCapacity=capacityColumn&&/internal capacity/i.test(headingAt(31));
   var capacityInputColumn=policy.capacity&&sourceCapacity;
@@ -188,6 +329,7 @@ function readSheetImport_(request,mode,requireCompatible) {
       rows=rows.map(normalized);formats=formats.map(normalized);
     }
   }
+  rows.forEach(function(row){row[0]=readSheetText_(row[0]);row[2]=readSheetText_(row[2]);});
   // The plant template may include shift-time summaries below the equipment table.
   var footer=rows.findIndex(function(row){return !String(row[0]||'').trim()&&!String(row[1]||'').trim()&&row.some(function(value){return /^total\s+time$/i.test(String(value||'').trim());});});
   if(footer>=0){rows=rows.slice(0,footer);formats=formats.slice(0,footer);count=rows.length;}
@@ -202,6 +344,7 @@ function readSheetImport_(request,mode,requireCompatible) {
   var nominalSpeedRows=nominalSpeedColumn&&count?sheet.getRange(start,35,count,1).getValues():null;
   var flowRows=flowColumn&&count?sheet.getRange(start,physical(31),count,1).getValues():null;
   var stopResponseRows=stopResponseAt&&count?sheet.getRange(start,physical(stopResponseAt),count,1).getValues():null;
+  if(flowRows)flowRows=flowRows.map(function(row){return [readSheetText_(row[0])];});
   var result = parseEquipmentSheet_(metadata, rows, formats,layout,{groupedBasic:groupedBasic,stopResponseRows:stopResponseRows,stopResponseColumn:stopResponseColumn,flowRows:flowRows,mode:mode,nominalOnlyColumn:nominalOnlyColumn,nominalSpeedRows:nominalSpeedRows,residenceRows:residenceRows,containerUnit:containerUnit,metadataColumn:metadataColumn,metadataCells:metadataCells,stopRows:stopRows,dischargeVelocityRows:dischargeVelocityRows,restartFirstPackageRows:restartFirstPackageRows,inlineStops:inlineStops,start:start,allowEmpty:compact||marker==='st-equipment-metadata-b-v2'});
   // Legacy unmarked sheets may lack the conventional labels; require typed equipment and physical data, never accept an unrelated grid.
   if(!recognized&&!rows.some(function(row){return /^(?:MACHINE|BLOWER|BLOWMOLDER|BLOWMOULDER|CONVEYOR|PACEMAKER|PUCKER|FILLER|CAPPER|TAPADORA|TAPONADORA|ROSCADORA|FEEDER|DEPUCKER|SLEEVER|CASEPACKER|PALLETIZER|PALLETISER|CUSTOM|OTHER)$/.test(String(row[0]||'').toUpperCase().replace(/[\s_-]+/g,''))&&String(row[1]||'').trim()&&row.slice(3).some(function(value){return typeof value==='number'&&Number.isFinite(value)&&value>0;});}))throw createSimulatorError_('INVALID_SHEET_LAYOUT','Incorrect format. No compatible Equipment table was found.');
@@ -224,9 +367,9 @@ function readSheetImport_(request,mode,requireCompatible) {
   if(compact)result.source.metadataCells=metadataCells;
   if(stopBreakdown)result.source.stopBreakdown=result.stopBreakdown=true;
   if(inlineStops)result.source.inlineStops=true;
-  var catalogTab=sheet.getName()==='Equipment'?sheets.find(function(tab){return tab.getName()==='Products & Formats';}):null;
+  var catalogTab=readSheetText_(sheet.getName())==='Equipment'?sheets.find(function(tab){return readSheetText_(tab.getName())==='Products & Formats';}):null;
   var catalogMarker=catalogTab?.getRange(1,1).getValues()[0][0];
-  var actuals=sheet.getName()==='Equipment'?sheets.find(function(tab){return ['Real Data','Datos reales'].includes(tab.getName());}):null;
+  var actuals=readSheetText_(sheet.getName())==='Equipment'?sheets.find(function(tab){return ['Real Data','Datos reales'].includes(tab.getName());}):null;
   var sourceMode=declaredMode||(actuals||nominalSpeedColumn?'ADVANCE':catalogTab?'BASIC':flowColumn?'MINIMAL':'LEGACY');
   result.source.sourceMode=sourceMode;
   var hasActuals=Boolean(actuals);
@@ -723,7 +866,7 @@ function readSheetCatalog_(sheet,marker){
     }
     if(row.every(function(value){return value==='';}))return;
     try{
-      var type=text(0),name=text(1),key=name.toLowerCase(),product=type==='Product';
+      var type=readSheetText_(text(0)),name=text(1),key=name.toLowerCase(),product=type==='Product';
       if(!product&&type!=='Format')throw Error('Select Product or Format.');
       if(!name)throw Error('Enter a name.');
       var names=product?productIds:formatNames;

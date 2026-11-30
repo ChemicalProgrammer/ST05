@@ -603,7 +603,7 @@ function showArchivedCase(record){
       if(button.disabled)return;
       button.disabled=true;
       var mode=state.bootstrap?.uiMode||document.documentElement.dataset.workspaceMode||'MINIMAL';
-      callServer('createGalleryTemplate',[mode],function(response){
+      callServer('createGalleryTemplate',[mode,document.documentElement.lang],function(response){
         if(!response?.ok||!response.data?.url){
           showError(response?.error||{message:__ST_TEXT__('exports.sheet_failed')});
           return;
@@ -623,7 +623,7 @@ function showArchivedCase(record){
       var metadata=Object.fromEntries(['site','packagingLine','formatName','containerSize','containerSizeOz','bottlesPerCase','dateOfAnalysis','by','formatCatalog','products']
         .filter(function(key){return Object.prototype.hasOwnProperty.call(source,key);})
         .map(function(key){return [key,source[key]];}));
-      var request={caseId:editor.id,caseName:editor.name,simulationName:simulation.name,equipment:cloneJson(editor.equipment),
+      var request={language:document.documentElement.lang,caseId:editor.id,caseName:editor.name,simulationName:simulation.name,equipment:cloneJson(editor.equipment),
         metadata:cloneJson(metadata),initialFormatId:simulation.dynamicConfig?.initialFormatId||simulation.dynamicConfig?.initialProductId||null,
         theme:{primary:colors.getPropertyValue('--accent').trim(),secondary:colors.getPropertyValue('--secondary').trim()},
         uiMode:state.bootstrap?.uiMode||document.documentElement.dataset.workspaceMode||'MINIMAL',
@@ -657,7 +657,7 @@ function showArchivedCase(record){
             return;
           }
           STDialog.open({title:__ST_TEXT__('exports.sheet_title'),
-            message:__ST_TEXT__('exports.sheet_message')+tabs.join(', '),
+            message:__ST_TEXT__('exports.sheet_message')+(response.data.displayTabNames||tabs).join(', '),
             link:{url:response.data.url,label:__ST_TEXT__('exports.sheet_open')}});
         },finish);
       },finish);

@@ -174,10 +174,10 @@ function getSheetTemplateCapabilities() {
   });
 }
 
-function createGalleryTemplate(uiMode) {
+function createGalleryTemplate(uiMode,language) {
   return executeServerAction_(function() {
     var mode=sheetRequestUiMode_({uiMode:uiMode});
-    return writeEquipmentWorkbook_({equipment:[],metadata:{}},mode,true);
+    return writeEquipmentWorkbook_({equipment:[],metadata:{},language:language},mode,true);
   });
 }
 

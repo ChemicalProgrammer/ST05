@@ -416,8 +416,8 @@ test('Each exported mode reimports with nominal rates and no hidden advanced inp
 });
 
 test('Basic exports only the active product and format inline; all nine source/target combinations are compatible',()=>{
- for(const source of ['MINIMAL','BASIC','ADVANCE']){
-  const h=runtime(),request={...fixture(h.c),uiMode:source};
+ for(const language of ['en','es'])for(const source of ['MINIMAL','BASIC','ADVANCE']){
+  const h=runtime(),request={...fixture(h.c),uiMode:source,language};
   request.equipment[0].nominalRatePerSecond=220/60;
   request.equipment[0].processData.equipment.maximumSpeedBpm=250;
   request.equipment[0].processData.equipment.internalCapacityBottles=30;
@@ -430,14 +430,15 @@ test('Basic exports only the active product and format inline; all nine source/t
    assert.deepEqual(Array.from(output.data.tabNames),['Equipment']);
    assert.equal(grid[0][4],'Format B');assert.equal(grid[1][4],'750 mL');
    assert.equal(grid[2][4],6);assert.equal(grid[3][4],'Bottle B');assert.equal(grid[0][7],75);assert.equal(grid[1][7],300);
-   assert.equal(grid[7][4],210);assert.equal(grid[9][3],'BOTTLES/CASES');
+   assert.equal(grid[7][4],210);assert.equal(grid[9][3],language==='es'?'BOTELLAS/CAJAS':'BOTTLES/CASES');
   }
   const mock=(rows,name,id)=>({getLastRow:()=>rows.length,getMaxRows:()=>Math.max(100,rows.length),getMaxColumns:()=>rows[0].length,getSheetId:()=>id,getName:()=>name,getRange:(r,col,count=1,width=1)=>({getValues:()=>Array.from({length:count},(_,i)=>Array.from({length:width},(_,j)=>rows[r-1+i]?.[col-1+j]??'')),getNumberFormats:()=>Array.from({length:count},()=>Array(width).fill('0.00'))})});
-  const sheets=Array.from(output.data.tabNames,(name,i)=>mock(h.writes[i].values,name,i+1));
+  const sheets=Array.from(output.data.displayTabNames,(name,i)=>mock(h.writes[i].values,name,i+1));
   h.c.getCase_=()=>({});
   h.c.SpreadsheetApp.openById=()=>({getSheets:()=>sheets,getSheetByName:name=>sheets.find(sheet=>sheet.getName()===name),getName:()=> 'Workbook',getSpreadsheetTimeZone:()=> 'America/Mexico_City'});
   for(const target of ['MINIMAL','BASIC','ADVANCE']){
    const p=h.c.readSheetImport_({spreadsheet:'new-sheet-id'},target,target==='MINIMAL');
+   assert.equal(p.source.sheetName,language==='es'?'Equipos':'Equipment');
    assert(p.canImport,JSON.stringify(p.errors));
    assert.equal(p.source.sourceMode,source);assert.equal(Boolean(p.compatibility),target!=='MINIMAL');
    assert.equal(p.equipment[0].nominalRatePerSecond*60,source==='MINIMAL'?210:220);
@@ -473,13 +474,15 @@ test('Basic omits measured discharge velocity but retains optional stop response
 });
 
 test('Case Gallery creates an empty import workbook for each workspace mode without an open case',()=>{
-  for(const [mode,tabs] of [['MINIMAL',['Equipment']],['BASIC',['Equipment','Products & Formats']],['ADVANCE',['Equipment','Products & Formats','Real Data']]]){
+  for(const language of ['en','es'])for(const [mode,tabs] of [['MINIMAL',['Equipment']],['BASIC',['Equipment','Products & Formats']],['ADVANCE',['Equipment','Products & Formats','Real Data']]]){
     const {c,writes,calls}=runtime();
-    const response=c.createGalleryTemplate(mode);
+    const response=c.createGalleryTemplate(mode,language);
     assert.equal(response.ok,true,JSON.stringify(response));
     assert.deepEqual(Array.from(response.data.tabNames),tabs);
     assert.equal(response.data.equipmentCount,0);
-    assert.deepEqual(['Equipment',...calls.filter(call=>call[0]==='insertSheet').map(call=>call[1])],tabs);
+    const names=language==='es'?['Equipos','Productos y formatos','Datos reales'].slice(0,tabs.length):tabs;
+    assert.deepEqual(Array.from(response.data.displayTabNames),names);
+    assert.deepEqual(calls.filter(call=>call[0]==='insertSheet').map(call=>call[1]),names.slice(1));
     const grid=writes[0].values;
     assert.equal(grid[0][1],'');
     assert.equal(grid[1][1],'');
@@ -487,7 +490,7 @@ test('Case Gallery creates an empty import workbook for each workspace mode with
     assert.equal(grid[1][idIndex],'st-sheet-mode:'+mode);
     const notes=calls.find(call=>call[0]==='setNotes'&&call[1][0]===7)[2][0];
     for(const [i,label] of grid[6].entries())if(label)assert(notes[i],label);
-    if(mode==='MINIMAL'){assert.equal(grid[6][3],'Material flow');assert.match(notes[15],/orden de paro/);assert(!grid[5].includes('Upstream timing'));}
+    if(mode==='MINIMAL'){assert.equal(grid[6][3],language==='es'?'Flujo de material':'Material flow');assert.match(notes[15],language==='es'?/orden de paro/:/stop command/);assert(!grid[5].includes('Upstream timing'));}
     assert(grid.slice(7).every(row=>row.every((value,index)=>index===idIndex||value==='')));
   }
 });

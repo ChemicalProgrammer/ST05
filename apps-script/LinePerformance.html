@@ -9,6 +9,22 @@ window.STLinePerformance = (function() {
     if (text !== undefined) item.textContent = text;
     return item;
   }
+  var basicSectionMounted=false;
+  function syncBasicSection(active,simulation,ownerChanged){
+    var section=document.getElementById('vgraph-profile'),home=document.getElementById('line-performance'),next=document.getElementById('minimal-simulation');
+    if(!section||!home||!next)return;
+    var moved=basicSectionMounted!==active;
+    if(moved){
+      if(active)next.before(section);else home.prepend(section);
+      section.classList.toggle('minimal-section',active);
+      basicSectionMounted=active;
+    }
+    if(active&&(moved||ownerChanged))render(null,simulation?.equipment||[]);
+  }
+  function plotHeight(target){
+    var viewport=window.innerHeight||document.documentElement.clientHeight||700;
+    return basicSectionMounted?Math.max(360,Math.min(520,Math.round(viewport*.55))):Math.max(360,Math.floor(viewport-target.getBoundingClientRect().top-32));
+  }
   function plot(target, points, rateUnit) {
     target.textContent = '';
     target._vgraphPoints=points;
@@ -21,9 +37,7 @@ window.STLinePerformance = (function() {
     if (minimum === maximum) maximum += 10;
     // Fill the available viewport below the graph heading, rather than
     // pinning the drawing to the old 260px design height.
-    var bounds=target.getBoundingClientRect();
-    var viewportHeight=window.innerHeight||document.documentElement.clientHeight||700;
-    var height=Math.max(360,Math.floor(viewportHeight-bounds.top-32));
+    var height=plotHeight(target);
     var width=Math.max(240,Math.floor(target.clientWidth||740));
     var chart = svg('svg', {viewBox:'0 0 '+width+' '+height, role:'img', 'aria-label':__ST_TEXT__('performance.chart_label'), preserveAspectRatio:'xMidYMid meet'});
     chart.style.minWidth='0';chart.style.width='100%';chart.style.height=height+'px';chart.style.display='block';
@@ -87,12 +101,13 @@ window.STLinePerformance = (function() {
       if (p.isPacemaker) chart.appendChild(svg('text', {x:x(i), y:height-24, class:'vgraph-reference', 'text-anchor':'middle'}, spacing<45?'★':__ST_TEXT__('performance.reference_short')));
     });
     target.appendChild(chart);
-    if(!target._vgraphResize){target._vgraphWidth=target.clientWidth;target._vgraphHeight=height;target._vgraphResize=function(){var nextHeight=Math.max(360,Math.floor((window.innerHeight||700)-target.getBoundingClientRect().top-32));if(target.clientWidth!==target._vgraphWidth||Math.abs(nextHeight-target._vgraphHeight)>2){target._vgraphWidth=target.clientWidth;target._vgraphHeight=nextHeight;plot(target,target._vgraphPoints,target._vgraphRateUnit);}};window.addEventListener('resize',target._vgraphResize);if(window.ResizeObserver){target._vgraphObserver=new ResizeObserver(target._vgraphResize);target._vgraphObserver.observe(target);}}
+    if(!target._vgraphResize){target._vgraphWidth=target.clientWidth;target._vgraphHeight=height;target._vgraphResize=function(){var nextHeight=plotHeight(target);if(target.clientWidth!==target._vgraphWidth||Math.abs(nextHeight-target._vgraphHeight)>2){target._vgraphWidth=target.clientWidth;target._vgraphHeight=nextHeight;plot(target,target._vgraphPoints,target._vgraphRateUnit);}};window.addEventListener('resize',target._vgraphResize);if(window.ResizeObserver){target._vgraphObserver=new ResizeObserver(target._vgraphResize);target._vgraphObserver.observe(target);}}
   }
   function render(result, equipment) {
     if (!document.getElementById('line-performance')) return;
+    if(basicSectionMounted)result=null;
     if(result?.products){document.getElementById('vgraph-context').textContent='Product-specific speed recommendations are pending validation.';document.getElementById('vgraph-plot').replaceChildren();document.getElementById('performance-rows').replaceChildren();document.getElementById('vgraph-caveat').textContent='Use the per-product operating settings and conveyor geometry in Simulation → Configure products. Rates in bpm and cpm cannot be compared directly.';return;}
-    var nominalOnly=document.documentElement.dataset.uiMode==='basic';
+    var nominalOnly=basicSectionMounted||document.documentElement.dataset.uiMode==='basic';
     if(nominalOnly)equipment=window.SimulatorEngine.projectMachineDesign?.(equipment,{machineMaximumSpeedEnabled:false})||equipment;
     var analysis = window.SimulatorEngine.analyzeLinePerformance(equipment, result);
     // The analysis already supplies per-minute values. Only their labels are
@@ -138,6 +153,6 @@ window.STLinePerformance = (function() {
       __ST_TEXT__('performance.equipment_note');
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
-  return {render:render};
+  return {render:render,syncBasicSection:syncBasicSection};
 })();
 </script>

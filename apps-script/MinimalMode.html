@@ -263,6 +263,7 @@ window.STMinimalMode=(function(){
     var active=isMinimal()&&!!state.activeCase,sim=active?owner():null,k=active?ownerKey():null;
     var workspace=el('minimal-workspace'),becameVisible=active&&workspace.classList.contains('hidden');
     workspace.classList.toggle('hidden',!active);
+    window.STLinePerformance?.syncBasicSection?.(active,sim,k!==lastOwner);
     if(becameVisible)window.STEquipmentTable?.refresh();
     if(k!==lastOwner){lastOwner=k;durationKey=roundsKey=tableKey=resultKey='';resetRoundView();clearScenarios();readinessCache=null;searchMessage='';runProgress=0;searchProgress=0;}
     var lock=busy();

@@ -6,6 +6,7 @@ window.STCaseReport=(()=>{
   }
   function build(record){
     const es=document.documentElement.lang==='es',lang=es?'es':'en',t=(en,sp)=>es?sp:en;
+    const tr=value=>window.STLanguage?.translate(value)??value;
     const fmt=n=>Number.isFinite(n)?n.toLocaleString(lang,{maximumFractionDigits:2}):'—';
     const title=t('Case report','Informe del caso'),meta=record.metadata||{};
     const styles=getComputedStyle(document.documentElement);
@@ -38,22 +39,110 @@ window.STCaseReport=(()=>{
           }));
         }
       }
+      const fieldLabels={
+        "accFactorPercent": "Factor de acumulación (%)",
+        "accumulation": "Acumulación",
+        "actualCodingMm": "Longitud de codificación (mm)",
+        "actualDischargeMm": "Longitud de descarga (mm)",
+        "beltSpeedMmPerSecond": "Velocidad de banda (mm/s)",
+        "blockedTimeDelaySeconds": "Retardo de bloqueo (s)",
+        "bottlesDischargedAtStop": "Botellas descargadas al parar",
+        "characteristics": "Características",
+        "clearTimeDelaySeconds": "Retardo de liberación (s)",
+        "codingConveyorSpeedFactorVsPreviousConveyorPercent": "Velocidad respecto al transportador anterior (%)",
+        "conveyorSpeedMmPerSecond": "Velocidad del transportador (mm/s)",
+        "criticalMachine": "Máquina crítica",
+        "declaredAccumulationSeconds": "Acumulación declarada (s)",
+        "dischargePitchMm": "Paso de descarga (mm)",
+        "dischargeRunoutLengthMm": "Recorrido de descarga (mm)",
+        "dischargeRunoutManual": "Recorrido de descarga manual",
+        "downstream": "Aguas abajo",
+        "downstreamRampUpSeconds": "Rampa de aceleración aguas abajo (s)",
+        "equipment": "Equipo",
+        "flowUnits": "Unidades de flujo",
+        "geometry": "Geometría",
+        "id": "ID",
+        "infeedPitchMm": "Paso de entrada (mm)",
+        "initialMode": "Modo inicial",
+        "input": "Entrada",
+        "inputValues": "Valores de entrada",
+        "insuranceFactorUnits": "Margen de reserva (unidades)",
+        "isPacemaker": "Máquina crítica",
+        "lactMm": "Longitud instalada (mm)",
+        "lpPrimeMm": "Reserva prime (mm)",
+        "machineType": "Tipo de máquina",
+        "major": "Mayor",
+        "maximumSpeedBpm": "Velocidad máxima (bpm)",
+        "minor": "Menor",
+        "mtbfMinutes": "MTBF (min)",
+        "mttrMinutes": "MTTR (min)",
+        "name": "Nombre",
+        "noiseProfile": "Perfil de variabilidad",
+        "nominalRatePerSecond": "Ritmo nominal (unidades/s)",
+        "occupancyMode": "Modo de ocupación",
+        "output": "Salida",
+        "overspeedPercent": "Sobrevelocidad (%)",
+        "overspeedVsInfeedScrewPercent": "Sobrevelocidad respecto al tornillo de entrada (%)",
+        "packageLengthMm": "Longitud del envase (mm)",
+        "processData": "Datos de proceso",
+        "rampUpTimeSeconds": "Tiempo de aceleración (s)",
+        "rateBasis": "Base de velocidad",
+        "rejectRunoutLengthMm": "Recorrido de rechazo (mm)",
+        "rejectRunoutManual": "Recorrido de rechazo manual",
+        "reliability": "Confiabilidad",
+        "role": "Función",
+        "sourceSheetLayout": "Formato de la hoja de origen",
+        "sourceSheetRow": "Fila de la hoja de origen",
+        "speedAndSensors": "Velocidad y sensores",
+        "speedMode": "Modo de velocidad",
+        "startupTimeSeconds": "Tiempo de arranque (s)",
+        "stopInputs": "Datos de paros",
+        "type": "Tipo",
+        "unitOfFlow": "Unidad de flujo",
+        "upstream": "Aguas arriba",
+        "useNominalDesignSpeed": "Usar velocidad nominal de diseño",
+        "primeSensorPositionMm": "Posición del sensor prime (mm)",
+        "backupSensorPositionMm": "Posición del sensor de bloqueo (mm)"
+      };
+      const optionLabels={
+        "AUTO": "Automático",
+        "BOTTLES": "Botellas",
+        "CASES": "Cajas",
+        "CASE_PACKER": "Empacadora de cajas",
+        "CONVEYOR": "Transportador",
+        "FEEDER": "Alimentador",
+        "FILLER": "Llenadora",
+        "PALLETIZER": "Paletizadora",
+        "STORAGE": "Acumulación",
+        "MACHINE": "Máquina",
+        "PACEMAKER": "Máquina crítica",
+        "MANUAL": "Manual",
+        "bottles per minute": "botellas por minuto",
+        "cases per minute": "cajas por minuto"
+      };
       // Saved models can be exported even when the live editor is not mounted.
       for(const [index,item] of eq.entries()){
         if(printed.has((index+1)+'. '+item.name))continue;
         const rows=[];
         function read(obj,path){
           for(const [key,val] of Object.entries(obj)){
-            const label=path?path+' › '+key:key;
+            const caption=es?(fieldLabels[key]??key):key;
+            const label=path?path+' › '+caption:caption;
             if(val&&typeof val==='object')read(val,label);
-            else if(val!=null)rows.push([label,val]);
+            else if(val!=null){
+              let display=val;
+              if(typeof val==='boolean')display=val?t('Yes','Sí'):t('No','No');
+              else if(es&&['type','machineType','role','initialMode','occupancyMode','speedMode','rateBasis','input','output','unitOfFlow'].includes(key))
+                display=optionLabels[val]??tr(val);
+              rows.push([label,display]);
+            }
           }
         }
         read(item,'');html+='<h4>'+esc(item.name)+'</h4>'+table([t('Parameter','Parámetro'),t('Value','Valor')],rows);
       }
       if(!eq.length)html+='<p>'+t('No equipment configured.','Sin equipos configurados.')+'</p>';
       if(points.length){
-        html+='<h3>V-Graph · bpm</h3><p class="legend"><b>● '+t('Normal','Normal')+'</b>　<i>◆ '+t('Recommended','Recomendada')+'</i></p>';
+        html+='<h3>'+tr('V-Graph')+' · bpm</h3><p class="legend"><b>● '+t('Normal','Normal')+'</b>　<i>◆ '+t('Recommended','Recomendada')+'</i></p>';
         const max=Math.max(1,...points.flatMap(p=>[p.normalBpm||0,p.recommendedBpm||0]));
         for(let start=0;start<points.length;start+=16){
           const group=points.slice(start,start+16),x=i=>50+(group.length===1?320:i*630/(group.length-1)),y=v=>128-v/max*106;
@@ -66,17 +155,17 @@ window.STCaseReport=(()=>{
             }else prev=null;});
           }
           group.forEach((p,i)=>drawing+='<text text-anchor="middle" x="'+x(i)+'" y="150">'+(eq.findIndex(item=>item.id===p.id)+1)+'</text>');
-          html+='<svg viewBox="0 0 720 160" role="img" aria-label="V-Graph">'+drawing+'</svg>';
+          html+='<svg viewBox="0 0 720 160" role="img" aria-label="'+esc(tr('V-Graph'))+'">'+drawing+'</svg>';
         }
         if(missingPack)html+='<p>'+t('Set bottles per case to convert case rates.','Define las botellas por caja para convertir las velocidades de cajas.')+'</p>';
       }
-      else html+='<h3>V-Graph</h3><p>'+t('No machine speeds available.','Sin velocidades de equipos disponibles.')+'</p>';
+      else html+='<h3>'+tr('V-Graph')+'</h3><p>'+t('No machine speeds available.','Sin velocidades de equipos disponibles.')+'</p>';
       if(r?.summary){
         const v=STMinimalMode.resultValues(r),theory=STBasicMode.theoreticalEfficiency(eq);
         const count=r.batch?.rounds??r.replicationStatus?.rounds??r.rounds??1;
         html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+esc(fmt(r.durationSeconds/60))+' min · '+esc(count)+' '+(count===1?t('round','ronda'):t('rounds · average','rondas · promedio'))+'</p><div class="kpis">';
         for(const [label,n,unit] of [[t('Theoretical equipment efficiency','Eficiencia teórica de equipos'),theory,'%'],[t('Simulated efficiency','Eficiencia simulada'),v.oee,'%'],[t('Throughput','Ritmo de producción'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count]]){
-          html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(unit)+'</strong></div>';
+          html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(tr(unit))+'</strong></div>';
         }
         html+='</div>';
       }
@@ -105,7 +194,7 @@ window.STCaseReport=(()=>{
           for(const rec of recs){
             const name=eq.find(e=>e.id===rec.equipmentId)?.name||rec.name||rec.equipmentId;
             const signal=rec.evidence?.find(v=>Number.isFinite(v.value));
-            const why=signal?' · '+(es?signal.es:signal.en)+' '+fmt(signal.value)+' '+(es&&signal.unit==='episodes'?'episodios':signal.unit):'';
+            const why=signal?' · '+(es?signal.es:signal.en)+' '+fmt(signal.value)+' '+tr(signal.unit):'';
             html+='<li><b>'+esc(name)+'</b> · '+esc((es?rec.es:rec.en)+why)+'</li>';
           }
           html+='</ul>';
@@ -131,7 +220,7 @@ window.STCaseReport=(()=>{
             if(c.packageChanges?.length){for(const child of c.packageChanges)addChange({...child,equipmentId:child.equipmentId||c.equipmentId});return;}
             const info=STWhatIf.changeInfo(c,eq),rate=c.path==='nominalRatePerSecond';
             const item=eq.find(item=>item.id===c.equipmentId);
-            const unit=STFlowUnits.labels(item?.processData?.flowUnits?.output||item?.unitOfFlow).rate;
+            const unit=tr(STFlowUnits.labels(item?.processData?.flowUnits?.output||item?.unitOfFlow).rate);
             rows.push([info.equipment,window.STLanguage?.translate(info.parameter)||info.parameter,rate&&Number.isFinite(c.before)?fmt(60*c.before)+' '+unit:info.before,rate&&Number.isFinite(c.after)?fmt(60*c.after)+' '+unit:info.after]);
             if(Number.isFinite(c.replacementMaximumBpm))rows.push([info.equipment,t('Maximum speed','Velocidad máxima'),stale?'—':fmt(item?.processData?.equipment?.maximumSpeedBpm),fmt(c.replacementMaximumBpm)+' '+unit]);
           }

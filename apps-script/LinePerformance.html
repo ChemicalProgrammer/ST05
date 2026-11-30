@@ -1,5 +1,8 @@
 <script>
 window.STLinePerformance = (function() {
+  const tr=value=>window.STLanguage?.translate(value)??value;
+  let lastInputs;
+  window.addEventListener('st-language-change',()=>{if(lastInputs)render(...lastInputs);});
   function units(unit){return window.STFlowUnits.labels(unit);}
   function el(tag, text) { var item = document.createElement(tag); if (text !== undefined) item.textContent = text; return item; }
   function value(n, digits) { return Number.isFinite(n) ? n.toLocaleString(undefined, {minimumFractionDigits:2,maximumFractionDigits:2}) : '—'; }
@@ -39,7 +42,7 @@ window.STLinePerformance = (function() {
     // pinning the drawing to the old 260px design height.
     var height=plotHeight(target);
     var width=Math.max(240,Math.floor(target.clientWidth||740));
-    var chart = svg('svg', {viewBox:'0 0 '+width+' '+height, role:'img', 'aria-label':__ST_TEXT__('performance.chart_label'), preserveAspectRatio:'xMidYMid meet'});
+    var chart = svg('svg', {viewBox:'0 0 '+width+' '+height, role:'img', 'aria-label':tr(__ST_TEXT__('performance.chart_label')), preserveAspectRatio:'xMidYMid meet'});
     chart.style.minWidth='0';chart.style.width='100%';chart.style.height=height+'px';chart.style.display='block';
     var basic=document.documentElement.dataset.uiMode==='basic';
     var left=Math.min(100,width*.24),right=width-24,bottom=height-110,top=36;
@@ -84,8 +87,8 @@ window.STLinePerformance = (function() {
     valid.forEach(function(p, i) { if (Number.isFinite(p.recommendedBpm)) segment.push(x(i) + ',' + y(p.recommendedBpm)); else flush(); });
     flush();
     valid.forEach(function(p, i) {
-      var normal=svg('circle', {cx:x(i), cy:y(p.normalBpm), r:5, class:'vgraph-normal-dot'});normal.appendChild(svg('title',{},p.name+' · '+__ST_TEXT__('performance.normal')+': '+value(p.normalBpm)+' '+p.displayRateUnit));chart.appendChild(normal);
-      if (Number.isFinite(p.recommendedBpm)) {var recommended=svg('circle', {cx:x(i), cy:y(p.recommendedBpm), r:3, class:'vgraph-recommended-dot'});recommended.appendChild(svg('title',{},p.name+' · '+__ST_TEXT__('performance.recommended')+': '+value(p.recommendedBpm)+' '+p.displayRateUnit));chart.appendChild(recommended);}
+      var normal=svg('circle', {cx:x(i), cy:y(p.normalBpm), r:5, class:'vgraph-normal-dot'});normal.appendChild(svg('title',{},p.name+' · '+tr(__ST_TEXT__('performance.normal'))+': '+value(p.normalBpm)+' '+p.displayRateUnit));chart.appendChild(normal);
+      if (Number.isFinite(p.recommendedBpm)) {var recommended=svg('circle', {cx:x(i), cy:y(p.recommendedBpm), r:3, class:'vgraph-recommended-dot'});recommended.appendChild(svg('title',{},p.name+' · '+tr(__ST_TEXT__('performance.recommended'))+': '+value(p.recommendedBpm)+' '+p.displayRateUnit));chart.appendChild(recommended);}
       if(spacing>=45)chart.appendChild(svg('text',{x:x(i),y:y(p.normalBpm)+25,class:'vgraph-value vgraph-normal-value','text-anchor':'middle'},value(p.normalBpm)));
       if(Number.isFinite(p.recommendedBpm)&&spacing>=45)chart.appendChild(svg('text',{x:x(i),y:y(p.recommendedBpm)-15,class:'vgraph-value vgraph-recommended-value','text-anchor':'middle'},value(p.recommendedBpm)));
       var labelSize=Math.max(10,Math.min(15,spacing/11));
@@ -98,7 +101,7 @@ window.STLinePerformance = (function() {
         label.appendChild(svg('tspan',{x:labelX,dy:index===0?0:labelSize*1.13},line));
       });
       label.appendChild(svg('title',{},p.name));chart.appendChild(label);
-      if (p.isPacemaker) chart.appendChild(svg('text', {x:x(i), y:Math.max(height-24,bottom+54+Math.max(0,nameLines.length-1)*labelSize*1.13), class:'vgraph-reference', 'text-anchor':'middle'}, __ST_TEXT__('performance.reference_short')));
+      if (p.isPacemaker) chart.appendChild(svg('text', {x:x(i), y:Math.max(height-24,bottom+54+Math.max(0,nameLines.length-1)*labelSize*1.13), class:'vgraph-reference', 'text-anchor':'middle'}, tr(__ST_TEXT__('performance.reference_short'))));
     });
     target.appendChild(chart);
     // Fit the rendered glyphs, including translated labels and both end points.
@@ -136,6 +139,7 @@ window.STLinePerformance = (function() {
   }
   function render(result, equipment) {
     if (!document.getElementById('line-performance')) return;
+    lastInputs=[result,equipment];
     if(basicSectionMounted)result=null;
     const format=window.STProducts?.currentFormat?.();
     // A mixed-format run has no single native observed rate. Draw the design
@@ -150,16 +154,16 @@ window.STLinePerformance = (function() {
     const rateUnit='bpm';
     const pack=window.STProducts?.linePackSize?.(format);
     const {points,missingPack}=bottleProfile(equipment,result,analysis,format,pack);
-    document.getElementById('vgraph-context').textContent = __ST_TEXT__('performance.context') + (analysis.points.find(function(p) { return p.isPacemaker; })?.name || '—');
+    document.getElementById('vgraph-context').textContent = tr(__ST_TEXT__('performance.context')) + (analysis.points.find(function(p) { return p.isPacemaker; })?.name || '—');
     plot(document.getElementById('vgraph-plot'), points,rateUnit);
-    document.getElementById('vgraph-caveat').textContent = __ST_TEXT__('performance.recovery_method')+(missingPack?(document.documentElement.lang==='es'?' Define las botellas por caja para mostrar las velocidades de esos equipos.':' Set bottles per case to show rates for case-handling equipment.'):'');
+    document.getElementById('vgraph-caveat').textContent = tr(__ST_TEXT__('performance.recovery_method'))+(missingPack?(document.documentElement.lang==='es'?' Define las botellas por caja para mostrar las velocidades de esos equipos.':' Set bottles per case to show rates for case-handling equipment.'):'');
     var tbody = document.getElementById('performance-rows');
     tbody.textContent = '';
     var headings=tbody.closest('table')?.querySelectorAll('thead th');
     // Resource calls must use literal keys so Apps Script resolves them before
     // this module is sent to the browser; there is no client __ST_TEXT__ helper.
-    [[1,__ST_TEXT__('performance.normal_bpm')],[2,__ST_TEXT__('performance.maximum_bpm')],
-      [3,__ST_TEXT__('performance.recommended_bpm')],[7,__ST_TEXT__('performance.effective_bpm')]].forEach(function(pair){
+    [[1,tr(__ST_TEXT__('performance.normal_bpm'))],[2,tr(__ST_TEXT__('performance.maximum_bpm'))],
+      [3,tr(__ST_TEXT__('performance.recommended_bpm'))],[7,tr(__ST_TEXT__('performance.effective_bpm'))]].forEach(function(pair){
       if(!headings?.[pair[0]])return;
       var label=el('span',pair[1].replace(/\s*·\s*\/min\s*$/,''));
       headings[pair[0]].replaceChildren(label,document.createTextNode(' · '+rateUnit));
@@ -167,8 +171,8 @@ window.STLinePerformance = (function() {
     [2,4].forEach(function(index){if(headings?.[index])headings[index].hidden=nominalOnly;});
     points.forEach(function(point) {
       var row = el('tr');
-      row.title=point.recoveryBasis+' · '+__ST_TEXT__('equipment.recovery_time')+': '+value(point.recoveryTimeSeconds);
-      [point.name + (point.isPacemaker ? ' · ' + __ST_TEXT__('performance.reference_short') : ''),
+      row.title=tr(point.recoveryBasis)+' · '+tr(__ST_TEXT__('equipment.recovery_time'))+': '+value(point.recoveryTimeSeconds);
+      [point.name + (point.isPacemaker ? ' · ' + tr(__ST_TEXT__('performance.reference_short')) : ''),
         value(point.normalBpm), value(point.maximumBpm), value(point.recommendedBpm)+(point.recommendationExceedsMaximum?' †':''), value(point.speedHeadroomPercent) + (point.speedHeadroomPercent === null ? '' : '%'),
         value(point.availability === null ? null : point.availability * 100) + (point.availability === null ? '' : '%'),
         value(point.runtimeEfficiency === null ? null : point.runtimeEfficiency * 100) + (point.runtimeEfficiency === null ? '' : '%'),
@@ -176,9 +180,9 @@ window.STLinePerformance = (function() {
       tbody.appendChild(row);
     });
     document.getElementById('throughput-method').textContent =
-      __ST_TEXT__('performance.method') + ' ' + value(analysis.outputCount) + ' ' + units(analysis.unitOfFlow).count + ' ÷ ' +
+      tr(__ST_TEXT__('performance.method')) + ' ' + value(analysis.outputCount) + ' ' + tr(units(analysis.unitOfFlow).count) + ' ÷ ' +
       value(analysis.durationSeconds / 60, 3) + ' min' + (factor(analysis.unitOfFlow,pack)>1?' × '+factor(analysis.unitOfFlow,pack):'') + ' = ' + value(convert(analysis.outletBpm,factor(analysis.unitOfFlow,pack))) + ' bpm' + '. ' +
-      __ST_TEXT__('performance.equipment_note');
+      tr(__ST_TEXT__('performance.equipment_note'));
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
   return {bottleProfile,render:render,syncBasicSection:syncBasicSection};

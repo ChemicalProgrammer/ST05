@@ -1,6 +1,9 @@
 <script>
 window.STCaseGallery = (function() {
   var page=0, pageSize=24, lastKey='', grid=STPreferences.read('caseLayout')==='grid';
+  const tr=value=>window.STLanguage?.translate(value)??value;
+  let refreshLanguage;
+  window.addEventListener('st-language-change',()=>refreshLanguage?.());
   function paintCaseColors(row){
     const pair=STPreferences.separateCaseColors?.()&&STPreferences.savedCaseColors?.(row._caseSummary);
     row.toggleAttribute('data-case-colors',Boolean(pair));
@@ -77,14 +80,15 @@ window.STCaseGallery = (function() {
     var filter=document.getElementById('case-filter').value, sort=document.getElementById('case-sort').value;
     var key=query+'|'+filter+'|'+sort;
     if(key!==lastKey) { page=0;lastKey=key; }
-    syncToolbar(()=>render(cases,openCase,requestCaseClone,options));
+    refreshLanguage=()=>render(cases,openCase,requestCaseClone,options);
+    syncToolbar(refreshLanguage);
     var items=matchingCases(cases);
     items.sort(function(a,b){return sort==='name'?String(a.name).localeCompare(String(b.name)):new Date(b.updatedAt)-new Date(a.updatedAt);});
     page=Math.min(page,Math.max(0,Math.ceil(items.length/pageSize)-1));
     target.textContent=''; pagination.textContent=''; target.classList.toggle('grid',grid);
     var header=document.getElementById('breadcrumb-view');
     if(header&&!document.getElementById('application')?.classList.contains('case-open'))header.textContent=countLabel(cases);
-    var layout=document.getElementById('case-layout'); layout.innerHTML=STIcons.svg(grid?'list':'grid'); layout.setAttribute('aria-label',__ST_TEXT__('casegallery.switch_to')+(grid?'list':'grid')+__ST_TEXT__('casegallery.view'));layout.title=layout.getAttribute('aria-label');
+    var layout=document.getElementById('case-layout'); layout.innerHTML=STIcons.svg(grid?'list':'grid'); layout.setAttribute('aria-label',tr(grid?'Switch to list view':'Switch to grid view'));layout.title=layout.getAttribute('aria-label');
     layout.onclick=function(){
       function switchLayout(){grid=!grid;STPreferences.write('caseLayout',grid?'grid':'list');render(cases,openCase,requestCaseClone,options);}
       if(window.STMotion?.reflow)STMotion.reflow(target,'.case-row[data-motion-key]',switchLayout);
@@ -100,7 +104,7 @@ window.STCaseGallery = (function() {
       row.innerHTML='<div class="case-identity"><span class="case-glyph" aria-hidden="true">'+STIcons.svg('folder')+'</span><div><button class="case-name open-case" type="button"></button><span class="case-description"></span></div></div><div class="case-actions"><span class="badge"></span><time class="case-date"></time></div><div class="case-tools"></div>';
       var open=row.querySelector('.case-name');open.textContent=/^(?:PUBLIC_)?(?:DEMONSTRATION|DEMO)_ONLY$/.test(item.dataClassification||'')?item.name.replace(/public[ -]+(?=demo)/ig,''):item.name;open.id='case-title-'+index;row.setAttribute('aria-labelledby',open.id);
       var description=row.querySelector('.case-description');description.id='case-description-'+index;open.setAttribute('aria-describedby',description.id);
-      row.querySelector('.case-description').textContent=item.equipmentCount+__ST_TEXT__('casegallery.equipment_units')+(/^(?:PUBLIC_)?(?:DEMONSTRATION|DEMO)_ONLY$/.test(item.dataClassification||'')?__ST_TEXT__('casegallery.demo'):'');
+      row.querySelector('.case-description').textContent=item.equipmentCount+' '+(document.documentElement.lang==='es'?(Number(item.equipmentCount)===1?'equipo':'equipos'):(Number(item.equipmentCount)===1?'equipment unit':'equipment units'))+(/^(?:PUBLIC_)?(?:DEMONSTRATION|DEMO)_ONLY$/.test(item.dataClassification||'')?__ST_TEXT__('casegallery.demo'):'');
       var badge=row.querySelector('.badge');badge.classList.toggle('ready',Boolean(item.isSimulationReady));badge.innerHTML=STIcons.svg(item.isSimulationReady?'check':'edit')+(item.isSimulationReady?__ST_TEXT__('casegallery.ready'):__ST_TEXT__('casegallery.draft'));
       if(item.archived){
         badge.classList.remove('ready');
@@ -111,10 +115,10 @@ window.STCaseGallery = (function() {
       // Native stretched button covers the surface. The row handler also handles
       // direct/assistive activation without intercepting independent tools.
       row.onclick=function(event){if(event.defaultPrevented||event.target.closest('button,a,input,select,textarea,.case-tools'))return;open.click();};
-      var clone=document.createElement('button');clone.type='button';clone.className='clone-case ghost icon-button';clone.innerHTML=STIcons.svg('copy');clone.title=__ST_TEXT__('casegallery.clone');clone.setAttribute('aria-label',__ST_TEXT__('casegallery.clone')+' '+item.name);
+      var clone=document.createElement('button');clone.type='button';clone.className='clone-case ghost icon-button';clone.innerHTML=STIcons.svg('copy');clone.title=tr(__ST_TEXT__('casegallery.clone'));clone.setAttribute('aria-label',clone.title+' '+item.name);
       clone.onclick=function(){requestCaseClone(item.id,clone);};row.querySelector('.case-tools').appendChild(clone);
       if(options?.exportCase){
-        var download=document.createElement('button');download.type='button';download.className='export-gallery-case ghost icon-button';download.dataset.caseId=item.id;download.innerHTML=STIcons.svg('upload');download.title='Export complete case (JSON)';download.setAttribute('aria-label',download.title+' · '+item.name);download.disabled=!!options.exportCasePending?.(item.id);
+        var download=document.createElement('button');download.type='button';download.className='export-gallery-case ghost icon-button';download.dataset.caseId=item.id;download.innerHTML=STIcons.svg('upload');download.title=tr('Export complete case (JSON)');download.setAttribute('aria-label',download.title+' · '+item.name);download.disabled=!!options.exportCasePending?.(item.id);
         download.onclick=function(){options.exportCase(item.id,download);};row.querySelector('.case-tools').appendChild(download);
       }
       if(options?.archiveCase){
@@ -124,7 +128,7 @@ window.STCaseGallery = (function() {
         archive.onclick=function(){options.archiveCase(item.id,!archived,archive);};row.querySelector('.case-tools').appendChild(archive);
       }
       if(options?.deleteCase&&!item.archived){
-        var remove=document.createElement('button');remove.type='button';remove.className='delete-gallery-case ghost icon-button';remove.innerHTML=STIcons.svg('trash');remove.title=__ST_TEXT__('dialog.delete_case');remove.setAttribute('aria-label',remove.title+' '+item.name);
+        var remove=document.createElement('button');remove.type='button';remove.className='delete-gallery-case ghost icon-button';remove.innerHTML=STIcons.svg('trash');remove.title=tr(__ST_TEXT__('dialog.delete_case'));remove.setAttribute('aria-label',remove.title+' '+item.name);
         remove.onclick=function(){options.deleteCase(item.id,item.name,remove);};row.querySelector('.case-tools').appendChild(remove);
       }
       target.appendChild(row);
@@ -132,7 +136,7 @@ window.STCaseGallery = (function() {
     if(items.length>pageSize) {
       var prev=document.createElement('button');prev.className='ghost';prev.innerHTML=STIcons.svg('back')+__ST_TEXT__('casegallery.previous');prev.disabled=page===0;prev.onclick=function(){page--;render(cases,openCase,requestCaseClone,options);};
       var next=document.createElement('button');next.className='ghost';next.innerHTML=__ST_TEXT__('casegallery.next')+STIcons.svg('chevron');next.disabled=(page+1)*pageSize>=items.length;next.onclick=function(){page++;render(cases,openCase,requestCaseClone,options);};
-      pagination.append(prev,document.createTextNode(__ST_TEXT__('casegallery.page')+(page+1)+__ST_TEXT__('casegallery.of')+Math.ceil(items.length/pageSize)),next);
+      pagination.append(prev,document.createTextNode(tr(__ST_TEXT__('casegallery.page'))+(page+1)+tr(__ST_TEXT__('casegallery.of'))+Math.ceil(items.length/pageSize)),next);
     }
   }
   return {render:render,countLabel:countLabel};

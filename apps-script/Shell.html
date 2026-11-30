@@ -6,6 +6,9 @@ window.STShell = function(state,actions) {
   var simulationToolbar=document.getElementById('simulation-toolbar');
   var caseTitle=document.getElementById('breadcrumb-case'), titleInput=document.getElementById('header-case-name');
   var editingCase=null;
+  window.addEventListener('st-language-change',()=>{
+    if(!state.activeCase)caseTitle.textContent=window.STLanguage.translate(__ST_TEXT__('shell.workspace'));
+  });
   function finishTitle(commit,restoreFocus){
     if(!editingCase)return;
     var owner=editingCase,name=titleInput.value.trim();
@@ -57,7 +60,7 @@ window.STShell = function(state,actions) {
     document.getElementById('home-cases').setAttribute('aria-current',view==='cases'?'page':'false');
     document.querySelectorAll('.sidebar [data-view]').forEach(function(button){button.classList.toggle('hidden',button.dataset.view==='realdata'&&!STPreferences.caseOptions().showRealData);button.disabled=!active;button.setAttribute('aria-current',button.dataset.view===view?'page':'false');button.title=active?button.getAttribute('aria-label'):__ST_TEXT__('shell.open_a_case_first');});
     if(editingCase&&editingCase!==state.activeCase)finishTitle(false,false);
-    caseTitle.textContent=active?state.activeCase.name:__ST_TEXT__('shell.workspace');
+    caseTitle.textContent=active?state.activeCase.name:window.STLanguage.translate(__ST_TEXT__('shell.workspace'));
     caseTitle.disabled=!active;
     caseTitle.title=active?__ST_TEXT__('view.case_name'):'';
     document.getElementById('breadcrumb-view').textContent={cases:window.STCaseGallery?.countLabel(state.bootstrap?.cases||[])||'0 '+(document.documentElement.lang==='es'?'casos':'cases'),editor:__ST_TEXT__('shell.line_setup'),simulation:__ST_TEXT__('shell.simulation'),simulation2d:'Simulation 2D',products:'Formats',results:__ST_TEXT__('shell.results'),realdata:'Real data',whatif:__ST_TEXT__('shell.what_if'),comparison:__ST_TEXT__('client.compare_simulations')}[view];

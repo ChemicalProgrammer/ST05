@@ -228,6 +228,12 @@ html[data-ui-mode=basic] .scenario-tier-grid > .analysis-recommendation:has(.ana
 :root { --table-row-hover:color-mix(in srgb,var(--secondary) 10%,var(--surface)); }
 tbody tr:is(:hover,:focus-within) > :is(th,td) { background:var(--table-row-hover); }
 .scenario-preview-status,.scenario-preview-status[data-state] { background:transparent; border:0; border-radius:0; padding:0; margin:var(--space-2) 0; color:var(--muted); font-weight:var(--weight-regular); }
+/* Keep supporting notes out of the card summary. The results dialog and
+   progress detail use their own presentation of the same evidence. */
+.analysis-recommendation > .scenario-result-notice,
+.analysis-recommendation > .scenario-result-box > .scenario-metrics > :is(details, .scenario-baseline-note, .chart-note) {
+  display:none;
+}
 .scenario-result-box:has(.scenario-metrics:empty) { display:none; }
 .comparison-highlights { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); padding:var(--space-3); }
 .comparison-kpi { min-width:0; padding:var(--space-3); border:1px solid var(--line); border-radius:var(--radius-md); background:var(--surface); }

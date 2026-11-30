@@ -132,14 +132,12 @@ window.STLinePerformance = (function() {
       const multiplier=factor(native,pack);
       if(multiplier===null&&/^cases?$/i.test(native))missingPack=true;
       const observedUnit=result?.equipmentMetrics?.[point.id]?.unitOfFlow||native;
-      return {...point,normalBpm:convert(point.normalBpm,multiplier),maximumBpm:convert(point.maximumBpm,multiplier),
+      return {...point,nativeRecommendedPerMinute:point.recommendedBpm,normalBpm:convert(point.normalBpm,multiplier),maximumBpm:convert(point.maximumBpm,multiplier),
         recommendedBpm:convert(point.recommendedBpm,multiplier),observedBpm:convert(point.observedBpm,factor(observedUnit,pack)),displayRateUnit:rateUnit};
     });
     return {points,missingPack};
   }
-  function render(result, equipment) {
-    if (!document.getElementById('line-performance')) return;
-    lastInputs=[result,equipment];
+  function designProfile(result,equipment){
     if(basicSectionMounted)result=null;
     const format=window.STProducts?.currentFormat?.();
     // A mixed-format run has no single native observed rate. Draw the design
@@ -151,9 +149,17 @@ window.STLinePerformance = (function() {
     var nominalOnly=basicSectionMounted||document.documentElement.dataset.uiMode==='basic';
     if(nominalOnly)equipment=window.SimulatorEngine.projectMachineDesign?.(equipment,{machineMaximumSpeedEnabled:false})||equipment;
     var analysis = window.SimulatorEngine.analyzeLinePerformance(equipment, result);
-    const rateUnit='bpm';
     const pack=window.STProducts?.linePackSize?.(format);
     const {points,missingPack}=bottleProfile(equipment,result,analysis,format,pack);
+    return {analysis,points,missingPack,pack,result,nominalOnly};
+  }
+  function render(result, equipment) {
+    if (!document.getElementById('line-performance')) return;
+    lastInputs=[result,equipment];
+    const profile=designProfile(result,equipment);
+    const {analysis,points,missingPack,pack,nominalOnly}=profile;
+    result=profile.result;
+    const rateUnit='bpm';
     document.getElementById('vgraph-context').textContent = tr(__ST_TEXT__('performance.context')) + (analysis.points.find(function(p) { return p.isPacemaker; })?.name || '—');
     plot(document.getElementById('vgraph-plot'), points,rateUnit);
     document.getElementById('vgraph-caveat').textContent = tr(__ST_TEXT__('performance.recovery_method'))+(missingPack?(document.documentElement.lang==='es'?' Define las botellas por caja para mostrar las velocidades de esos equipos.':' Set bottles per case to show rates for case-handling equipment.'):'');
@@ -185,6 +191,6 @@ window.STLinePerformance = (function() {
       tr(__ST_TEXT__('performance.equipment_note'));
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
-  return {bottleProfile,render:render,syncBasicSection:syncBasicSection};
+  return {designProfile,bottleProfile,render:render,syncBasicSection:syncBasicSection};
 })();
 </script>

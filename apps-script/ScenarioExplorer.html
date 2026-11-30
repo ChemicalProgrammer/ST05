@@ -1335,8 +1335,37 @@ window.STScenarioExplorer=(function(){
             const changes=factors.filter(c=>c.equipmentId===site).map(c=>c.analysisOnly?{...c,after:c.before+(c.after-c.before)*levelScale}:c);
             return {packageId:changes[0].packageId,label:source.equipment.find(e=>e.id===site)?.name||site,changes};
           });
-          studies=machinePackages.length?[{site:sites.join(' + '),design:STScenarioSearch.packageDesign(machinePackages)}]:[];
-          let remaining=limits.maxCandidates-(2**machinePackages.length-1);
+          // The chart displays bottle equivalents. Change the machine setting in its native units.
+          const points=window.STLinePerformance.designProfile(source.results,source.equipment).points;
+          const graphStudies=[];
+          for(const pack of machinePackages){
+            const speed=pack.changes.find(c=>c.analysisOnly&&c.path==='nominalRatePerSecond');
+            if(!speed||!recommendations.some(r=>r.equipmentId===speed.equipmentId&&r.path===speed.path))continue;
+            const point=points.find(p=>p.id===speed.equipmentId);
+            const target=point?.nativeRecommendedPerMinute/60;
+            if(!Number.isFinite(point?.recommendedBpm)||!Number.isFinite(target)||target<=speed.before||
+              target>STScenarios.fields[speed.path][1])continue;
+            if(pack.changes.length===1&&Math.abs(target-speed.after)<1e-10)continue;
+            const machine=source.equipment.find(e=>e.id===speed.equipmentId);
+            const change={...speed,after:target,packagePaths:[speed.path],
+              replacementMaximumBpm:Math.max(point.nativeRecommendedPerMinute,machine?.processData?.equipment?.maximumSpeedBpm||0),
+              justification:'Hypothetical replacement at the V-Graph recovery speed. Supplier capability requires review.'};
+            graphStudies.push({site:speed.equipmentId,design:STScenarioSearch.packageDesign([{
+              packageId:pack.packageId,label:pack.label+' · V-Graph',changes:[change]}])});
+          }
+          studies=graphStudies.slice(0,limits.maxCandidates);
+          let remaining=limits.maxCandidates-studies.length;
+          // Keep a complete factorial design within the remaining trial budget.
+          const joint=machinePackages.slice(0,Math.floor(Math.log2(remaining+1)));
+          if(joint.length){
+            studies.push({site:joint.map(p=>p.changes[0].equipmentId).join(' + '),design:STScenarioSearch.packageDesign(joint)});
+            remaining-=2**joint.length-1;
+          }
+          for(const pack of machinePackages.slice(joint.length)){
+            if(!remaining)break;
+            studies.push({site:pack.changes[0].equipmentId,design:STScenarioSearch.packageDesign([pack])});
+            remaining--;
+          }
           for(const pack of machinePackages){
             // Decompose only hypothetical specifications. A documented machine
             // remains an indivisible intervention in every experiment.

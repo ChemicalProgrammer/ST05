@@ -260,8 +260,11 @@ test('catalog uses product names and preserves internal IDs, format selection an
  assert(equipment.slice(0,3).every(row=>row[3]===''&&row[4]===''));
  assert.equal(catalog[2][2],'Volume');
  assert(calls.some(call=>call[0]==='requireValueInList'&&call[1].join(',')==='Product,Format'));
- assert.equal(calls.filter(call=>call[0]==='setBorder').length,22);
- assert(calls.some(call=>call[0]==='setHorizontalAlignment'&&String(call[1])==='7,1,1,34'&&call[2]==='center'));
+ equipment[5].forEach((label,i)=>{
+   if(!label)return;
+   for(const row of [6,7])assert(calls.some(([method,range])=>method==='setBorder'&&range[0]===row&&range[1]===i+1),label+' divider at row '+row);
+ });
+ assert(calls.some(call=>call[0]==='setHorizontalAlignment'&&String(call[1])===String([7,1,1,equipment[6].length])&&call[2]==='center'));
  assert.deepEqual(catalog.slice(3).map(row=>row.slice(0,2)),[
    ['Product','Drink'],['Format','Six pack'],['Format','Twelve pack']
  ]);

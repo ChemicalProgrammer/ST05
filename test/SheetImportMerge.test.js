@@ -12,7 +12,7 @@ test('catalog workbook imports only B metadata and never E1:E3 placeholders',()=
  data.metadata={site:'Plant',packagingLine:'Line 1',formatName:'obsolete',containerSize:'500 mL',
    bottlesPerCase:12,dateOfAnalysis:'2026-11-24',by:'Technician'};
  data.materialCatalog={catalog:{version:3,products:[],formats:[]},errors:[]};
- assert.deepEqual(merge.metadataFieldsFor(data).map(item=>item.field[0]),
+ assert.deepEqual(Array.from(merge.metadataFieldsFor(data),item=>item.field[0]),
    ['site','packagingLine','dateOfAnalysis','by']);
  const plan=merge.create(data,[],{});
  assert(!('formatName' in plan.metadata));assert(!('containerSize' in plan.metadata));assert(!('bottlesPerCase' in plan.metadata));

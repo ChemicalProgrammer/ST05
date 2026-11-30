@@ -12,8 +12,9 @@ window.STCaseReport=(()=>{
     function color(v,fallback){return /^#[0-9a-f]{3,8}$/i.test(v||'')?v:fallback;}
     const primary=color(styles.getPropertyValue('--accent').trim(),'#0088a5'),secondary=color(styles.getPropertyValue('--secondary').trim(),'#507786');
     const normal=color(meta.vgraphColors?.current,primary),recommended=color(meta.vgraphColors?.recommended,secondary);
-    const simulations=record.simulations?.length?record.simulations:[{name:record.name,equipment:record.equipment}];
-    const sections=simulations.map((sim,index)=>{
+    const sim=record.simulations?.find(item=>item.id===record.activeSimulationId);
+    if(!sim)throw Error(t('Select a simulation before exporting the report.','Selecciona una simulación antes de exportar el informe.'));
+    function simulationSection(){
       const eq=sim.equipment??record.equipment??[],run=sim.dynamicConfig||{},r=sim.results;
       const catalog=SimulatorEngine.resolvePackingFormats(SimulatorEngine.normalizeFormatCatalog(meta,eq),eq);
       const format=catalog.find(f=>f.id===(run.initialFormatId||run.initialProductId));
@@ -24,7 +25,7 @@ window.STCaseReport=(()=>{
       const evidence=r?.products?null:r;
       const analysis=SimulatorEngine.analyzeLinePerformance(line,evidence);
       const {points,missingPack}=STLinePerformance.bottleProfile(line,evidence,analysis,format,pack);
-      let html='<section class="simulation"><h2>'+esc(t('Simulation','Simulación')+' '+(index+1)+' · '+(sim.name||sim.id||'—'))+'</h2>';
+      let html='<section class="simulation"><h2>'+esc(t('Simulation','Simulación')+' · '+(sim.name||sim.id||'—'))+'</h2>';
       if(format)html+='<p>'+esc(t('Format','Formato')+' · '+format.name)+'</p>';
       html+='<h3>'+t('Equipment and conveyors','Equipos y transportadores')+'</h3>';
       if(eq.length)html+=table(['#',t('Name','Nombre'),t('Type','Tipo'),t('Native speed / min','Velocidad nativa / min'),t('Output unit','Unidad de salida')],line.map((e,i)=>[i+1,e.name,e.type,fmt(Number.isFinite(e.nominalRatePerSecond)?60*e.nominalRatePerSecond:null),e.processData?.flowUnits?.output||e.unitOfFlow]));
@@ -92,8 +93,8 @@ window.STCaseReport=(()=>{
       const config=fields(run,'',[]);
       if(config.length)html+='<h4>'+t('Simulation settings','Configuración de simulación')+'</h4>'+table([t('Parameter','Parámetro'),t('Value','Valor')],config);
       return html+'</section>';
-    });
-    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}header{border-top:5px solid '+primary+';padding-top:10px}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header>'+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+sections.join('')+'</html>';
+    }
+    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+esc(sim.name||sim.id)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}header{border-top:5px solid '+primary+';padding-top:10px}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header>'+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+simulationSection()+'</html>';
   }
   function print(win,record){
     win.document.open();win.document.write(build(record));win.document.close();

@@ -6,7 +6,7 @@ window.STCaseReport=(()=>{
   }
   function build(record){
     const es=document.documentElement.lang==='es',lang=es?'es':'en',t=(en,sp)=>es?sp:en;
-    const fmt=n=>Number.isFinite(n)?n.toLocaleString(lang,{maximumFractionDigits:3}):'—';
+    const fmt=n=>Number.isFinite(n)?n.toLocaleString(lang,{maximumFractionDigits:2}):'—';
     const title=t('Case report','Informe del caso'),meta=record.metadata||{};
     const styles=getComputedStyle(document.documentElement);
     function color(v,fallback){return /^#[0-9a-f]{3,8}$/i.test(v||'')?v:fallback;}
@@ -27,10 +27,21 @@ window.STCaseReport=(()=>{
       const {points,missingPack}=STLinePerformance.bottleProfile(line,evidence,analysis,format,pack);
       let html='<section class="simulation"><h2>'+esc(t('Simulation','Simulación')+' · '+(sim.name||sim.id||'—'))+'</h2>';
       if(format)html+='<p>'+esc(t('Format','Formato')+' · '+format.name)+'</p>';
+      if(r?.summary){
+        const v=STMinimalMode.resultValues(r),theory=STBasicMode.theoreticalEfficiency(eq);
+        const count=r.batch?.rounds??r.replicationStatus?.rounds??r.rounds??1;
+        html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+esc(fmt(r.durationSeconds/60))+' min · '+esc(count)+' '+(count===1?t('round','ronda'):t('rounds · average','rondas · promedio'))+'</p><div class="kpis">';
+        for(const [label,n,unit] of [[t('Theoretical equipment efficiency','Eficiencia teórica de equipos'),theory,'%'],[t('Simulated efficiency','Eficiencia simulada'),v.oee,'%'],[t('Throughput','Ritmo de producción'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count]]){
+          html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(unit)+'</strong></div>';
+        }
+        html+='</div>';
+      }
       html+='<h3>'+t('Equipment and conveyors','Equipos y transportadores')+'</h3>';
-      if(eq.length)html+=table(['#',t('Name','Nombre'),t('Type','Tipo'),t('Native speed / min','Velocidad nativa / min'),t('Output unit','Unidad de salida')],line.map((e,i)=>[i+1,e.name,e.type,fmt(Number.isFinite(e.nominalRatePerSecond)?60*e.nominalRatePerSecond:null),e.processData?.flowUnits?.output||e.unitOfFlow]));
+      if(eq.length)html+=table(['#',t('Name','Nombre'),t('Speed','Velocidad')],line.map((e,i)=>{
+        const unit=STFlowUnits.labels(e.processData?.flowUnits?.output||e.unitOfFlow).rate;
+        return [i+1,e.name,Number.isFinite(e.nominalRatePerSecond)?fmt(60*e.nominalRatePerSecond)+' '+unit:'—'];
+      }));
       else html+='<p>'+t('No equipment configured.','Sin equipos configurados.')+'</p>';
-      if(catalog.length)html+='<h3>'+t('Packing formats','Formatos de empaque')+'</h3>'+table([t('Format','Formato'),t('Product','Producto'),t('Bottles per case','Botellas por caja')],catalog.map(f=>[f.name,f.productName,f.bottlesPerCase]));
       if(points.length){
         html+='<h3>V-Graph · bpm</h3><p class="legend"><b>● '+t('Normal','Normal')+'</b>　<i>◆ '+t('Recommended','Recomendada')+'</i></p>';
         const max=Math.max(1,...points.flatMap(p=>[p.normalBpm||0,p.recommendedBpm||0]));
@@ -44,57 +55,59 @@ window.STCaseReport=(()=>{
               drawing+='<circle cx="'+x(i)+'" cy="'+y(v)+'" r="'+(key==='normalBpm'?4:2.5)+'" fill="'+ink+'"/>';prev=[x(i),y(v)];
             }else prev=null;});
           }
-          group.forEach((p,i)=>drawing+='<text text-anchor="middle" x="'+x(i)+'" y="150">'+(start+i+1)+'</text>');
+          group.forEach((p,i)=>drawing+='<text text-anchor="middle" x="'+x(i)+'" y="150">'+(eq.findIndex(item=>item.id===p.id)+1)+'</text>');
           html+='<svg viewBox="0 0 720 160" role="img" aria-label="V-Graph">'+drawing+'</svg>';
         }
-        html+=table(['#',t('Machine','Máquina'),t('Normal · bpm','Normal · bpm'),t('Recommended · bpm','Recomendada · bpm'),t('Maximum · bpm','Máxima · bpm')],points.map((p,i)=>[i+1,p.name,fmt(p.normalBpm),fmt(p.recommendedBpm),fmt(p.maximumBpm)]));
         if(missingPack)html+='<p>'+t('Set bottles per case to convert case rates.','Define las botellas por caja para convertir las velocidades de cajas.')+'</p>';
       }
       if(r?.summary){
-        html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3>';
-        const stats=r.batch?.statistics||{},summary=r.summary;
-        html+=table(['OEE (%)',t('Output','Producción')+' ('+(r.unitOfFlow||record.unitOfFlow||'—')+')',t('Duration (min)','Duración (min)'),t('Rounds','Rondas'),t('Seed','Semilla')],[[fmt(stats.lineOeePercent?.mean??summary.lineOeePercent),fmt(stats.outputCount?.mean??summary.outputCount),fmt(r.durationSeconds/60),r.batch?.rounds??1,r.seed]]);
-        if(r.durationSeconds>0)html+='<p>'+t('Throughput','Producción por minuto')+' · '+esc(fmt(stats.throughputPerMinute?.mean??(stats.outputCount?.mean??summary.outputCount)*60/r.durationSeconds))+' '+esc(window.STFlowUnits.labels(r.unitOfFlow||record.unitOfFlow).rate)+'</p>';
-        const resultRows=Object.entries(summary).filter(([,v])=>typeof v==='number'||typeof v==='string');
-        if(resultRows.length)html+=table([t('Result metric','Indicador de resultado'),t('Value','Valor')],resultRows.map(([k,v])=>[k,typeof v==='number'?fmt(v):v]));
-        const zones=Object.values(r.accumulationZoneMetrics||{}).filter(z=>z.observer);
-        if(zones.length)html+='<h4>'+t('Simulation observations','Observaciones de simulación')+'</h4>'+table([t('Conveyor','Transportador'),t('Back-up stops','Paros por bloqueo'),t('Empty feed episodes','Episodios sin alimentación'),t('Full episodes','Episodios de acumulación completa')],zones.map(z=>[eq.find(e=>e.id===z.ownerEquipmentId)?.name||z.id,z.observer.backupStop?.count,z.observer.emptyFeed?.count,z.observer.full?.count]));
-        const metrics=Object.entries(r.equipmentMetrics||{});
-        if(metrics.length)html+=table([t('Equipment','Equipo'),t('Output','Producción'),t('Starved (min)','Sin alimentación (min)'),t('Blocked (min)','Bloqueado (min)'),t('Failure (min)','Falla (min)')],metrics.map(([id,m])=>[eq.find(e=>e.id===id)?.name||id,fmt(m.outputCount),fmt(m.starvedSeconds/60),fmt(m.blockedSeconds/60),fmt(m.failureSeconds/60)]));
+        const data=STSettings.conveyorObservationExport(sim,record);
+        html+='<h3>'+t('Simulation observations','Observaciones de la simulación')+'</h3>';
+        const totals=new Map();
+        for(const round of data.rounds)for(const zone of round.conveyors){
+          const id=zone.equipmentId||zone.zoneId;
+          if(!totals.has(id))totals.set(id,{name:zone.name||id,counts:[null,null,null]});
+          const counts=totals.get(id).counts;
+          ['backupStop','emptyFeed','full'].forEach((key,i)=>{
+            const n=zone.observation[key]?.count;
+            if(Number.isFinite(n))counts[i]=(counts[i]??0)+n;
+          });
+        }
+        if(totals.size){
+          html+='<p>'+t('Episodes recorded across the available rounds','Episodios registrados en las rondas disponibles')+'</p>'+table([t('Conveyor','Transportador'),t('Back-up stops','Paros por bloqueo'),t('Empty feed','Sin alimentación'),t('Conveyor full','Transportador lleno')],[...totals.values()].map(z=>[z.name,...z.counts.map(fmt)]));
+        }
+        const recs=data.controlDiagnosis?.recommendations||[];
+        if(recs.length){
+          html+='<h4>'+t('What to review','Qué revisar')+'</h4><ul>';
+          for(const rec of recs){
+            const name=eq.find(e=>e.id===rec.equipmentId)?.name||rec.name||rec.equipmentId;
+            const signal=rec.evidence?.find(v=>Number.isFinite(v.value));
+            const why=signal?' · '+(es?signal.es:signal.en)+' '+fmt(signal.value)+' '+(es&&signal.unit==='episodes'?'episodios':signal.unit):'';
+            html+='<li><b>'+esc(name)+'</b> · '+esc((es?rec.es:rec.en)+why)+'</li>';
+          }
+          html+='</ul>';
+        }else html+='<p>'+(totals.size?t('No adjustment recommended by the observer.','El observador no recomendó ajustes.'):t('No observer findings available.','No hay hallazgos disponibles del observador.'))+'</p>';
       }
       const evaluations=sim.whatIf?.evaluations||[];
       if(evaluations.length){
-        html+='<h3>'+t('CAPEX scenarios','Escenarios CAPEX')+'</h3>';
-        for(const entry of evaluations){
-          const outcome=entry.candidate?entry:(entry.lastResult||entry);
-          const candidate=outcome.candidate||outcome.observedScenario?.candidate;
-          const baseline=outcome.candidate?outcome.baseline:(outcome.observedScenario?.baseline||outcome.baseline);
-          html+='<h4>'+esc(entry.tier||entry.searchScope||entry.name||'CAPEX')+'</h4>'+table([t('Saved status','Estado guardado'),t('Baseline OEE (%)','OEE base (%)'),t('Candidate OEE (%)','OEE candidato (%)')],[[entry.status,fmt(baseline?.oee),fmt(candidate?.oee)]]);
-          if(sim.results?.inputSignature&&entry.sourceSignature&&window.STScenarios?.signature&&entry.sourceSignature!==STScenarios.signature(sim))html+='<p>'+t('Inputs changed since this evaluation.','Los datos de entrada cambiaron desde esta evaluación.')+'</p>';
-          if(outcome.evaluatedChanges?.length)html+=table([t('Equipment','Equipo'),t('Parameter','Parámetro'),t('Current','Actual'),t('Proposed','Propuesto')],outcome.evaluatedChanges.map(c=>[eq.find(e=>e.id===c.equipmentId)?.name||c.equipmentId,c.label||c.path,c.before,c.after]));
-        }
+        const rows=evaluations.map(entry=>{
+          const e=entry.candidate?entry:entry.lastResult||entry;
+          const pair=[e.originalVerification,e.independentCheck,e,e.observedScenario].find(p=>p?.candidate&&p?.baseline);
+          const gain=pair?.candidate?.oee-pair?.baseline?.oee;
+          const stale=entry.sourceSignature&&window.STScenarios?.signature&&entry.sourceSignature!==STScenarios.signature(sim);
+          const confirmed=e.originalVerificationRequired?e.originalVerification?.passed:e.independentCheck?.passed;
+          const status=stale?t('Inputs changed','Datos modificados'):confirmed?t('Confirmed','Confirmado'):pair?t('Pending validation','Pendiente de validación'):t('No confirmed gain','Sin mejora confirmada');
+          const tier=entry.tier||entry.searchScope;
+          const label={ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')}[tier]||entry.name||tier;
+          return [label,Number.isFinite(pair?.candidate?.oee)?fmt(pair.candidate.oee)+' %':'—',Number.isFinite(gain)?(gain>0?'+':'')+fmt(gain)+' pp':'—',status];
+        });
+        html+='<h3>'+t('CAPEX scenarios','Escenarios CAPEX')+'</h3>'+table([t('Scenario','Escenario'),'OEE',t('Change vs. base','Cambio vs. base'),t('Status','Estado')],rows);
       }
-      // Preserve detailed installation settings and run parameters without flattening cases together.
-      function fields(obj,path,rows){
-        for(const [key,v] of Object.entries(obj||{})){
-          const label=path?path+' › '+key:key;
-          if(v&&typeof v==='object')fields(v,label,rows);else if(v!=null&&v!=='')rows.push([label,v]);
-        }
-        return rows;
-      }
-      if(sim.simulation2d?.summary){
-        const rows=fields(sim.simulation2d.summary,'',[]);
-        if(rows.length)html+='<h3>'+t('2D simulation results','Resultados de simulación 2D')+'</h3>'+table([t('Metric','Indicador'),t('Value','Valor')],rows);
-      }
-      for(const e of eq){
-        const rows=fields({processData:e.processData,noiseProfile:e.noiseProfile,characteristics:e.characteristics},'',[]);
-        if(rows.length)html+='<h4>'+esc(e.name)+' · '+t('Parameters','Parámetros')+'</h4>'+table([t('Parameter','Parámetro'),t('Value','Valor')],rows);
-      }
-      const config=fields(run,'',[]);
-      if(config.length)html+='<h4>'+t('Simulation settings','Configuración de simulación')+'</h4>'+table([t('Parameter','Parámetro'),t('Value','Valor')],config);
+      const spatial=sim.simulation2d?.summary;
+      if(spatial?.durationSeconds>0)html+='<h3>'+t('2D simulation','Simulación 2D')+'</h3><p>'+fmt(spatial.durationSeconds/60)+' min'+(Number.isFinite(spatial.materialBalance?.outputBottles)?' · '+fmt(spatial.materialBalance.outputBottles)+' '+t('bottles produced','botellas producidas'):'')+'</p>';
       return html+'</section>';
     }
-    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+esc(sim.name||sim.id)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}header{border-top:5px solid '+primary+';padding-top:10px}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header>'+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+simulationSection()+'</html>';
+    return '<!doctype html><html lang="'+lang+'"><meta charset="utf-8"><title>'+esc(record.name)+' · '+esc(sim.name||sim.id)+' · '+title+'</title><style>@page{size:A4;margin:15mm}*{box-sizing:border-box}body{font:10pt/1.45 Arial,sans-serif;color:#203140;margin:0}.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;break-inside:avoid}.kpis div{background:#f3f6f7;border-top:2px solid '+primary+';padding:8px}.kpis span,.kpis strong{display:block}.kpis strong{font-size:14pt}li{margin-bottom:5px;break-inside:avoid}header{border-top:5px solid '+primary+';padding-top:10px}h1,h3{color:'+primary+'}h1{font-size:26pt;margin:4px 0}h2,h4{color:'+secondary+'}h2{border-bottom:2px solid '+primary+'}h2,h3,h4{break-after:avoid}section+section{break-before:page}table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:9pt}th,td{text-align:left;border-bottom:1px solid #d2dce0;padding:5px;overflow-wrap:anywhere}th{background:#edf2f4}thead{display:table-header-group}tr,svg{break-inside:avoid}svg{width:100%;display:block}.legend b{color:'+normal+'}.legend i{color:'+recommended+'}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style><header>'+title+'<h1>'+esc(record.name)+'</h1>'+esc(new Date().toLocaleDateString(lang))+'</header>'+simulationSection()+'</html>';
   }
   function print(win,record){
     win.document.open();win.document.write(build(record));win.document.close();

@@ -49,14 +49,14 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     var stopResponseRows=equipment.map(function(unit){return [unit.type==='CONVEYOR'?unit.processData?.accumulation?.upstreamStopResponseSeconds??'':''];});
     var review=parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{stopResponseRows:stopResponseRows,stopResponseColumn:policy.dischargeVelocity?'AJ':'AF',mode:mode,nominalOnlyColumn:!policy.maximum,nominalSpeedRows:policy.maximum?equipment.map(function(unit){return [unit.nominalRatePerSecond*60];}):null,start:8,inlineStops:true,stopRows:stopRows,metadataCells:compactEquipmentMetadataCells_(),allowEmpty:true});
     if (!review.canImport) throw createSimulatorError_('INVALID_SHEET_EXPORT','Some values cannot be represented in the import format.',review.errors.map(function(issue){return issue.cell+': '+issue.message;}));
-    stage='OPEN_EXPORTS_FOLDER';
-    var folder=getWorkspaceFolders_().exports;
+    stage='OPEN_WORKSPACE_FOLDER';
+    var folder=getWorkspaceFolders_().root;
     var name=blankTemplate?'Equipment Template':String(request.caseName||'Case').trim().slice(0,120)+' · '+String(request.simulationName||'Simulation').trim().slice(0,80)+' · Equipment';
     var primary=sheetExportColor_(request.theme?.primary,'#5485a4');
     var width=policy.dischargeVelocity?36:32,slots=Math.min(1000,Math.max(100,equipment.length+50));
     stage='CREATE_SPREADSHEET';
     book=SpreadsheetApp.create(name,slots+7,width);
-    stage='MOVE_TO_EXPORTS';
+    stage='MOVE_TO_WORKSPACE';
     file=DriveApp.getFileById(book.getId());
     file.moveTo(folder);
     stage='WRITE_VALUES';

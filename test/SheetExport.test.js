@@ -25,7 +25,7 @@ function runtime() {
   for(const name of ['TextResources.gs','ApiResponse.gs','CaseService.gs','ScenarioEngine.gs','SheetImportService.gs','SheetExportService.gs','Main.gs'])vm.runInContext(fs.readFileSync('apps-script/'+name,'utf8'),c);
   c.requireCurrentUser_=()=>({email:'owner@test'});
   c.getOwnedCaseFile_=(id,user,metadataOnly)=>{assert.equal(id,'mine');assert.equal(user.email,'owner@test');assert.equal(metadataOnly,true);calls.push(['owned']);return {};};
-  c.getWorkspaceFolders_=()=>({exports:'export-folder'});
+  c.getWorkspaceFolders_=()=>({root:'workspace-root'});
   return {c,calls,writes,sheet};
 }
 function fixture(c) {
@@ -122,7 +122,7 @@ test('authenticated export creates one new themed Sheet in Exports with batched 
   const {c,calls,writes}=runtime(),request=fixture(c);request.equipment[0].name='=HYPERLINK("https://example.test")';request.metadata.site='=1+1';
   const response=c.exportEquipmentSheet(request);assert.equal(response.ok,true,JSON.stringify(response));
   assert.equal(response.data.equipmentCount,3);assert.equal(response.data.url,'https://docs.google.com/spreadsheets/d/new-sheet-id/edit');
-  assert.equal(calls[0][0],'owned');assert.deepEqual(calls.find(call=>call[0]==='move'),['move','export-folder']);
+  assert.equal(calls[0][0],'owned');assert.deepEqual(calls.find(call=>call[0]==='move'),['move','workspace-root']);
   assert.equal(writes.length,3);const {coordinates,values}=writes[0];assert.deepEqual(coordinates,[1,1,107,36]);
   assert.deepEqual(calls.filter(call=>call[0]==='insertSheet'),[['insertSheet','Products & Formats',1],['insertSheet','Real Data',2]]);
   const actuals=writes[2].values;assert.equal(actuals[0][9],'st-real-inputs-v5');assert.match(actuals[15][0],/Equipment.*MATCH/);assert.equal(actuals[15][9],values[7][29]);assert.equal(actuals[16][9],values[9][29]);assert.match(actuals[15][5],/E16\/\(D16\+E16\)/);
@@ -316,7 +316,7 @@ test('catalog and workspace errors identify the export stage before any spreadsh
  unavailable.c.getWorkspaceFolders_=()=>{throw Error('Exports folder is unavailable');};
  const workspaceFailure=unavailable.c.exportEquipmentSheet(fixture(unavailable.c));
  assert.equal(workspaceFailure.error.code,'SHEET_EXPORT_FAILED');
- assert(workspaceFailure.error.details.includes('Stage: OPEN_EXPORTS_FOLDER'));
+ assert(workspaceFailure.error.details.includes('Stage: OPEN_WORKSPACE_FOLDER'));
  assert(workspaceFailure.error.details.includes('Service: Exports folder is unavailable'));
  assert(!unavailable.calls.some(call=>call[0]==='create'));
 });

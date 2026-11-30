@@ -14,22 +14,30 @@ function getWorkspaceFolders_() {
   var settings = getUserSettings_();
   if (ST_WORKSPACE_FOLDERS_ && ST_WORKSPACE_FOLDERS_.id === settings.workspaceRootFolderId) return ST_WORKSPACE_FOLDERS_.folders;
   var root = verifyWorkspaceRoot_(settings.workspaceRootFolderId);
-  var folders = {root:root}, children = {};
-  // Saving a case needs only Cases; resolve other folders when actually used.
-  ['cases','artifacts','exports'].forEach(function(key) {
-    var names = {cases:'SimulatorTemplate Cases',artifacts:'SimulatorTemplate Artifacts',exports:'SimulatorTemplate Exports'};
-    Object.defineProperty(folders,key,{enumerable:true,get:function() {
-      if (!children[key]) children[key] = getOrCreateChildFolder_(root,names[key]);
-      return children[key];
-    }});
+  var folders = {root:root};
+  var names={cases:'Active Cases',archived:'Archived Cases',index:'Case Index'};
+  Object.keys(names).forEach(function(key){
+    Object.defineProperty(folders,key,{get:function(){
+      var child=getOrCreateChildFolder_(root,names[key]);
+      Object.defineProperty(folders,key,{value:child});
+      return child;
+    },configurable:true});
   });
+  var legacy=root.getFoldersByName('SimulatorTemplate Cases');
+  folders.legacy=legacy.hasNext()?legacy.next():null;
   ST_WORKSPACE_FOLDERS_ = {id:settings.workspaceRootFolderId,folders:folders};
   return folders;
 }
 
 function getOrCreateChildFolder_(parent, name) {
   var folders = parent.getFoldersByName(name);
-  return folders.hasNext() ? folders.next() : parent.createFolder(name);
+  if(folders.hasNext())return folders.next();
+  var lock=LockService.getScriptLock();
+  lock.waitLock(10000);
+  try{
+    folders=parent.getFoldersByName(name);
+    return folders.hasNext()?folders.next():parent.createFolder(name);
+  }finally{lock.releaseLock();}
 }
 
 

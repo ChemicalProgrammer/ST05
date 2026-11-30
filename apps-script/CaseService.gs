@@ -2,12 +2,16 @@ function createCase_(request, user) { return withCaseWriteLock_(function(){retur
 function createCaseUnlocked_(request, user) {
   var caseData = createNewCaseRecord_(request, user);
   var folders = getWorkspaceFolders_();
-  if (folders.cases.getFilesByName(caseData.id+'.case.json').hasNext() || folders.cases.getFoldersByName(caseData.id).hasNext()) {
+  if ([folders.cases,folders.archived,folders.legacy].some(root=>root&&caseIdExists_(root,caseData.id))) {
     throw createSimulatorError_('CASE_ALREADY_EXISTS', 'A case with this identifier already exists.');
   }
   var file = persistCaseRecord_(caseData, null);
   if(typeof updateCaseIndex_==='function')updateCaseIndex_(caseData,file,user);
   return toCaseSummary_(caseData, file);
+}
+
+function caseIdExists_(root,id){
+  return root.getFoldersByName(id).hasNext()||root.getFilesByName(id+'.case.json').hasNext();
 }
 
 function cloneCase_(caseId, user) {
@@ -44,16 +48,22 @@ function getCase_(caseId, user, migrateOnOpen) {
   return migrateOnOpen?withCaseWriteLock_(load):load();
 }
 
-// Archive is gallery metadata, not a simulation edit. Preserve manifest
-// references, legacy inline records, all result files and last-edit time.
+// Move the existing Drive item so simulation references and timestamps survive.
 function setCaseArchived_(caseId, archived, user) {
   if(typeof archived!=='boolean')throw createSimulatorError_('INVALID_CASE','Choose a valid archive state.');
   return withCaseWriteLock_(function(){
     var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
-    if((record.archived===true)!==archived){
+    var roots=getWorkspaceFolders_(),target=archived?roots.archived:roots.cases;
+    var item=owned.folder||owned.file,moved=owned.root!==target;
+    if(moved){
+      if(caseIdExists_(target,record.id))throw createSimulatorError_('CASE_CONFLICT','A case with this identifier already exists in the destination.');
+      item.moveTo(target);
+    }
+    if((record.archived===true)!==archived||moved){
       record.archived=archived;
       record.revision=Number(record.revision||1)+1;
-      owned.file.setContent(JSON.stringify(record));
+      try{owned.file.setContent(JSON.stringify(record));}
+      catch(error){if(moved)item.moveTo(owned.root);throw error;}
     }
     if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false,owned.folder?record.id:null);
     return toCaseSummary_(record,owned.file);
@@ -91,8 +101,11 @@ function deleteCaseUnlocked_(caseId, user) {
   var summary = { id: owned.caseData.id, name: owned.caseData.name };
   if(owned.folder) {
     // A legacy file may remain if migration cleanup previously failed.
-    var legacy=getWorkspaceFolders_().cases.getFilesByName(owned.caseData.id+'.case.json');
-    while(legacy.hasNext()) {var file=legacy.next(),record=tryReadCaseFile_(file);if(record&&record.id===owned.caseData.id&&record.ownerEmail===user.email)file.setTrashed(true);}
+    var roots=getWorkspaceFolders_();
+    [roots.cases,roots.legacy].filter(Boolean).forEach(function(parent){
+      var legacy=parent.getFilesByName(owned.caseData.id+'.case.json');
+      while(legacy.hasNext()){var file=legacy.next(),record=tryReadCaseFile_(file);if(record&&record.id===owned.caseData.id&&record.ownerEmail===user.email)file.setTrashed(true);}
+    });
   }
   (owned.folder || owned.file).setTrashed(true);
   if(typeof updateCaseIndex_==='function')updateCaseIndex_(owned.caseData,owned.file,user,true);
@@ -240,13 +253,25 @@ function simulationLetter_(index) { return String.fromCharCode(65 + index); }
 
 function getOwnedCaseFile_(caseId, user, metadataOnly) {
   var normalizedId = requireCaseId_(caseId);
-  var root=getWorkspaceFolders_().cases,folders=root.getFoldersByName(normalizedId);
+  var roots=getWorkspaceFolders_();
+  for(var key of ['cases','archived','legacy']){
+    var root=roots[key];
+    if(!root)continue;
+    var found=readOwnedCaseAt_(root,normalizedId,user,metadataOnly,key);
+    if(found)return found;
+  }
+  throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
+}
+
+function readOwnedCaseAt_(root,normalizedId,user,metadataOnly,key){
+  var folders=root.getFoldersByName(normalizedId);
   if(folders.hasNext()) {
     var folder=folders.next(),manifest=findCaseManifest_(folder,normalizedId);
     if(manifest) {
       var record=tryReadCaseFile_(manifest);
       if(!record||record.id!==normalizedId||record.ownerEmail!==user.email)throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
-      if(metadataOnly)return {file:manifest,folder:folder,caseData:record};
+      if(key!=='legacy')record.archived=key==='archived';
+      if(metadataOnly)return {root:root,file:manifest,folder:folder,caseData:record};
       if(!['case-folder-1','case-folder-2'].includes(record.storageVersion)||!Array.isArray(record.simulationFiles))throw createSimulatorError_('INVALID_CASE','The case manifest is invalid.');
       var references=record.simulationFiles;
       record.simulations=references.map(function(entry){
@@ -261,13 +286,15 @@ function getOwnedCaseFile_(caseId, user, metadataOnly) {
       });
       // Storage references stay server-side; inline data must not be sent twice.
       delete record.simulationFiles;
-      return {file:manifest,folder:folder,caseData:record,simulationFiles:references};
+      return {root:root,file:manifest,folder:folder,caseData:record,simulationFiles:references};
     }
   }
   var files=root.getFilesByName(normalizedId+'.case.json'),file=files.hasNext()?files.next():null;
-  var caseData=file?tryReadCaseFile_(file):null;
+  if(!file)return null;
+  var caseData=tryReadCaseFile_(file);
   if(!caseData||caseData.id!==normalizedId||caseData.ownerEmail!==user.email)throw createSimulatorError_('CASE_NOT_FOUND','The requested Case could not be found.');
-  return {file:file,caseData:caseData};
+  if(key!=='legacy')caseData.archived=key==='archived';
+  return {root:root,file:file,caseData:caseData};
 }
 
 // Prefer identified manifests, while continuing to open existing folders.

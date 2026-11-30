@@ -16,7 +16,22 @@ window.STAppearance = (function() {
     // light accent. Dark theme retains its contrast-aware text variant.
     function luminance(hex){var rgb=hex.replace('#','').match(/.{2}/g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];}
     var unitColor=root.dataset.theme==='dark'?color.text||color.accent:(1.05/(luminance(color.accent)+.05)>=4.5?color.accent:color.text||color.accent);
-    Object.entries({'--secondary':color.accent,'--secondary-soft':color.soft,'--secondary-text':color.text || color.accent,'--unit-color':unitColor}).forEach(function(pair) {
+    const primary=STThemeResources.palettes[root.dataset.accent||STThemeResources.defaultAccent];
+    const primaryColor=primary[root.dataset.theme==='dark'?'dark':'light'].accent;
+    // The icon needs 3:1 contrast against its rectangular fill. Use the
+    // secondary hue for dark ink, reducing its brightness only as needed.
+    function darkInk(hex,maxLuminance){
+      const rgb=hex.slice(1).match(/../g).map(channel=>parseInt(channel,16));
+      let ink=hex;
+      for(let step=1;luminance(ink)>maxLuminance&&step<=20;step++){
+        ink='#'+rgb.map(channel=>Math.round(channel*(20-step)/20).toString(16).padStart(2,'0')).join('');
+      }
+      return ink;
+    }
+    const fill=luminance(primaryColor);
+    const wordmark=darkInk(color.accent,1.05/4.5-.05);
+    const icon=1.05/(fill+.05)>=3?'#ffffff':darkInk(wordmark,Math.min(.15,(fill+.05)/3-.05));
+    Object.entries({'--welcome-wordmark':wordmark,'--welcome-icon':icon,'--secondary':color.accent,'--secondary-soft':color.soft,'--secondary-text':color.text || color.accent,'--unit-color':unitColor}).forEach(function(pair) {
       root.style.setProperty(pair[0], pair[1]);
     });
     document.querySelectorAll('[data-secondary-accent]').forEach(function(button) {

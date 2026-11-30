@@ -18,6 +18,7 @@
 window.STEquipmentTable=(function(){
   var current=null,section='equipment',separate=false,scope='equipment',active=false,initialized=false;
   var signature='',renderedCards=[],bindings=[],rowActions=[],updating=false,queued=false,editLocked=false;
+  const showEvaluationColumn=false;
   var selection=new Set(),anchor=null;
   function paintSelection(){
     rowActions.forEach(({card,row})=>{
@@ -230,8 +231,8 @@ window.STEquipmentTable=(function(){
   function canMove(card){var handle=card.querySelector('.equipment-drag');return Boolean(!editsLocked()&&handle&&!handle.disabled);}
   function syncActions(entry){
     var {card,verdict,symbol}=entry,original=type(card)==='CONVEYOR'?card._editorConveyorVerdict:card._equipmentReliabilityVerdict;
-    verdict.hidden=!original||original.hidden;
-    if(original&&!original.hidden){
+    if(verdict)verdict.hidden=!original||original.hidden;
+    if(verdict&&original&&!original.hidden){
       var cls=original.className+' equipment-table-verdict';
       if(verdict.className!==cls)verdict.className=cls;
       if(verdict.innerHTML!==original.innerHTML)verdict.innerHTML=original.innerHTML;
@@ -637,13 +638,14 @@ window.STEquipmentTable=(function(){
     table.setAttribute('aria-label',scroller.getAttribute('aria-label'));
     var layout={scroller,table,cards,conveyor,rows:[],columns:[]};
     tableLayouts.push(layout);
-    // Real colgroups mirror the visible spanning headings. The name,
-    // evaluation and delete columns remain independent from parameter groups.
-    var nameCols=node('colgroup'),evaluationCols=node('colgroup');
-
-    var name=appendColumn(layout,top,bottom,nameCols,'name',tr('Name','Nombre')),evaluation=appendColumn(layout,top,bottom,evaluationCols,'evaluation',tr('Evaluation','Evaluación'));
-    for(const col of [name,evaluation]){col.unit.remove();col.unit=null;col.head.rowSpan=3;groupRow.append(col.head);}
-    table.append(nameCols,evaluationCols);
+    const identityColumns=[['name',tr('Name','Nombre')]];
+    if(showEvaluationColumn)identityColumns.push(['evaluation',tr('Evaluation','Evaluación')]);
+    const [name,evaluation]=identityColumns.map(([id,label])=>{
+      const cols=node('colgroup'),column=appendColumn(layout,top,bottom,cols,id,label);
+      column.unit.remove();column.unit=null;column.head.rowSpan=3;
+      groupRow.append(column.head);table.append(cols);
+      return column;
+    });
     var params=[];
     groups.forEach(g=>{
       var label=tr(g.en,g.es),cols=node('colgroup');
@@ -675,7 +677,7 @@ window.STEquipmentTable=(function(){
     // Extend each visible header edge to the column ending at that edge.
     // A spanning title or group has only its outer divider.
     for(const row of [groupRow,top,bottom]){
-      let end=row===groupRow?0:2;
+      let end=row===groupRow?0:identityColumns.length;
       for(const cell of row.cells){
         if(row!==groupRow)while(layout.columns[end]?.collapsed)end++;
         end+=cell.colSpan;
@@ -692,8 +694,11 @@ window.STEquipmentTable=(function(){
       if(original)wrap.append(makeProxy(original,card,tr('Name','Nombre')).proxy);
       else wrap.append(node('span','',card.dataset.equipmentId));
       identity.dataset.column='name';identity.append(wrap);row.append(identity);name.cells.push(identity);
-      var status=node('td','equipment-table-center');status.dataset.column='evaluation';
-      var verdict=evaluationCell(card,status);row.append(status);evaluation.cells.push(status);
+      let verdict=null;
+      if(evaluation){
+        const status=node('td','equipment-table-center');status.dataset.column='evaluation';
+        verdict=evaluationCell(card,status);row.append(status);evaluation.cells.push(status);
+      }
       params.forEach(({column,descriptor})=>{var td=node('td');td.dataset.column=column.id;if(column.collapsed)td.classList.add('equipment-table-folded-column');else cellContent(td,card,column);row.append(td);descriptor.cells.push(td);});
       row.addEventListener('click',event=>selectRow(event,card.dataset.equipmentId,layout));
       rowActions.push({card,row,verdict,symbol,layout});body.append(row);

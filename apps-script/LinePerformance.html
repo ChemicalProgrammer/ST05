@@ -98,32 +98,56 @@ window.STLinePerformance = (function() {
         label.appendChild(svg('tspan',{x:labelX,dy:index===0?0:labelSize*1.13},line));
       });
       label.appendChild(svg('title',{},p.name));chart.appendChild(label);
-      if (p.isPacemaker) chart.appendChild(svg('text', {x:x(i), y:height-24, class:'vgraph-reference', 'text-anchor':'middle'}, spacing<45?'★':__ST_TEXT__('performance.reference_short')));
+      if (p.isPacemaker) chart.appendChild(svg('text', {x:x(i), y:Math.max(height-24,bottom+54+Math.max(0,nameLines.length-1)*labelSize*1.13), class:'vgraph-reference', 'text-anchor':'middle'}, __ST_TEXT__('performance.reference_short')));
     });
     target.appendChild(chart);
+    // Fit the rendered glyphs, including translated labels and both end points.
+    if(target.clientWidth&&chart.getBBox){
+      const bounds=chart.getBBox(),pad=6;
+      const x0=Math.min(0,bounds.x-pad),y0=Math.min(0,bounds.y-pad);
+      const w=Math.max(width,bounds.x+bounds.width+pad)-x0;
+      const h=Math.max(height,bounds.y+bounds.height+pad)-y0;
+      chart.setAttribute('viewBox',[x0,y0,w,h].join(' '));
+      chart.style.height=Math.ceil(h*target.clientWidth/w)+'px';
+    }
     if(!target._vgraphResize){target._vgraphWidth=target.clientWidth;target._vgraphHeight=height;target._vgraphResize=function(){var nextHeight=plotHeight(target);if(target.clientWidth!==target._vgraphWidth||Math.abs(nextHeight-target._vgraphHeight)>2){target._vgraphWidth=target.clientWidth;target._vgraphHeight=nextHeight;plot(target,target._vgraphPoints,target._vgraphRateUnit);}};window.addEventListener('resize',target._vgraphResize);if(window.ResizeObserver){target._vgraphObserver=new ResizeObserver(target._vgraphResize);target._vgraphObserver.observe(target);}}
   }
   function render(result, equipment) {
     if (!document.getElementById('line-performance')) return;
     if(basicSectionMounted)result=null;
-    if(result?.products){document.getElementById('vgraph-context').textContent='Product-specific speed recommendations are pending validation.';document.getElementById('vgraph-plot').replaceChildren();document.getElementById('performance-rows').replaceChildren();document.getElementById('vgraph-caveat').textContent='Use the per-product operating settings and conveyor geometry in Simulation → Configure products. Rates in bpm and cpm cannot be compared directly.';return;}
+    const format=window.STProducts?.currentFormat?.();
+    // A mixed-format run has no single native observed rate. Draw the design
+    // profile for the selected format and leave observed rates unpopulated.
+    if(result?.products){
+      if(format)equipment=window.SimulatorEngine.applyProductProfile(equipment,format);
+      result=null;
+    }
     var nominalOnly=basicSectionMounted||document.documentElement.dataset.uiMode==='basic';
     if(nominalOnly)equipment=window.SimulatorEngine.projectMachineDesign?.(equipment,{machineMaximumSpeedEnabled:false})||equipment;
     var analysis = window.SimulatorEngine.analyzeLinePerformance(equipment, result);
-    // The analysis already supplies per-minute values. Only their labels are
-    // normalized here; each machine retains its own native output unit.
-    var models=new Map((equipment||[]).map(function(model){return [model.id,model];}));
-    var points=analysis.points.map(function(point){
-      var model=models.get(point.id),unit=result?.equipmentMetrics?.[point.id]?.unitOfFlow
-        ||model?.processData?.flowUnits?.output||model?.unitOfFlow||analysis.unitOfFlow;
-      return Object.assign({},point,{displayRateUnit:units(unit).rate});
+    const rateUnit='bpm';
+    const pack=window.STProducts?.linePackSize?.(format);
+    const models=new Map((equipment||[]).map(model=>[model.id,model]));
+    function factor(unit){
+      switch(String(unit||'BOTTLES').toUpperCase()){
+        case 'BOTTLES': case 'BOTTLE': return 1;
+        case 'CASES': case 'CASE': return Number.isInteger(pack)&&pack>0?pack:null;
+        default: return null;
+      }
+    }
+    function convert(rate,multiplier){return Number.isFinite(rate)&&multiplier!==null?rate*multiplier:null;}
+    let missingPack=false;
+    const points=analysis.points.map(point=>{
+      const model=models.get(point.id),native=format?.equipment?.[point.id]?.outputUnit||model?.processData?.flowUnits?.output||model?.unitOfFlow;
+      const multiplier=factor(native);
+      if(multiplier===null&&/^cases?$/i.test(native))missingPack=true;
+      const observedUnit=result?.equipmentMetrics?.[point.id]?.unitOfFlow||native;
+      return {...point,normalBpm:convert(point.normalBpm,multiplier),maximumBpm:convert(point.maximumBpm,multiplier),
+        recommendedBpm:convert(point.recommendedBpm,multiplier),observedBpm:convert(point.observedBpm,factor(observedUnit)),displayRateUnit:rateUnit};
     });
-    var rateUnits=Array.from(new Set(points.map(function(point){return point.displayRateUnit;})));
-    var rateUnit=rateUnits.length===1?rateUnits[0]:units(analysis.unitOfFlow).rate;
-    if(rateUnits.length>1)rateUnit=units('units').rate;
     document.getElementById('vgraph-context').textContent = __ST_TEXT__('performance.context') + (analysis.points.find(function(p) { return p.isPacemaker; })?.name || '—');
     plot(document.getElementById('vgraph-plot'), points,rateUnit);
-    document.getElementById('vgraph-caveat').textContent = __ST_TEXT__('performance.recovery_method');
+    document.getElementById('vgraph-caveat').textContent = __ST_TEXT__('performance.recovery_method')+(missingPack?(document.documentElement.lang==='es'?' Define las botellas por caja para mostrar las velocidades de esos equipos.':' Set bottles per case to show rates for case-handling equipment.'):'');
     var tbody = document.getElementById('performance-rows');
     tbody.textContent = '';
     var headings=tbody.closest('table')?.querySelectorAll('thead th');
@@ -139,17 +163,16 @@ window.STLinePerformance = (function() {
     points.forEach(function(point) {
       var row = el('tr');
       row.title=point.recoveryBasis+' · '+__ST_TEXT__('equipment.recovery_time')+': '+value(point.recoveryTimeSeconds);
-      function rate(amount){return value(amount)+(rateUnits.length>1&&Number.isFinite(amount)?' '+point.displayRateUnit:'');}
       [point.name + (point.isPacemaker ? ' · ' + __ST_TEXT__('performance.reference_short') : ''),
-        rate(point.normalBpm), rate(point.maximumBpm), rate(point.recommendedBpm)+(point.recommendationExceedsMaximum?' †':''), value(point.speedHeadroomPercent) + (point.speedHeadroomPercent === null ? '' : '%'),
+        value(point.normalBpm), value(point.maximumBpm), value(point.recommendedBpm)+(point.recommendationExceedsMaximum?' †':''), value(point.speedHeadroomPercent) + (point.speedHeadroomPercent === null ? '' : '%'),
         value(point.availability === null ? null : point.availability * 100) + (point.availability === null ? '' : '%'),
         value(point.runtimeEfficiency === null ? null : point.runtimeEfficiency * 100) + (point.runtimeEfficiency === null ? '' : '%'),
-        rate(point.observedBpm)].forEach(function(cell, i) { var item = el('td', cell); if (i) item.className = 'numeric';if(nominalOnly&&(i===2||i===4))item.hidden=true; row.appendChild(item); });
+        value(point.observedBpm)].forEach(function(cell, i) { var item = el('td', cell); if (i) item.className = 'numeric';if(nominalOnly&&(i===2||i===4))item.hidden=true; row.appendChild(item); });
       tbody.appendChild(row);
     });
     document.getElementById('throughput-method').textContent =
       __ST_TEXT__('performance.method') + ' ' + value(analysis.outputCount) + ' ' + units(analysis.unitOfFlow).count + ' ÷ ' +
-      value(analysis.durationSeconds / 60, 3) + ' min = ' + value(analysis.outletBpm) + ' ' + units(analysis.unitOfFlow).rate + '. ' +
+      value(analysis.durationSeconds / 60, 3) + ' min' + (factor(analysis.unitOfFlow)>1?' × '+factor(analysis.unitOfFlow):'') + ' = ' + value(convert(analysis.outletBpm,factor(analysis.unitOfFlow))) + ' bpm' + '. ' +
       __ST_TEXT__('performance.equipment_note');
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }

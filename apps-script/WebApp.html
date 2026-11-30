@@ -31,6 +31,18 @@
     <?!= include_('Appearance'); ?>
     <?!= include_('BrandConveyorStyles'); ?>
     <?!= include_('FocusPresentation'); ?>
+    <style>
+      @supports (mask-composite: exclude) {
+        :is(.auth-shell,.app-info-brand) .brand-mark {
+          mask-image: linear-gradient(#000,#000), url("data:image/svg+xml,<?!= encodeURIComponent(include_('FlowPilotIcon').trim()); ?>");
+          mask-size: 100% 100%, 70% 70%;
+          mask-position: center;
+          mask-repeat: no-repeat;
+          mask-composite: exclude;
+        }
+        :is(.auth-shell,.app-info-brand) .brand-mark > svg {visibility:hidden;}
+      }
+    </style>
   </head>
   <body>
     <div id="session-restore" class="auth-shell" aria-labelledby="session-restore-title"><div class="session-restore-content"><div class="brand"><span class="brand-mark" aria-hidden="true"><?!= include_('FlowPilotIcon'); ?></span><span class="linelab-wordmark"><?= __ST_TEXT__('view.flow_pilot') ?></span></div><h1 id="session-restore-title"><span role="status"><?= __ST_TEXT__('auth.restoring') ?></span></h1><?!= include_('BrandConveyor'); ?></div></div>

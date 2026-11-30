@@ -475,19 +475,23 @@ function showArchivedCase(record){
       var attachment=await packCasePayload(snapshot.record);
       return caseTransferRequest('createErrorReportDraft',[{title:options.title,message:options.message,details:options.details,attachment:attachment}]);
     }
-    async function exportCompleteCase(){
-      if(!state.activeCase)return;var button=document.getElementById('export-complete-case');if(button.disabled)return;button.disabled=true;
+    async function exportCompleteCase(event){
+      const asReport=event?.currentTarget?.id==='settings-case-report';
+      let reportWindow;
+      if(!state.activeCase)return;var button=event?.currentTarget||document.getElementById('export-complete-case');if(button.disabled)return;button.disabled=true;
       var direct=window.STMinimalMode?.isMinimal();
       try{
         if(!document.getElementById('case-editor-form').reportValidity())return;
+        if(asReport){reportWindow=window.open('','_blank');if(!reportWindow)throw Error(__ST_TEXT__('exports.popup_blocked'));reportWindow.opener=null;}
         await prepareCaseDraft();captureSimulationView();
         var draft=cloneJson(state.activeCase);draft.activeSimulationId=state.activeSimulationId;delete draft.expectedRevision;
         captureCaseNumerical(draft);
         captureCase2D(draft);
         // In Basic the existing complete-case serializer downloads the full
         // captured draft directly; no selection, preview or filtering dialog.
-        if(direct)STReports.exportCompleteCase(draft);else await STReports.requestCaseExport(draft);
-      }catch(error){showError(error);}finally{button.disabled=false;}
+        if(asReport)STCaseReport.print(reportWindow,draft);
+        else if(direct)STReports.exportCompleteCase(draft);else await STReports.requestCaseExport(draft);
+      }catch(error){reportWindow?.close();showError(error);}finally{button.disabled=false;}
     }
     function captureForSave() {
       STProducts.validateForSave();

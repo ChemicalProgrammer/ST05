@@ -112,6 +112,28 @@ window.STLinePerformance = (function() {
     }
     if(!target._vgraphResize){target._vgraphWidth=target.clientWidth;target._vgraphHeight=height;target._vgraphResize=function(){var nextHeight=plotHeight(target);if(target.clientWidth!==target._vgraphWidth||Math.abs(nextHeight-target._vgraphHeight)>2){target._vgraphWidth=target.clientWidth;target._vgraphHeight=nextHeight;plot(target,target._vgraphPoints,target._vgraphRateUnit);}};window.addEventListener('resize',target._vgraphResize);if(window.ResizeObserver){target._vgraphObserver=new ResizeObserver(target._vgraphResize);target._vgraphObserver.observe(target);}}
   }
+    function factor(unit,pack){
+      switch(String(unit||'BOTTLES').toUpperCase()){
+        case 'BOTTLES': case 'BOTTLE': return 1;
+        case 'CASES': case 'CASE': return Number.isInteger(pack)&&pack>0?pack:null;
+        default: return null;
+      }
+    }
+    function convert(rate,multiplier){return Number.isFinite(rate)&&multiplier!==null?rate*multiplier:null;}
+  function bottleProfile(equipment,result,analysis,format,pack){
+    const rateUnit='bpm';
+    const models=new Map((equipment||[]).map(model=>[model.id,model]));
+    let missingPack=false;
+    const points=analysis.points.map(point=>{
+      const model=models.get(point.id),native=format?.equipment?.[point.id]?.outputUnit||model?.processData?.flowUnits?.output||model?.unitOfFlow;
+      const multiplier=factor(native,pack);
+      if(multiplier===null&&/^cases?$/i.test(native))missingPack=true;
+      const observedUnit=result?.equipmentMetrics?.[point.id]?.unitOfFlow||native;
+      return {...point,normalBpm:convert(point.normalBpm,multiplier),maximumBpm:convert(point.maximumBpm,multiplier),
+        recommendedBpm:convert(point.recommendedBpm,multiplier),observedBpm:convert(point.observedBpm,factor(observedUnit,pack)),displayRateUnit:rateUnit};
+    });
+    return {points,missingPack};
+  }
   function render(result, equipment) {
     if (!document.getElementById('line-performance')) return;
     if(basicSectionMounted)result=null;
@@ -127,24 +149,7 @@ window.STLinePerformance = (function() {
     var analysis = window.SimulatorEngine.analyzeLinePerformance(equipment, result);
     const rateUnit='bpm';
     const pack=window.STProducts?.linePackSize?.(format);
-    const models=new Map((equipment||[]).map(model=>[model.id,model]));
-    function factor(unit){
-      switch(String(unit||'BOTTLES').toUpperCase()){
-        case 'BOTTLES': case 'BOTTLE': return 1;
-        case 'CASES': case 'CASE': return Number.isInteger(pack)&&pack>0?pack:null;
-        default: return null;
-      }
-    }
-    function convert(rate,multiplier){return Number.isFinite(rate)&&multiplier!==null?rate*multiplier:null;}
-    let missingPack=false;
-    const points=analysis.points.map(point=>{
-      const model=models.get(point.id),native=format?.equipment?.[point.id]?.outputUnit||model?.processData?.flowUnits?.output||model?.unitOfFlow;
-      const multiplier=factor(native);
-      if(multiplier===null&&/^cases?$/i.test(native))missingPack=true;
-      const observedUnit=result?.equipmentMetrics?.[point.id]?.unitOfFlow||native;
-      return {...point,normalBpm:convert(point.normalBpm,multiplier),maximumBpm:convert(point.maximumBpm,multiplier),
-        recommendedBpm:convert(point.recommendedBpm,multiplier),observedBpm:convert(point.observedBpm,factor(observedUnit)),displayRateUnit:rateUnit};
-    });
+    const {points,missingPack}=bottleProfile(equipment,result,analysis,format,pack);
     document.getElementById('vgraph-context').textContent = __ST_TEXT__('performance.context') + (analysis.points.find(function(p) { return p.isPacemaker; })?.name || '—');
     plot(document.getElementById('vgraph-plot'), points,rateUnit);
     document.getElementById('vgraph-caveat').textContent = __ST_TEXT__('performance.recovery_method')+(missingPack?(document.documentElement.lang==='es'?' Define las botellas por caja para mostrar las velocidades de esos equipos.':' Set bottles per case to show rates for case-handling equipment.'):'');
@@ -172,10 +177,10 @@ window.STLinePerformance = (function() {
     });
     document.getElementById('throughput-method').textContent =
       __ST_TEXT__('performance.method') + ' ' + value(analysis.outputCount) + ' ' + units(analysis.unitOfFlow).count + ' ÷ ' +
-      value(analysis.durationSeconds / 60, 3) + ' min' + (factor(analysis.unitOfFlow)>1?' × '+factor(analysis.unitOfFlow):'') + ' = ' + value(convert(analysis.outletBpm,factor(analysis.unitOfFlow))) + ' bpm' + '. ' +
+      value(analysis.durationSeconds / 60, 3) + ' min' + (factor(analysis.unitOfFlow,pack)>1?' × '+factor(analysis.unitOfFlow,pack):'') + ' = ' + value(convert(analysis.outletBpm,factor(analysis.unitOfFlow,pack))) + ' bpm' + '. ' +
       __ST_TEXT__('performance.equipment_note');
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
-  return {render:render,syncBasicSection:syncBasicSection};
+  return {bottleProfile,render:render,syncBasicSection:syncBasicSection};
 })();
 </script>

@@ -42,7 +42,7 @@ function simpleImportedCase_(preview){
     }
     // Marked app-exported templates contain native equipment rates. The legacy
     // unmarked plant sheet declares bottle-equivalent machine rates.
-    var native=/^st-equipment-metadata-b-v[1-7]$/.test(source.templateMarker||'');
+    var native=/^st-equipment-metadata-b-v[1-8]$/.test(source.templateMarker||'');
     equipment.forEach(function(e,i){
       var explicit=e.processData?.flowUnits,profile=initial?.equipment?.[e.id];
       var input=explicit?.input||profile?.inputUnit||(i<=packIndex?'BOTTLES':'CASES'),output=explicit?.output||profile?.outputUnit||(i<packIndex?'BOTTLES':'CASES');

@@ -1,3 +1,6 @@
+// Basic v8 display order, expressed as one-based columns of the equipment interchange layout.
+var ST_BASIC_SHEET_ORDER_=[1,2,3,31,10,11,12,13,14,15,16,17,18,19,20,32,21,22,23,24,25,26,27,28,29,4,5,6,7,8,9,30];
+function equipmentColumnLetter_(n){return n<=26?String.fromCharCode(64+n):'A'+String.fromCharCode(64+n-26);}
 function sheetTemplateVersion_(){return 'sheet-template-20261126-4';}
 function sheetRequestUiMode_(request){
   var mode=typeof request?.uiMode==='string'?request.uiMode.trim().toUpperCase():'';
@@ -117,23 +120,26 @@ function readSheetImport_(request,mode,requireCompatible) {
   if (!sheet) throw createSimulatorError_('SHEET_TAB_NOT_FOUND','The worksheet was not found. Enter its exact tab name.');
   var lastRow=sheet.getLastRow();
   var inlineMarker=sheet.getMaxColumns()>=30?sheet.getRange(1,30).getValues()[0][0]:'';
-  var capacityColumn=['st-equipment-metadata-b-v6','st-equipment-metadata-b-v7'].includes(inlineMarker);
+  var groupedBasic=sheet.getMaxColumns()>=32&&sheet.getRange(1,32).getValues()[0][0]==='st-equipment-metadata-b-v8';
+  if(groupedBasic)inlineMarker='st-equipment-metadata-b-v8';
+  function physical(col){return groupedBasic&&col<=32?ST_BASIC_SHEET_ORDER_.indexOf(col)+1:col;}
+  var capacityColumn=groupedBasic||['st-equipment-metadata-b-v6','st-equipment-metadata-b-v7'].includes(inlineMarker);
   var inlineStops=capacityColumn||inlineMarker==='st-equipment-metadata-b-v5';
-  var idColumn=inlineStops?30:26;
+  var idColumn=inlineStops?physical(30):26;
   var marker=sheet.getMaxColumns()>=26?sheet.getRange(1,26).getValues()[0][0]:'';
   var stopBreakdown=inlineStops||marker==='st-equipment-metadata-b-v4',compact=stopBreakdown||marker==='st-equipment-metadata-b-v3',start=compact?8:marker==='st-equipment-metadata-b-v2'?11:10,limit=start+999;
   if(lastRow>limit)throw createSimulatorError_('SHEET_TOO_LARGE','This importer supports up to 1,000 equipment rows (rows '+start+'–'+limit+'). Remove extra content below the equipment table or use a dedicated worksheet.');
   if(sheet.getMaxColumns()<23||sheet.getMaxRows()<start)throw createSimulatorError_('INVALID_SHEET_LAYOUT','Expected an Equipment header and data starting at A'+start+'.');
   // Source recognition does not depend on the target workspace.
-  var recognized=/^st-equipment-metadata-b-v[1-7]$/.test(String(inlineMarker||marker||''))||/^st-equipment-metadata-b-v[1-7]$/.test(String(marker||''));
+  var recognized=/^st-equipment-metadata-b-v[1-8]$/.test(String(inlineMarker||marker||''))||/^st-equipment-metadata-b-v[1-8]$/.test(String(marker||''));
   if(!recognized){
     var header=sheet.getRange(start-2,1,2,6).getValues();
     function column(i){return header.map(function(r){return String(r[i]||'');}).join(' ');}
     recognized=/(?:type|tipo|equipment|machine|equipo)/i.test(column(0))&&/(?:name|nombre|equipment|machine|equipo)/i.test(column(1))&&/mtbf/i.test(column(3))&&/mttr/i.test(column(4));
   }
-  var layout=detectSheetImportLayout_(sheet.getRange(start-2,inlineStops?11:7,2,2).getValues()),width=sheetImportColumns_(layout).length,lastColumn=capacityColumn?'AE':inlineStops?'AC':String.fromCharCode(64+width);
+  var layout=detectSheetImportLayout_(sheet.getRange(start-2,inlineStops?physical(11):7,2,2).getValues()),width=sheetImportColumns_(layout).length,lastColumn=capacityColumn?'AE':inlineStops?'AC':String.fromCharCode(64+width);
   var policy=sheetModeColumns_(mode);
-  function headingAt(column){return sheet.getMaxColumns()>=column?String(sheet.getRange(start-1,column,1,1).getValues()?.[0]?.[0]||'').trim():'';}
+  function headingAt(column){column=physical(column);return sheet.getMaxColumns()>=column?String(sheet.getRange(start-1,column,1,1).getValues()?.[0]?.[0]||'').trim():'';}
   var rateColumn=inlineStops?10:6,rateHeader=headingAt(rateColumn);
   var sourceCapacity=capacityColumn&&/internal capacity/i.test(headingAt(31));
   var capacityInputColumn=policy.capacity&&sourceCapacity;
@@ -157,7 +163,7 @@ function readSheetImport_(request,mode,requireCompatible) {
   if(sheet.getMaxColumns()<width)throw createSimulatorError_('INVALID_SHEET_LAYOUT','Expected equipment in A'+start+':'+lastColumn+'.');
   var metadataColumn=compact||['st-equipment-metadata-b-v1','st-equipment-metadata-b-v2'].includes(marker)?'B':'C';
   var metadata,containerUnit,metadataCells=compact?compactEquipmentMetadataCells_():null;
-  var modeMarker=capacityColumn?String(sheet.getRange(2,30,1,1).getValues()?.[0]?.[0]||''):'',activeFormatName=capacityColumn?String(sheet.getRange(3,30,1,1).getValues()?.[0]?.[0]||'').trim():'';
+  var modeMarker=capacityColumn?String(sheet.getRange(2,idColumn,1,1).getValues()?.[0]?.[0]||''):'',activeFormatName=capacityColumn?String(sheet.getRange(3,idColumn,1,1).getValues()?.[0]?.[0]||'').trim():'';
   var declaredMode=/^st-sheet-mode:(MINIMAL|BASIC|ADVANCE)$/.exec(modeMarker)?.[1];
   if(compact){
     var grid=sheet.getRange(1,1,4,5).getValues();
@@ -176,7 +182,12 @@ function readSheetImport_(request,mode,requireCompatible) {
     if(Object.prototype.toString.call(metadata[index])==='[object Date]')metadata[index]=Utilities.formatDate(metadata[index],book.getSpreadsheetTimeZone(),'yyyy-MM-dd');
   });
   var count = Math.max(0,lastRow-start+1), rows = [], formats = [],stopRows;
-  if (count) {var range=sheet.getRange(start,1,count,width+(inlineStops?4:0));rows=range.getValues();formats=range.getNumberFormats();}
+  if (count) {var range=sheet.getRange(start,1,count,groupedBasic?32:width+(inlineStops?4:0));rows=range.getValues();formats=range.getNumberFormats();
+    if(groupedBasic){
+      function normalized(row){return Array.from({length:29},function(_,i){return row[physical(i+1)-1];});}
+      rows=rows.map(normalized);formats=formats.map(normalized);
+    }
+  }
   // The plant template may include shift-time summaries below the equipment table.
   var footer=rows.findIndex(function(row){return !String(row[0]||'').trim()&&!String(row[1]||'').trim()&&row.some(function(value){return /^total\s+time$/i.test(String(value||'').trim());});});
   if(footer>=0){rows=rows.slice(0,footer);formats=formats.slice(0,footer);count=rows.length;}
@@ -189,9 +200,9 @@ function readSheetImport_(request,mode,requireCompatible) {
   var restartFirstPackageRows=restartFirstPackageColumn&&count?sheet.getRange(start,33,count,1).getValues():null;
   var residenceRows=residenceColumn&&count?sheet.getRange(start,34,count,1).getValues():null;
   var nominalSpeedRows=nominalSpeedColumn&&count?sheet.getRange(start,35,count,1).getValues():null;
-  var flowRows=flowColumn&&count?sheet.getRange(start,31,count,1).getValues():null;
-  var stopResponseRows=stopResponseAt&&count?sheet.getRange(start,stopResponseAt,count,1).getValues():null;
-  var result = parseEquipmentSheet_(metadata, rows, formats,layout,{stopResponseRows:stopResponseRows,stopResponseColumn:stopResponseColumn,flowRows:flowRows,mode:mode,nominalOnlyColumn:nominalOnlyColumn,nominalSpeedRows:nominalSpeedRows,residenceRows:residenceRows,containerUnit:containerUnit,metadataColumn:metadataColumn,metadataCells:metadataCells,stopRows:stopRows,dischargeVelocityRows:dischargeVelocityRows,restartFirstPackageRows:restartFirstPackageRows,inlineStops:inlineStops,start:start,allowEmpty:compact||marker==='st-equipment-metadata-b-v2'});
+  var flowRows=flowColumn&&count?sheet.getRange(start,physical(31),count,1).getValues():null;
+  var stopResponseRows=stopResponseAt&&count?sheet.getRange(start,physical(stopResponseAt),count,1).getValues():null;
+  var result = parseEquipmentSheet_(metadata, rows, formats,layout,{groupedBasic:groupedBasic,stopResponseRows:stopResponseRows,stopResponseColumn:stopResponseColumn,flowRows:flowRows,mode:mode,nominalOnlyColumn:nominalOnlyColumn,nominalSpeedRows:nominalSpeedRows,residenceRows:residenceRows,containerUnit:containerUnit,metadataColumn:metadataColumn,metadataCells:metadataCells,stopRows:stopRows,dischargeVelocityRows:dischargeVelocityRows,restartFirstPackageRows:restartFirstPackageRows,inlineStops:inlineStops,start:start,allowEmpty:compact||marker==='st-equipment-metadata-b-v2'});
   // Legacy unmarked sheets may lack the conventional labels; require typed equipment and physical data, never accept an unrelated grid.
   if(!recognized&&!rows.some(function(row){return /^(?:MACHINE|BLOWER|BLOWMOLDER|BLOWMOULDER|CONVEYOR|PACEMAKER|PUCKER|FILLER|CAPPER|TAPADORA|TAPONADORA|ROSCADORA|FEEDER|DEPUCKER|SLEEVER|CASEPACKER|PALLETIZER|PALLETISER|CUSTOM|OTHER)$/.test(String(row[0]||'').toUpperCase().replace(/[\s_-]+/g,''))&&String(row[1]||'').trim()&&row.slice(3).some(function(value){return typeof value==='number'&&Number.isFinite(value)&&value>0;});}))throw createSimulatorError_('INVALID_SHEET_LAYOUT','Incorrect format. No compatible Equipment table was found.');
   result.source = {schemaVersion:layout,spreadsheetId:reference.id,sheetId:sheet.getSheetId(),sheetName:sheet.getName(),metadataColumn:metadataColumn,readAt:new Date().toISOString(),equipmentRange:'A'+start+':'+lastColumn+(count?count+start-1:start)};
@@ -199,11 +210,16 @@ function readSheetImport_(request,mode,requireCompatible) {
   if(requireCompatible)result.source.spreadsheetName=book.getName?.()||sheet.getName();
   result.uiMode=mode;result.source.nominalSpeedColumn=nominalSpeedColumn?'AI':(inlineStops?'J':'F');
   result.source.maximumSpeedColumn=policy.maximum&&!nominalOnlyColumn?(inlineStops?'J':'F'):null;
+  if(groupedBasic){
+    result.source.equipmentColumnMap={};
+    ST_BASIC_SHEET_ORDER_.forEach(function(col,index){result.source.equipmentColumnMap[equipmentColumnLetter_(col)]=equipmentColumnLetter_(index+1);});
+    result.source.nominalSpeedColumn=equipmentColumnLetter_(physical(10));
+  }
   if(capacityInputColumn)result.source.capacityColumn=true;
   if(flowColumn)result.source.materialFlowColumn=true;
   if(residenceColumn)result.source.residenceColumn=true;
   if(dischargeVelocityColumn)result.source.dischargeVelocityColumn=true;
-  if(stopResponseColumn)result.source.stopResponseColumn=stopResponseColumn;
+  if(stopResponseColumn)result.source.stopResponseColumn=groupedBasic?equipmentColumnLetter_(physical(32)):stopResponseColumn;
   if(restartFirstPackageColumn)result.source.restartFirstPackageColumn=true;
   if(compact)result.source.metadataCells=metadataCells;
   if(stopBreakdown)result.source.stopBreakdown=result.stopBreakdown=true;
@@ -298,7 +314,9 @@ function parseEquipmentSheet_(metadataCells, rows, formats,layout,options) {
     if(options?.inlineStops)cell=cell.replace(/([A-Z]+)(\d+)/g,function(match,column,row){
       if(Number(row)<(options.start||8))return match;
       var split=['AA','AB','AC','AD'].indexOf(column);
-      return (split>=0?String.fromCharCode(68+split):column>='D'&&column.length===1?String.fromCharCode(column.charCodeAt(0)+4):column)+row;
+      var n=split>=0?4+split:column.split('').reduce((v,c)=>v*26+c.charCodeAt(0)-64,0);
+      if(split<0&&column.length===1&&n>=4)n+=4;
+      return equipmentColumnLetter_(options.groupedBasic?ST_BASIC_SHEET_ORDER_.indexOf(n)+1:n)+row;
     });
     var item={cell:cell,message:message};if(severity)item.severity=severity;if(code)item.code=code;list.push(item);}
   function missing(value){return value===null||value===undefined||typeof value==='string'&&(/^(?:NA|N\/A)$/i.test(value.trim())||!value.trim());}

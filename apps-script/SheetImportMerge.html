@@ -56,9 +56,11 @@ window.STSheetImportMerge=(function(){
     var mapped=fields.map(function(f){return Object.assign({},f,{col:f.col>='G'?String.fromCharCode(f.col.charCodeAt(0)+2):f.col});}).concat([beltField,accumulationField]).sort(function(a,b){return a.col.localeCompare(b.col);});
     if(preview.stopBreakdown||preview.source?.stopBreakdown)mapped.splice(3,2,stopField);
     var result=preview.source?.inlineStops?mapped.map(function(f){
-      return {...f,col:f.id==='stopInputs'?'D':f.col>='D'?String.fromCharCode(f.col.charCodeAt(0)+4):f.col};
+      return {...f,col:f.id==='stopInputs'?'D':f.col>='D'?(f.col>'V'?'A'+String.fromCharCode(f.col.charCodeAt(0)+4-26):String.fromCharCode(f.col.charCodeAt(0)+4)):f.col};
     }):mapped;
-    if(preview.source?.materialFlowColumn||preview.source?.inferredMaterialFlow){var flow=field('materialFlow',preview.source.materialFlowColumn?'AE':'A',preview.source.materialFlowColumn?'Material flow':'Material flow (inferred from Case Packer)',['processData.flowUnits']);flow.read=function(e){var u=e.processData?.flowUnits;return u?.input&&u?.output?u.input+'/'+u.output:null;};flow.write=function(e,value){if(!value)return;var pair=value.split('/');put(e,'processData.flowUnits',{input:pair[0],output:pair[1]});e.unitOfFlow=pair[1].toLowerCase();};result.push(flow);}
+    var displayCols=preview.source?.equipmentColumnMap;
+    if(displayCols)result=result.map(f=>({...f,col:displayCols[f.col]||f.col}));
+    if(preview.source?.materialFlowColumn||preview.source?.inferredMaterialFlow){var flow=field('materialFlow',preview.source.materialFlowColumn?(displayCols?.AE||'AE'):'A',preview.source.materialFlowColumn?'Material flow':'Material flow (inferred from Case Packer)',['processData.flowUnits']);flow.read=function(e){var u=e.processData?.flowUnits;return u?.input&&u?.output?u.input+'/'+u.output:null;};flow.write=function(e,value){if(!value)return;var pair=value.split('/');put(e,'processData.flowUnits',{input:pair[0],output:pair[1]});e.unitOfFlow=pair[1].toLowerCase();};result.push(flow);}
     if(preview.source?.capacityColumn)result.push(field('internalCapacity','AE','Internal capacity (input bottles/cases)',['processData.equipment.internalCapacityBottles']));
     if(preview.source?.dischargeVelocityColumn)result.push(field('dischargeVelocity','AF','Upstream Discharge Velocity (m/min)',['processData.upstream.dischargeVelocityMPerMinute']));
     if(preview.source?.stopResponseColumn)result.push(field('stopResponse',preview.source.stopResponseColumn,'Stop Response (s)',['processData.accumulation.upstreamStopResponseSeconds']));
@@ -87,8 +89,9 @@ window.STSheetImportMerge=(function(){
   function errorsFor(preview,col,row){return (preview.errors||[]).filter(function(e){
     var m=String(e.cell).match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d*)?)?$/);if(!m)return false;
     if(row<Number(m[2])||row>Number(m[4]||m[2]))return false;
-    if(col==='D'&&preview.source?.inlineStops)return ['D','E','F','G','H','I'].includes(m[1]);
-    if(col==='AA')return ['D','E','AA','AB','AC','AD'].some(function(c){return c===m[1]||c===m[3];});
+    var cols=preview.source?.equipmentColumnMap;
+    if(col===(cols?.D||'D')&&preview.source?.inlineStops)return ['D','E','F','G','H','I'].some(c=>(cols?.[c]||c)===m[1]);
+    if(!cols&&col==='AA')return ['D','E','AA','AB','AC','AD'].some(function(c){return c===m[1]||c===m[3];});
     function index(cell){return cell.split('').reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);}
     return index(col)>=index(m[1])&&index(col)<=index(m[3]||m[1]);
   });}

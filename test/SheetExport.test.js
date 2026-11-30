@@ -386,7 +386,7 @@ test('Basic, Standard and Advance exports have mode-specific timing and speed co
   assert.equal(headers.some(x=>/machine max speed/i.test(x)),mode==='ADVANCE');
   assert.equal(headers.some(x=>/internal capacity/i.test(x)),mode!=='MINIMAL');
   assert.equal(headers.some(x=>/residence time/i.test(x)),mode!=='MINIMAL');
-  assert.equal(rows[7][9],mode==='ADVANCE'?250:220);
+  assert.equal(rows[7][mode==='MINIMAL'?4:9],mode==='ADVANCE'?250:220);
   if(mode==='ADVANCE')assert.equal(rows[7][34],220);
   if(mode!=='ADVANCE')assert(!rows[8][32]);
  }
@@ -430,7 +430,7 @@ test('Basic exports only the active product and format inline; all nine source/t
    assert.deepEqual(Array.from(output.data.tabNames),['Equipment']);
    assert.equal(grid[0][4],'Format B');assert.equal(grid[1][4],'750 mL');
    assert.equal(grid[2][4],6);assert.equal(grid[3][4],'Bottle B');assert.equal(grid[0][7],75);assert.equal(grid[1][7],300);
-   assert.equal(grid[7][9],210);assert.equal(grid[9][30],'BOTTLES/CASES');
+   assert.equal(grid[7][4],210);assert.equal(grid[9][3],'BOTTLES/CASES');
   }
   const mock=(rows,name,id)=>({getLastRow:()=>rows.length,getMaxRows:()=>Math.max(100,rows.length),getMaxColumns:()=>rows[0].length,getSheetId:()=>id,getName:()=>name,getRange:(r,col,count=1,width=1)=>({getValues:()=>Array.from({length:count},(_,i)=>Array.from({length:width},(_,j)=>rows[r-1+i]?.[col-1+j]??'')),getNumberFormats:()=>Array.from({length:count},()=>Array(width).fill('0.00'))})});
   const sheets=Array.from(output.data.tabNames,(name,i)=>mock(h.writes[i].values,name,i+1));
@@ -459,7 +459,7 @@ test('Basic omits measured discharge velocity but retains optional stop response
   const grid=h.writes[0].values,headers=grid[6];
   assert.equal(headers.some(x=>/Upstream Discharge Velocity/i.test(x)),mode!=='MINIMAL');
   const responseIndex=headers.findIndex(x=>/Stop Response/i.test(x));
-  assert.equal(responseIndex,mode==='MINIMAL'?31:35);assert.equal(grid[8][responseIndex],3);
+  assert.equal(responseIndex,mode==='MINIMAL'?15:35);assert.equal(grid[8][responseIndex],3);
   const mock=(rows,name,id)=>({getLastRow:()=>rows.length,getMaxRows:()=>rows.length,getMaxColumns:()=>rows[0].length,getSheetId:()=>id,getName:()=>name,getRange:(r,col,count=1,width=1)=>({getValues:()=>Array.from({length:count},(_,i)=>Array.from({length:width},(_,j)=>rows[r-1+i]?.[col-1+j]??'')),getNumberFormats:()=>Array.from({length:count},()=>Array(width).fill('0.00'))})});
   const sheets=h.writes.map((w,i)=>mock(w.values,['Equipment','Products & Formats','Real Data'][i],i+1));
   h.c.SpreadsheetApp.openById=()=>({getSheets:()=>sheets,getSheetByName:n=>sheets.find(s=>s.getName()===n),getName:()=> 'Workbook',getSpreadsheetTimeZone:()=> 'America/Mexico_City'});
@@ -483,7 +483,11 @@ test('Case Gallery creates an empty import workbook for each workspace mode with
     const grid=writes[0].values;
     assert.equal(grid[0][1],'');
     assert.equal(grid[1][1],'');
-    assert.equal(grid[1][29],'st-sheet-mode:'+mode);
-    assert(grid.slice(7).every(row=>row.every((value,index)=>index===29||value==='')));
+    const idIndex=mode==='MINIMAL'?31:29;
+    assert.equal(grid[1][idIndex],'st-sheet-mode:'+mode);
+    const notes=calls.find(call=>call[0]==='setNotes'&&call[1][0]===7)[2][0];
+    for(const [i,label] of grid[6].entries())if(label)assert(notes[i],label);
+    if(mode==='MINIMAL'){assert.equal(grid[6][3],'Material flow');assert.match(notes[15],/orden de paro/);assert(!grid[5].includes('Upstream timing'));}
+    assert(grid.slice(7).every(row=>row.every((value,index)=>index===idIndex||value==='')));
   }
 });

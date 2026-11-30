@@ -74,7 +74,8 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     });
     sheet.getRange(3,2).setNumberFormat('dd mmm yyyy');
     sheet.getRange(4,2).setNumberFormat('@');
-    values[0][29]='st-equipment-metadata-b-v7';
+    var groupedBasic=mode==='MINIMAL';
+    values[0][29]=groupedBasic?'st-equipment-metadata-b-v8':'st-equipment-metadata-b-v7';
     values[1][29]='st-sheet-mode:'+mode;
     values[2][29]=sheetExportLiteral_(active?.name||'');
     if(!policy.catalog){
@@ -85,10 +86,11 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     var groups=[['Equipment',3,10],['Geometry',13,4],['Upstream',17,4],['Downstream',21,2],['Speed & Sensors',23,7]];
     if(policy.capacity)groups.push(['Machine capacity',31,1]);else groups.push(['Material',31,1]);
     if(policy.dischargeVelocity)groups.push(['Upstream · Conveyor Analysis',32,policy.firstPackage?2:1]);
-    else groups.push(['Upstream timing',32,1]);
+
     if(policy.residence)groups.push(['Machine timing',34,1]);
     if(policy.maximum)groups.push(['Operating speed',35,1]);
     if(policy.dischargeVelocity)groups.push(['Upstream timing',36,1]);
+    if(groupedBasic)groups=[['Equipment',3,3],['Conveyor',6,2],['Geometry',8,4],['Upstream',12,5],['Downstream',17,2],['Speed & Sensors',19,7],['Reliability',26,6]];
     groups.forEach(function(group){values[5][group[1]-1]=group[0];});
     values[6]=sheetImportColumns_(data.layout).map(function(column){return sheetColumnHeading_(column[1]==='bottlesDischargedAtStop'?column[2]+' (bottles)':column[0]==='D'||column[0]==='E'?'General '+column[2]:column[2]);}).concat(['Equipment ID','Internal capacity\n[input bottles/cases]',sheetColumnHeading_(sheetDischargeVelocityHeading_()),sheetColumnHeading_(sheetRestartFirstPackageHeading_()),'Residence time [s]']);
     values[6].splice(3,0,'Minor MTBF\n[min]','Minor MTTR\n[min]','Major MTBF\n[min]','Major MTTR\n[min]');
@@ -108,8 +110,15 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
       values[index+7]=visible.concat([unit.id],policy.capacity?row.slice(25):[flowText],[policy.dischargeVelocity?(conveyor?unit.processData?.upstream?.dischargeVelocityMPerMinute??'':''):stopResponseRows[index][0],policy.firstPackage&&conveyor?unit.processData?.accumulation?.restartToFirstPackageSeconds??'':'',policy.residence&&!conveyor?unit.processData?.equipment?.residenceTimeSeconds??'':'',policy.maximum?unit.nominalRatePerSecond*60:'',policy.dischargeVelocity?stopResponseRows[index][0]:'']).slice(0,width).map(sheetExportLiteral_);
     });
     for(var i=equipment.length;i<slots;i++)values[i+7][29]='slot-'+book.getId()+'-'+(i+1);
-    sheet.getRange(8,30,slots,1).setNumberFormat('@');
+    if(groupedBasic){
+      for(var row=0;row<3;row++){values[row][31]=values[row][29];values[row][29]='';}
+      for(var row=6;row<values.length;row++)values[row]=ST_BASIC_SHEET_ORDER_.map(col=>values[row][col-1]);
+    }
+    var idColumn=groupedBasic?32:30;
+    sheet.getRange(8,idColumn,slots,1).setNumberFormat('@');
     sheet.getRange(1,1,values.length,width).setValues(values).setFontFamily('Arial').setFontSize(10).setFontColor('#000000').setVerticalAlignment('middle');
+    var notes=equipmentHeaderNotes_(policy);
+    sheet.getRange(7,1,1,width).setNotes([groupedBasic?ST_BASIC_SHEET_ORDER_.map(col=>notes[col-1]):notes.slice(0,width)]);
     stage='WRITE_CATALOG';
     if(policy.catalog)writeSheetCatalog_(book.insertSheet('Products & Formats',1),catalog,primary);
     if(policy.realData){
@@ -132,8 +141,8 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
       band.setBackground(sheetExportTint_(primary,.38)).setFontWeight('bold').setHorizontalAlignment('center');
       sheetExportGroupDivider_(band,sheet.getRange(7,group[1],slots+1,1),primary);
     });
-    sheet.hideColumns(30);
-    if(!policy.capacity){var flowValidation=SpreadsheetApp.newDataValidation().requireValueInList(['BOTTLES/BOTTLES','BOTTLES/CASES','CASES/CASES'],true).setAllowInvalid(false).build();sheet.getRange(8,31,slots,1).setDataValidation(flowValidation);}
+    sheet.hideColumns(idColumn);
+    if(!policy.capacity){var flowValidation=SpreadsheetApp.newDataValidation().requireValueInList(['BOTTLES/BOTTLES','BOTTLES/CASES','CASES/CASES'],true).setAllowInvalid(false).build();sheet.getRange(8,4,slots,1).setDataValidation(flowValidation);}
     if(!policy.firstPackage&&width>=33)sheet.hideColumns(33);
     if(policy.dischargeVelocity&&!policy.maximum)sheet.hideColumns(35);
     var types=SpreadsheetApp.newDataValidation().requireValueInList(supportedEquipmentTypes_(),true).setAllowInvalid(false).build();
@@ -143,7 +152,7 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     sheet.getRange(7,1,1,width).setBackground(sheetExportTint_(primary)).setFontWeight('bold').setWrap(true).setHorizontalAlignment('center').setVerticalAlignment('middle');
     if(data.rows.length){
       sheet.getRange(8,1,data.rows.length,29).setWrap(true);
-      sheet.getRange(8,4,data.rows.length,26).setNumberFormat('0.########').setHorizontalAlignment('right');
+      sheet.getRange(8,groupedBasic?5:4,data.rows.length,groupedBasic?27:26).setNumberFormat('0.########').setHorizontalAlignment('right');
       sheet.getRange(8,2,data.rows.length,1).setFontWeight('bold');
       sheet.setRowHeights(8,data.rows.length,28);
     }
@@ -168,6 +177,48 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     console.error(JSON.stringify({event:'SHEET_EXPORT_FAILED',stage:stage,message:safeSheetErrorDetail_(error)}));
     throw createSimulatorError_('SHEET_EXPORT_FAILED','Spreadsheet export could not be completed. See the technical details below.',details);
   }
+}
+
+function equipmentHeaderNotes_(policy){
+  var notes=[
+    'Selecciona el tipo físico de máquina o transportador.',
+    'Nombre con el que identificarás el equipo en la línea.',
+    'Marca Y en la máquina de referencia para evaluar la línea. Usa N en los demás equipos.',
+    'Tiempo medio de funcionamiento entre paros menores propios, en minutos.',
+    'Duración media de reparación de un paro menor, en minutos.',
+    'Tiempo medio de funcionamiento entre paros mayores propios, en minutos.',
+    'Duración media de reparación de un paro mayor, en minutos.',
+    'Tiempo medio entre fallas propias cuando los paros se registran sin separar menores y mayores.',
+    'Duración media de reparación cuando se usan paros generales.',
+    policy.maximum?'Velocidad máxima de la máquina. La velocidad nominal de operación se registra por separado.':'Velocidad normal de producción de la máquina en su unidad de salida por minuto.',
+    'Velocidad lineal de la banda en metros por minuto.',
+    'Segundos de acumulación declarados como referencia. La capacidad simulada depende de la geometría.',
+    'Longitud física instalada del transportador, en milímetros.',
+    'Longitud de la zona de reserva prime que alimenta al equipo siguiente, en milímetros.',
+    'Longitud instalada de la sección de descarga, en milímetros.',
+    'Longitud instalada de la sección de codificación, en milímetros.',
+    'Longitud del envase o caja en la dirección de avance.',
+    'Distancia entre centros de dos envases consecutivos al salir del equipo.',
+    'Tiempo de arranque del equipo que descarga sobre el transportador.',
+    'Cantidad de botellas que aún descarga el equipo al detenerse.',
+    'Distancia entre centros de envases a la entrada del equipo siguiente.',
+    'Tiempo que tarda el equipo siguiente en recuperar su ritmo, incluida la espera de prime.',
+    'Factor de velocidad de la banda respecto a la velocidad de descarga.',
+    'Factor de velocidad de la sección de codificación respecto al transportador anterior.',
+    'Factor de velocidad del transportador respecto al anterior.',
+    'Tiempo que la fotocelda de bloqueo debe permanecer cubierta para ordenar el paro.',
+    'Tiempo que la fotocelda de bloqueo debe permanecer libre para permitir el rearranque.',
+    'Reserva adicional de acumulación expresada en envases o cajas.',
+    'Sobrevelocidad respecto al tornillo de alimentación, en porcentaje.',
+    'Identificador interno que vincula los datos del equipo entre hojas.',
+    policy.capacity?'Número de botellas o cajas de entrada que caben dentro de la máquina.':'Unidad de entrada y salida. Por ejemplo, BOTTLES/CASES identifica una encajonadora.',
+    policy.dischargeVelocity?'Velocidad lineal medida en la descarga aguas arriba, en metros por minuto.':null,
+    policy.firstPackage?'Tiempo desde el rearranque hasta la llegada del primer envase.':null,
+    policy.residence?'Tiempo que permanece el producto dentro de la máquina.':null,
+    policy.maximum?'Velocidad habitual de producción en unidades de salida por minuto.':null
+  ];
+  notes[policy.dischargeVelocity?35:31]='Segundos que tarda el equipo aguas arriba en responder a la orden de paro por bloqueo. Este tiempo empieza después del retardo de la fotocelda. Si se deja vacío, el modelo usa 0 s por defecto.';
+  return notes;
 }
 
 function writeSheetActuals_(sheet,equipmentRows,primary,equipmentStart) {
@@ -212,6 +263,7 @@ function writeSheetActuals_(sheet,equipmentRows,primary,equipmentStart) {
       row[8]='=IF(LEN(A'+line+')=0,"",IF(OR(COUNT(B'+line+',F'+line+')<2,NOT(ISNUMBER($E$11)),$E$11<0),"PENDING",IF(OR(B'+line+'<0,B'+line+'>$B$6),"REVIEW MINUTES",IF(AND(ISNUMBER(H'+line+'),ABS(H'+line+')<=$E$11),"WITHIN TOLERANCE","REVIEW VARIANCE"))))';
     });
   sheet.getRange(1,1,height,width).setValues(rows).setFontFamily('Arial').setFontSize(10).setFontColor('#000000').setVerticalAlignment('middle');
+  sheet.getRange(15,1,1,10).setNotes([['Nombre vinculado a Equipment.','Minutos de paro reportados del equipo.','Porcentaje de paro reportado.','Tiempo medio entre fallas en minutos.','Tiempo medio de reparación en minutos.','Minutos esperados según confiabilidad y tiempo disponible.','Diferencia entre el paro esperado y el reportado.','Diferencia relativa frente al valor reportado.','Resultado de la comparación con la tolerancia elegida.','Identificador interno del equipo.']]);
   [[1,1,2],[1,4,2],[8,4,2],[14,1,3],[14,4,6]].forEach(function(group){
     sheet.getRange(group[0],group[1],1,group[2]).merge().setFontWeight('bold').setBackground(sheetExportTint_(primary,.38)).setHorizontalAlignment('center');
   });
@@ -306,6 +358,7 @@ function writeSheetCatalog_(sheet,catalog,primary){
   sheet.getRange(4,2,200,1).setNumberFormat('@');
   sheet.getRange(4,4,200,1).setNumberFormat('@');
   sheet.getRange(1,1,rows.length,width).setValues(rows);
+  sheet.getRange(3,1,1,width).setNotes([['Elige Product o Format. Coloca cada formato bajo su producto.','Nombre del producto o de la presentación.','Volumen de producto por botella.','Unidad utilizada para el volumen.','Longitud de botella (Product) o caja (Format), en mm.','Ancho de botella o caja, en mm.','Altura de botella o caja, en mm.','Número de botellas en una caja de este formato.']]);
   sheet.getRange(2,1,202,width).setFontFamily('Arial').setFontSize(10).setFontColor('#000000').setVerticalAlignment('middle');
   [[1,2],[3,2],[5,3]].forEach(function(group){sheet.getRange(2,group[0],1,group[1]).merge();});
   sheet.getRange(2,1,1,width).setBackground(sheetExportTint_(primary,.38)).setFontWeight('bold').setHorizontalAlignment('center');

@@ -68,6 +68,7 @@ window.STShell = function(state,actions) {
     simulationToolbar.classList.toggle('hidden',!active||view==='comparison');
     document.getElementById('header-case-actions').classList.toggle('hidden',!active);
     document.getElementById('workspace-folder-id').disabled=false;
+    document.getElementById('open-workspace-folder').disabled=!connected;
     document.getElementById('clear-workspace-folder').disabled=!connected||active;
     document.querySelectorAll('#cases-panel [data-gallery-connected]').forEach(node=>node.classList.toggle('hidden',!connected));
     document.querySelectorAll('#cases-panel [data-gallery-setup]').forEach(node=>node.classList.toggle('hidden',connected||active));
@@ -96,6 +97,10 @@ window.STShell = function(state,actions) {
   }
   function toast(message) {var el=document.getElementById('toast');el.textContent=message;el.classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(function(){el.classList.add('hidden');},4000);}
   function init(){
+    document.getElementById('open-workspace-folder').onclick=function(){
+      const id=state.bootstrap?.settings?.workspaceRootFolderId;
+      if(id)window.open('https://drive.google.com/drive/folders/'+encodeURIComponent(id),'_blank','noopener,noreferrer');
+    };
     window.STBasicMode?.init(state,{navigate:actions.navigate,refresh:sync,preview:actions.preview});
     var pin=document.getElementById('pin-header'),header=pin.closest('header');
     var panelFrame=null,lastPanelTop;

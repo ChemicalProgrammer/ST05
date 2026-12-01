@@ -697,6 +697,7 @@ function conveyorEpisodeCounter(){
 function conveyorObserver(){
   return {overflow:conveyorEpisodeCounter(),lastOverflowEvents:0,backupStop:conveyorEpisodeCounter(),emptyFeed:conveyorEpisodeCounter(),full:conveyorEpisodeCounter(),
     backupCommands:0,restarts:0,reblockedBeforeOneUnit:0,primePermissions:0,earlyEmptyAfterPrime:0,
+    refillWithoutRecovery:0,minBetweenFull:null,delayReserveLoss:0,coverageReserveShortfall:0,pulseCommands:0,clearWaitSeconds:0,primeCoveredStarvedSeconds:0,
     overflowDuringStop:0,lastBackup:null,lastReblock:null,lastPrimeEmpty:null,pendingBackup:null,pendingPrime:null,pendingRestart:null};
 }
 function updateConveyorEpisode(counter,active,time,tick,inventory){
@@ -717,18 +718,36 @@ function finishObservedBackup(zone,time,inventory,reason){
   const o=zone.observer,event=o.pendingBackup;
   if(!event)return;
   if(zone.overflowUnits>event.overflowAtCommand+1e-8)o.overflowDuringStop++;
+  if(reason==='STOP_OBSERVED'&&zone.overflowUnits>event.overflowAtCommand+1e-8&&event.peakDemand>0){
+    if(event.freeAtCoverage+1e-8<event.peakDemand)o.coverageReserveShortfall++;
+    else if(event.freeAtCommand+1e-8<event.peakDemand)o.delayReserveLoss++;
+  }
   o.lastBackup={...event,endSecond:time,endReason:reason,freeAtEnd:Math.max(0,zone.capacityUnits-inventory),
     overflowSinceCommand:zone.overflowUnits-event.overflowAtCommand};
   o.pendingBackup=null;
 }
 function observeConveyorTick(runtime,zone,up,down,inventory,backupStop,emptyFeed){
   const o=zone.observer,time=runtime.virtualSecond,tick=runtime.run.tickSeconds;
+  if(o.pendingBackup){
+    const event=o.pendingBackup;
+    // Net space required since command, including rejected units at each step.
+    const demand=inventory-event.inventoryAtCommand+zone.overflowUnits-event.overflowAtCommand;
+    event.peakDemand=Math.max(event.peakDemand,demand);
+  }
+  if(down?.availabilityState==='STARVED'&&zone.primeSignalState==='BLOCKED')o.primeCoveredStarvedSeconds+=tick;
   updateConveyorEpisode(o.backupStop,backupStop,time,tick,inventory);
   updateConveyorEpisode(o.emptyFeed,emptyFeed,time,tick,inventory);
   // Several spills in one simulation step share the same time interval.
   updateConveyorEpisode(o.overflow,zone.overflowEvents>o.lastOverflowEvents,time,tick,inventory);
   o.lastOverflowEvents=zone.overflowEvents;
-  updateConveyorEpisode(o.full,inventory>=zone.capacityUnits-1e-8,time,tick,inventory);
+  const full=inventory>=zone.capacityUnits-1e-8;
+  if(o.full.open&&!full)o.recoveryStarted=true;
+  if(o.recoveryStarted&&!full)o.minBetweenFull=Math.min(o.minBetweenFull??inventory,inventory);
+  if(full&&!o.full.open&&o.minBetweenFull!=null){
+    if(o.minBetweenFull>=.9*zone.capacityUnits)o.refillWithoutRecovery++;
+    o.minBetweenFull=null;o.recoveryStarted=false;
+  }
+  updateConveyorEpisode(o.full,full,time,tick,inventory);
   const prime=o.pendingPrime;
   if(prime){
     if(down?.actualRatePerSecond>0&&prime.firstFlowSecond==null)prime.firstFlowSecond=time;
@@ -763,6 +782,8 @@ function conveyorObserverResult(o){
       openAtBoundary:!!open};
   }
   return {version:1,overflow:summary(o.overflow),backupStop:summary(o.backupStop),emptyFeed:summary(o.emptyFeed),full:summary(o.full),
+    guide:{refillWithoutRecovery:o.refillWithoutRecovery,delayReserveLoss:o.delayReserveLoss,coverageReserveShortfall:o.coverageReserveShortfall,pulseCommands:o.pulseCommands,
+      clearWaitSeconds:o.clearWaitSeconds,primeCoveredStarvedSeconds:o.primeCoveredStarvedSeconds},
     backupCommands:o.backupCommands,backupCommandsWithOverflow:o.overflowDuringStop,restartRequests:o.restarts,reblockedBeforeOneUnit:o.reblockedBeforeOneUnit,
     primePermissions:o.primePermissions,emptyWithinFiveSecondsOfFlow:o.earlyEmptyAfterPrime,
     lastBackup:o.lastBackup,lastReblock:o.lastReblock,lastPrimeEmpty:o.lastPrimeEmpty,pendingBackup:o.pendingBackup&&{...o.pendingBackup}};
@@ -1147,7 +1168,9 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
     if(zone.observer){
       const o=zone.observer,restart=o.pendingRestart;
       o.backupCommands++;
+      if(signalState==='PULSING')o.pulseCommands++;
       o.pendingBackup={coveredSecond:o.coveredSecond,commandSecond:atSecond,signal:signalState,freeAtCoverage:o.freeAtCoverage,
+        inventoryAtCommand:getZoneInventory(zone),peakDemand:0,
         freeAtCommand:Math.max(0,zone.capacityUnits-getZoneInventory(zone)),outputAtCommand:upstream?.outputCount??null,overflowAtCommand:zone.overflowUnits};
       if(restart&&restart.firstFlowSecond!=null&&upstream&&upstream.outputCount-restart.outputAtRelease<1-1e-8){
         o.reblockedBeforeOneUnit++;
@@ -1189,6 +1212,9 @@ function updateBackupSensorSegment(runtime, zone, seconds, occupied, atSecond) {
   // The signal must stay continuously clear. A passing package restarts the
   // clear timer instead of releasing an upstream stop from one normal gap.
   if (zone.backupActive && signalState === 'CLEAR' && (zone.discreteItems||zone.waitingUnits<=zone.backupRestartWaitingUnits)) {
+    if(zone.observer&&getZoneEntrySpace(zone)>=1){
+      zone.observer.clearWaitSeconds+=Math.min(seconds,Math.max(0,zone.clearTimeDelaySeconds-zone.backupClearCandidateSeconds));
+    }
     zone.backupClearCandidateSeconds += seconds;
     if (zone.backupClearCandidateSeconds+1e-8 < zone.clearTimeDelaySeconds) return;
     if(zone.observer)finishObservedBackup(zone,atSecond,getZoneInventory(zone),'SIGNAL_RELEASED');
@@ -2781,7 +2807,7 @@ function switchRuntimeProduct(runtime,id){
       next.observer=old.observer;
       for(const counter of [next.observer.backupStop,next.observer.emptyFeed,next.observer.full,next.observer.overflow])updateConveyorEpisode(counter,false,runtime.virtualSecond,0,0);
       finishObservedBackup(old,runtime.virtualSecond,getZoneInventory(old),'FORMAT_CHANGE');
-      next.observer.pendingPrime=null;next.observer.pendingRestart=null;
+      next.observer.recoveryStarted=false;next.observer.minBetweenFull=null;next.observer.pendingPrime=null;next.observer.pendingRestart=null;
     }
     if(next.dynamic&&old.dynamic)for(const key of ['boostRequests','boostSeconds','nominalSeconds','stoppedSeconds','rampSeconds','speedIntegral','observedSeconds','peakSpeedMmPerSecond'])next.dynamic[key]=old.dynamic[key];
     for(const key of ['backupShortfallMm','emptyShortfallMm','backupStopOverlapSeconds','emptyStarvedOverlapSeconds','backupStopEpisodes','emptyStarvedEpisodes','overflowUnits','overflowEvents','blockingEquivalentSeconds','starvingEquivalentSeconds','constraintLossEquivalentSeconds','inventoryIntegralUnitSeconds','maximumInventoryUnits','emptyInventorySeconds','backupSignalBlockedSeconds','backupSignalPulsingSeconds','backupSignalClearSeconds','primeTriggerCount','backupTriggerCount'])next[key]=old[key];

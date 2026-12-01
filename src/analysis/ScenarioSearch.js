@@ -12,10 +12,16 @@ export const SCENARIO_SEARCH_PROFILES = Object.freeze({
   MEDIUM: {explorationSeconds:600,confirmationSeconds:1800,maxCandidates:128,maxSearchMs:300000,maxWithoutImprovement:32,maxFactors:3,passes:2,finalists:6,fullHorizonFinalists:2},
   HIGH: {explorationSeconds:900,confirmationSeconds:1800,maxCandidates:256,maxSearchMs:600000,maxWithoutImprovement:48,maxFactors:4,passes:3,finalists:6,fullHorizonFinalists:3}
 });
+const PHYSICAL_SCENARIO_FIDELITIES = new Set(['PHYSICAL_FAST_V1','PHYSICAL_BALANCED_V1','PHYSICAL_PRECISE_V1']);
+
 export function scenarioSearchSettings(raw) {
   // Basic owns its experiment settings. Hidden Standard/Advance preferences
   // must not silently turn an automatic search into an exhaustive one.
-  if(raw?.automaticBasic===true)return {speedProfile:'FAST',automaticBasic:true};
+  if(raw?.automaticBasic===true){
+    const settings={speedProfile:'FAST',automaticBasic:true};
+    if(['FAST','BALANCED','PRECISE'].includes(raw.numericalResolution))settings.numericalResolution=raw.numericalResolution;
+    return settings;
+  }
   return {speedProfile:['FAST','BALANCED','THOROUGH'].includes(raw?.speedProfile)?raw.speedProfile:'BALANCED'};
 }
 export function scenarioSearchSettingsSignature(raw) {
@@ -157,7 +163,7 @@ export function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings
     const sourceSeconds=Number(run.durationSeconds)||3600;
     const window=seconds=>scheduled?sourceSeconds:Math.min(sourceSeconds,seconds);
     delete copy.scenarioWarmupSeconds;
-    copy.scenarioFidelity='PHYSICAL_FAST_V1';copy.numericalResolution='FAST';copy.scenarioControlEvidenceVersion=1;
+    copy.numericalResolution=settings.numericalResolution||'FAST';copy.scenarioFidelity='PHYSICAL_'+copy.numericalResolution+'_V1';copy.scenarioControlEvidenceVersion=1;
     if(confirmation==='validation'||confirmation==='diagnosis'){
       copy.durationSeconds=confirmation==='validation'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(900);
       copy.scenarioFidelity='PHYSICAL_PRECISE_V1';copy.numericalResolution='PRECISE';
@@ -177,7 +183,7 @@ export function planScenarioFinalistRanking(run,level,candidateCount,options={})
   if(settings.automaticBasic){
     const horizon=basicScenarioConfirmationHorizon(run,options.equipment||[]),rankRun=scenarioSearchRun(run,level,'ranking',3,settings,options.equipment);
     const staged=candidateCount>1;
-    return {policy:'ZERO_PHYSICAL_RANKING_V1',staged,reason:staged?'SOURCE_SEED_PHYSICAL_RANKING':'ONE_FINALIST',screenRun,fullRun:rankRun,confirmationRun:fullRun,confirmationHorizon:horizon,fullHorizonFinalists:Math.min(2,candidateCount),screeningSeedOffset:0,rankingSeedOffset:0,confirmationSeedOffset:1000003,interpretation:'Matched physical FAST experiments and independent PRECISE confirmation; no fluid model. Original-horizon verification is separate.'};
+    return {policy:'ZERO_PHYSICAL_RANKING_V1',staged,reason:staged?'SOURCE_SEED_PHYSICAL_RANKING':'ONE_FINALIST',screenRun,fullRun:rankRun,confirmationRun:fullRun,confirmationHorizon:horizon,fullHorizonFinalists:Math.min(2,candidateCount),screeningSeedOffset:0,rankingSeedOffset:0,confirmationSeedOffset:1000003,interpretation:'Matched physical '+(settings.numericalResolution||'FAST')+' experiments and independent PRECISE confirmation; no fluid model. Original-horizon verification is separate.'};
   }
   // A short prefix does not represent an entire shift/calendar/product program.
   // Keep every finalist when the run has explicit changes over time.
@@ -291,7 +297,7 @@ export function scenarioPairedEvidence(base,candidate) {
 // looking at the independent confirmation. No optional stopping on its p-value.
 export function planScenarioConfirmation(base,candidate,methodology={},options={}) {
   const issue=scenarioComparisonEvidenceIssue(base,candidate);
-  if(options.automaticBasic&&((base?.scenarioFidelity&&base.scenarioFidelity!=='PHYSICAL_FAST_V1')||(candidate?.scenarioFidelity&&candidate.scenarioFidelity!=='PHYSICAL_FAST_V1')))return {rounds:null,status:'BASIC_PHYSICAL_PILOT_REQUIRED',policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};
+  if(options.automaticBasic&&[base,candidate].some(value=>value?.scenarioFidelity&&!PHYSICAL_SCENARIO_FIDELITIES.has(value.scenarioFidelity)))return {rounds:null,status:'BASIC_PHYSICAL_PILOT_REQUIRED',policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};
   if(issue)return {rounds:null,status:issue,policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};
   const baseSeeds=base.roundMetrics.map(row=>row.seed),candidateSeeds=candidate.roundMetrics.map(row=>row.seed);
   if(!scenarioValidConfirmationPilotSeeds(baseSeeds)||!scenarioValidConfirmationPilotSeeds(candidateSeeds)||baseSeeds.length!==candidateSeeds.length||baseSeeds.some(seed=>!candidateSeeds.includes(seed)))return {rounds:null,status:'INVALID_PILOT_REPLICATIONS',policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};
@@ -708,7 +714,7 @@ export function planZeroFlowOFAT(simulation,{limit=30,levelScale=1,recommendatio
   return {policy:'ZERO_OFAT_V1',diagnostic,groups,probes,eligibleProbes:groups.reduce((sum,g)=>sum+g.levels.length,0),omittedProbes:groups.reduce((sum,g)=>sum+g.levels.length,0)-probes.length,omitted,interpretation:'One field per run; all other inputs frozen. Numeric ranges are exploratory, not verified installation limits.'};
 }
 export function selectZeroFlowFactors(plan,observations,baseline,limit=3){
-  const valid=observations.filter(o=>o.result&&Number.isFinite(o.result.overflowUnits)&&o.changes?.length===1&&o.result.scenarioFidelity==='PHYSICAL_FAST_V1'&&!scenarioComparisonEvidenceIssue(baseline,o.result)&&o.result.roundMetrics.every(r=>baseline.roundMetrics.some(b=>b.seed===r.seed))&&o.result.roundMetrics.length===baseline.roundMetrics.length);
+  const valid=observations.filter(o=>o.result&&Number.isFinite(o.result.overflowUnits)&&o.changes?.length===1&&PHYSICAL_SCENARIO_FIDELITIES.has(o.result.scenarioFidelity)&&!scenarioComparisonEvidenceIssue(baseline,o.result)&&o.result.roundMetrics.every(r=>baseline.roundMetrics.some(b=>b.seed===r.seed))&&o.result.roundMetrics.length===baseline.roundMetrics.length);
   const ranked=[];
   for(const g of plan.groups){
     const rows=valid.filter(r=>r.factorId===g.id);

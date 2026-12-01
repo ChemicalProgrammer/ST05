@@ -2,7 +2,7 @@
 window.STMinimalMode=(function(){
   'use strict';
   var state,actions,initialized=false,importing=false,starting=false,searching=false,searchSaving=false,buildingCards=false,timer=null,stopRequested=false;
-  var runStopRequested=false,runStopTask=null;
+  var runStopRequested=false,runStopTask=null,guidedRun=null;
   var runStartedAt=null,searchStartedAt=null;
   var runProgress=0,searchProgress=0,searchCard=null,searchCompleted=0,searchTotal=1,tableKey='',resultKey='',scenarioOwner=null,scenarioResult=null,readinessCache=null,searchMessage='',lastOwner=null;
   var tiers=['ZERO','MEDIUM','HIGH'],searchTiers=[];
@@ -517,6 +517,53 @@ window.STMinimalMode=(function(){
     else host.replaceChildren();
     diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
   }
+  function inputReady(sim){
+    if(!sim||reviewRequired(sim)||(sim.equipment||[]).length<2)return false;
+    if(!el('minimal-duration').checkValidity()||!el('minimal-rounds').checkValidity())return false;
+    try{return window.SimulatorEngine?.validateSimulationInput({case:{...state.activeCase,equipment:sim.equipment},run:sim.dynamicConfig}).ok===true;}
+    catch(_){return false;}
+  }
+  function syncGuidance(sim,r,running,canSearch,saved){
+    const ready=inputReady(sim),finished=!!r&&canSearch&&!running;
+    const signature=saved?sourceSignature(sim):null;
+    const evaluated=finished&&tiers.every(tier=>(sim.whatIf?.evaluations||[]).some(entry=>
+      ownedScenarioResult(entry,sim,[tier])&&entry.sourceSignature===signature&&completedOutcome({started:true,status:entry.status})));
+    const states={
+      'minimal-equipment':ready,'vgraph-profile':ready,'minimal-simulation':finished,
+      'minimal-diagnosis':finished&&!!window.STSettings?.observationResultReady(sim),'minimal-optimization':evaluated
+    };
+    const es=document.documentElement.lang==='es';
+    for(const [id,complete] of Object.entries(states)){
+      const title=el(id)?.querySelector('.subsection-heading-title');if(!title)continue;
+      let badge=title.querySelector('.minimal-step-state');
+      if(!badge){badge=node('span',null,'minimal-step-state');badge.setAttribute('role','img');title.append(badge);}
+      if(badge.dataset.complete!==String(complete)){
+        badge.dataset.complete=String(complete);badge.innerHTML=complete?(window.STIcons?.svg('check')||'✓'):'';
+      }
+      const label=es?(complete?'Paso completado':'Paso pendiente'):(complete?'Step complete':'Step pending');
+      badge.setAttribute('aria-label',label);badge.title=label;
+    }
+    const editable=!state.activeCase?.archived;
+    const nextRun=ready&&!finished&&!busy()&&!state.saving&&editable;
+    const nextSearch=finished&&!evaluated&&!busy()&&!state.saving&&editable;
+    for(const [id,next] of [['minimal-run',nextRun],['minimal-search',nextSearch]]){
+      const button=el(id);button.classList.toggle('minimal-next-step',next&&!button.disabled);
+      if(next)button.setAttribute('aria-description',es?'Siguiente paso':'Next step');else button.removeAttribute('aria-description');
+    }
+    const select=el('minimal-scenario-resolution');select.value=state.activeCase?.metadata?.basicScenarioResolution||'FAST';
+    select.disabled=busy()||state.saving||!editable;
+    for(const option of select.options)option.textContent=es?{FAST:'Rápida',BALANCED:'Equilibrada',PRECISE:'Precisa'}[option.value]:{FAST:'Fast',BALANCED:'Balanced',PRECISE:'Precise'}[option.value];
+    el('minimal-scenario-resolution-label').textContent=es?'Resolución':'Resolution';
+    select.title=es?'Resolución de las pruebas de búsqueda. La confirmación final utiliza Precise.':'Resolution of search trials. Final confirmation uses Precise.';
+    if(guidedRun&&guidedRun.key===ownerKey()&&finished&&r!==guidedRun.previous){
+      const key=guidedRun.key;guidedRun=null;runProgress=100;progress('minimal-run-progress',100);
+      expandForAction('minimal-optimization');
+      window.requestAnimationFrame(()=>{
+        if(ownerKey()!==key||busy()||!isMinimal())return;
+        el('minimal-optimization').scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'end'});
+      });
+    }
+  }
   function sync(current){
     state=current;if(!initialized||state.restoringCaseView||state.restoringSimulation)return;
     var active=isMinimal()&&!!state.activeCase,sim=active?owner():null,k=active?ownerKey():null;
@@ -529,7 +576,7 @@ window.STMinimalMode=(function(){
     el('settings-case-report').hidden=isMinimal();
     window.STLinePerformance?.syncBasicSection?.(active,sim,k!==lastOwner);
     if(becameVisible)window.STEquipmentTable?.refresh();
-    if(k!==lastOwner){lastOwner=k;durationKey=roundsKey=tableKey=resultKey='';resetRoundView();clearScenarios();readinessCache=null;searchMessage='';runProgress=0;searchProgress=0;}
+    if(k!==lastOwner){guidedRun=null;lastOwner=k;durationKey=roundsKey=tableKey=resultKey='';resetRoundView();clearScenarios();readinessCache=null;searchMessage='';runProgress=0;searchProgress=0;}
     var lock=busy();
     syncSimulationManagement(active,lock||state.saving||!!window.STSimulation2D?.isRunning?.());
     document.querySelectorAll('#basic-case-actions button').forEach(function(b){if(lock&&!b.disabled){b.disabled=true;b.dataset.minimalLock='true';}else if(!lock&&b.dataset.minimalLock==='true'){b.disabled=false;delete b.dataset.minimalLock;}});
@@ -565,6 +612,7 @@ window.STMinimalMode=(function(){
     var message=searchMessage||(!canSearch&&r?'Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+(readiness.differencePath?' · '+readiness.differencePath:'')+')':''):'');
     el('minimal-search-message').textContent=tr(message);show('minimal-search-message',!!message&&!searching&&!runStopRequested);
     renderScenarios(sim,r);
+    syncGuidance(sim,r,running,canSearch,saved);
     if(lock)monitor();actions.activity?.();
   }
   function expandForAction(id){
@@ -580,7 +628,7 @@ window.STMinimalMode=(function(){
   }
   function stopRun(){
     if(!starting||runStopRequested)return runStopTask;
-    var sim=owner(),key=ownerKey();runStopRequested=true;clearRunDisplay();
+    var sim=owner(),key=ownerKey();guidedRun=null;runStopRequested=true;clearRunDisplay();
     // Assign the task before cancellation resolves the run's first-result promise.
     runStopTask=Promise.resolve().then(async function(){
       await actions.stopRun();
@@ -595,6 +643,7 @@ window.STMinimalMode=(function(){
     if(!applyDuration()||!applyRounds())return;
     // Let the canonical editor and physical engine validate corrected values.
     if((sim.equipment||[]).length<2){actions.error({message:tr('At least two equipment units are required for simulation.')});return;}
+    guidedRun={key:ownerKey(),previous:sim.results};
     starting=true;runStopRequested=false;runStopTask=null;runStartedAt=performance.now();runProgress=0;searchMessage='';resultKey='';resetRoundView();
     try{
       var exit=exitScenarioResults(sim);
@@ -606,7 +655,7 @@ window.STMinimalMode=(function(){
       clearScenarios();
       el('run-calculation-mode').value='FAST';expandForAction('minimal-simulation');sync(state);
       await actions.run();
-    }catch(error){if(!runStopRequested)actions.error(error);}finally{
+    }catch(error){guidedRun=null;if(!runStopRequested)actions.error(error);}finally{
       if(runStopTask)await runStopTask;
       starting=false;runStopRequested=false;runStopTask=null;runStartedAt=null;sync(state);
     }
@@ -719,6 +768,14 @@ window.STMinimalMode=(function(){
     el('minimal-rounds').onchange=applyRounds;
     el('minimal-resolution').onchange=function(){
       if(!this.disabled)window.STSettings.setNumericalResolution(this.value);
+      sync(state);
+    };
+    el('minimal-scenario-resolution').onchange=function(){
+      if(this.disabled||!state.activeCase)return;
+      const value=['FAST','BALANCED','PRECISE'].includes(this.value)?this.value:'FAST';
+      state.activeCase.metadata={...state.activeCase.metadata,basicScenarioResolution:value};
+      actions.markReset();
+      window.dispatchEvent(new CustomEvent('st-scenario-search-settings-change',{detail:{caseId:state.activeCase.id}}));
       sync(state);
     };
     el('minimal-round-view').onchange=function(){

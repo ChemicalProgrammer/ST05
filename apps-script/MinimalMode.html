@@ -358,42 +358,6 @@ window.STMinimalMode=(function(){
       };
     }
   }
-  function conveyorFieldGuide(es){
-    const guide=node('details');
-    guide.append(node('summary',es?'Guía de campo de transportadores':'Conveyor field guide'));
-    const sections=[["Backup","Backup"],["Prime","Prime"],["Length and capacity","Longitud y capacidad"]];
-    const entries=[
-      [0,"Moving packs trigger backup","Increase the detection delay within the available stopping reserve.","Una caja larga o un grupo en movimiento provoca paro por backup.","Aumentar el retardo de bloqueo si hay reserva. Medir la duración de los pulsos normales, incluso a velocidad baja, y el máximo tiempo disponible ante una cola real. Debe existir una ventana entre ambos."],
-      [0,"Space runs out between coverage and command","Shorten detection delay while preserving normal pulse rejection.","Al cubrirse el sensor hay espacio suficiente, pero se agota antes de que salga la orden de paro.","Reducir el retardo de bloqueo. Contar las unidades que entran entre sensor cubierto y orden del PLC. Verificar que aún se distinguen los pulsos normales."],
-      [0,"Reserve is already insufficient at coverage","Move backup toward the downstream machine for earlier queue detection.","Al cubrirse el sensor ya falta espacio para recibir la descarga residual.","Mover el backup hacia la máquina de salida para detectar antes la cola. Contar unidades adicionales hasta la última descarga y descontar las retiradas en ese intervalo. Incluir la fase de ciclo con mayor descarga residual."],
-      [0,"Short stops consistently leave excess space","Test moving backup toward the upstream machine across formats and stopping phases.","La máquina se detiene por paros cortos y siempre sobra espacio después de la última descarga.","Evaluar mover el backup hacia la máquina de entrada. Medir reserva sobrante en varios episodios y formatos. Conservar espacio para la variación de la respuesta al paro."],
-      [0,"Brief gaps release the machine and it reblocks","Increase release delay and compare transient gaps with sustained clearance.","Un hueco entre cajas libera la máquina y a los pocos segundos vuelve a bloquearse.","Aumentar el retardo de liberación. Comparar huecos pasajeros con despejes reales. Contar rearranques seguidos de un nuevo bloqueo."],
-      [0,"The zone clears but the machine still waits","Separate beam clearance, release permission and first discharge before reducing release delay.","Se despejó la zona y ya cabe producto, pero la máquina anterior sigue esperando.","Reducir el retardo de liberación si retiene el permiso. Separar sensor libre → permiso de marcha → primera descarga. Identificar qué intervalo concentra la espera."],
-      [0,"Pulse rejection and stopping reserve conflict","Test backup position and detection delay separately and together.","Un retardo corto produce falsos paros y uno suficientemente largo consume la reserva ante una cola real.","Ajustar posición y retardo de bloqueo. Buscar un punto que detecte antes la cola, medir allí el paso normal y comprobar el espacio restante después de parar."],
-      [0,"Residual output varies with stop phase","Measure residual discharge by cycle phase and size stopping reserve accordingly.","Con idéntica orden de paro, la máquina entrega cantidades residuales muy diferentes.","Revisar secuencia de paro y dimensionar la reserva por fase del ciclo. Registrar producto interno, movimientos pendientes y última descarga. Repetir en varias fases y formatos."],
-      [1,"A single pack authorizes restart","Compare transit pulses with sustained accumulation before increasing presence delay.","Un producto aislado autoriza el arranque y la máquina vuelve a quedarse sin alimentación.","Aumentar el retardo de presencia si permite distinguir paso de reserva. Comparar la duración de la señal en tránsito con la de una cola estable."],
-      [1,"Restart consumes the accumulated reserve","Move prime farther from downstream infeed and measure consumption minus arrivals.","La señal permanece cubierta, pero se agota la reserva durante el arranque.","Alejar el prime de la entrada de la máquina siguiente para exigir más cola. Medir consumo menos llegadas desde la orden de marcha hasta estabilizarse. Verificar que el producto pueda alcanzar la alimentación a tiempo."],
-      [1,"Usable reserve exists before the queue reaches prime","Test moving prime closer to the infeed and confirm sustained supply.","Hay inventario suficiente y la máquina está lista, pero la cola tarda en alcanzar el sensor.","Acercar el prime a la entrada de esa máquina. Contar la reserva aprovechable y comprobar que mantiene la alimentación al arrancar."],
-      [1,"Prime is covered but permission is late","Time coverage to permission and identify the active timer or interlock.","La cola ya cubrió el prime de forma estable, pero el permiso llega tarde.","Revisar retardo de presencia y demás permisos. Medir sensor cubierto → permiso. Identificar temporizador activo, estado de equipo listo, alarmas y dependencias."],
-      [1,"A transient gap stops a supplied machine","Check run-permissive logic and loss-of-presence delay.","Un hueco fugaz durante marcha provoca paro aunque la entrada sigue alimentada.","Revisar lógica de marcha y retardo por pérdida de presencia. Comprobar si el diseño requiere prime para arrancar o también durante marcha. Contrastar la pérdida de señal con la alimentación efectiva."],
-      [1,"Transient groups authorize restart and reserve is insufficient","Test prime position and presence delay together after sizing restart reserve.","Grupos pasajeros autorizan el arranque y, aun con cola estable, falta reserva.","Ajustar posición y retardo de presencia. Dimensionar primero la reserva para el arranque. En la posición elegida, medir pulsos de paso y ocupación sostenida."],
-      [1,"Prime stays covered while the machine starves","Trace a unit through guides and transfer to check for slip or jams.","El prime permanece cubierto mientras la máquina está sin alimentación.","Revisar transporte, guías y transferencia. Seguir físicamente una unidad desde el sensor hasta la entrada. Buscar patinaje, atascos o transferencia irregular."],
-      [2,"Frequent short interruptions fill the buffer","Convert peak net arrivals beyond available reserve to required usable length.","Una interrupción breve y frecuente llena toda la zona útil.","Capacidad adicional. Calcular el máximo saldo acumulado de entradas menos salidas durante el episodio. Descontar espacios libres al inicio y preservar la reserva de paro. Convertir unidades faltantes a metros con el paso acumulado del formato."],
-      [2,"Upstream microstops drain the critical machine’s supply","Check initial inventory and consumption before adding accumulation length.","Microparos aguas arriba vacían el conveyor y dejan sin producto a la máquina limitante.","Reserva operativa y, si hace falta, longitud. Medir inventario inicial y consumo durante el microparo. Si al inicio sobraba espacio, investigar por qué había poca reserva."],
-      [2,"The next interruption starts with a nearly full buffer","Compare net discharge during recovery with time between interruptions.","El primer paro se absorbe bien y el siguiente encuentra la zona casi llena.","Capacidad de recuperación. Medir salida menos entrada durante la recuperación. Comparar el tiempo de vaciado con el tiempo entre paros."],
-      [2,"Large gaps or unusable areas limit capacity","Measure usable package positions and inspect guides and transfers.","Se alcanza el límite operativo con huecos grandes o zonas inutilizables.","Capacidad efectiva, guías y transferencias. Contar las unidades que el formato admite realmente. Verificar estabilidad del producto y presión admisible en acumulación."],
-      [2,"Loss occurs only at a particular format or speed","Compare pulse duration and packages per metre by recipe.","La pérdida aparece solo con un formato o a velocidad baja.","Receta de control, detección y capacidad por formato. Medir por separado la duración de los pulsos y las unidades por metro."],
-      [2,"Many short interruptions and a few long ones","Group by duration and compare recoverable output and downstream clearing capacity.","Hay muchos paros cortos y unos pocos muy largos.","Selección de eventos que justifiquen ampliar. Agrupar por duración y frecuencia. Estimar producción final recuperable para cada longitud y comprobar si el equipo siguiente puede vaciar la cola."]
-    ];
-    for(const [index,title] of sections.entries()){
-      guide.append(node('h4',title[es?1:0]));
-      for(const [section,enCase,enAction,esCase,esAction] of entries){
-        if(section!==index)continue;
-        const item=node('details');item.append(node('summary',es?esCase:enCase),node('p',es?esAction:enAction));guide.append(item);
-      }
-    }
-    return guide;
-  }
   function renderLineDiagnosis(host,sim,data){
     const es=document.documentElement.lang==='es';
     const findings=[];
@@ -463,6 +427,8 @@ window.STMinimalMode=(function(){
       for(const finding of findings.splice(zoneStart)){
         const existing=byObservation.get(finding.description);
         if(existing){
+          existing.overflow ||= finding.overflow;
+          existing.episodes=Math.max(existing.episodes,finding.episodes);
           existing.cause+=' '+finding.cause;
           existing.alternatives.push(...finding.alternatives);
         }else byObservation.set(finding.description,finding);
@@ -490,10 +456,10 @@ window.STMinimalMode=(function(){
         finding.alternatives.push({tier:'HIGH',solution:t('Compare replacement of '+name+' with a more reliable machine using its specified failure and repair times.','Comparar el reemplazo de '+name+' por un equipo más confiable, usando sus tiempos especificados entre fallas y de reparación.')});
       }
     }
-    findings.sort((a,b)=>Number(b.overflow)-Number(a.overflow)||b.seconds-a.seconds||b.episodes-a.episodes);
+    findings.sort((a,b)=>Number(b.overflow)-Number(a.overflow)||b.seconds-a.seconds||b.episodes-a.episodes||a.name.localeCompare(b.name));
     host.replaceChildren();
     if(!findings.length){
-      host.append(node('p',t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.')),conveyorFieldGuide(es));
+      host.append(node('p',t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.')));
       return;
     }
     const wrapper=node('div');
@@ -520,14 +486,16 @@ window.STMinimalMode=(function(){
       const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
       for(const option of alternatives){
         const item=node('li');
-        item.append(node('strong',tiers[option.tier]),document.createTextNode(' · '+option.solution));
+        const tierLabel=node('strong',tiers[option.tier]);
+        tierLabel.dataset.tier=option.tier;
+        item.append(tierLabel,document.createTextNode(' · '+option.solution));
         list.append(item);
       }
       cell.append(list);row.append(cell);
     }
     enableDiagnosisSelection(body);
     wrapper.append(table);
-    host.append(wrapper,conveyorFieldGuide(es));
+    host.append(wrapper);
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;

@@ -458,7 +458,15 @@ export function scenarioControlDiagnostics(result,equipment=[],config={}){
     const mean=get=>observed.length&&observed.every(o=>Number.isFinite(get(o)))?observed.reduce((n,o)=>n+get(o),0)/observed.length:null;
     const down=machines.find(m=>m.equipmentId===z.downstreamControlEquipmentId);
     const overflowSeconds=mean(o=>o.overflow?.totalSeconds);
-    if(Number.isFinite(overflowSeconds))observedValues.overflowSeconds=overflowSeconds;
+    signal('LENGTH','overflowSeconds',overflowSeconds,'Product overflow','Desbordamiento de producto','s');
+    signal('RECOVERY','refillWithoutRecovery',mean(o=>o.guide?.refillWithoutRecovery),'Buffer refilled before inventory fell below 90%','Nueva saturación sin bajar de 90% de ocupación','episodes');
+    const fullSeconds=mean(o=>o.full?.totalSeconds);
+    if(Number.isFinite(fullSeconds))observedValues.fullSeconds=fullSeconds;
+    signal('BACKUP_DELAY','delayReserveLoss',mean(o=>o.guide?.delayReserveLoss),'Reserve consumed during detection delay','Reserva consumida durante el retardo','episodes');
+    signal('BACKUP_POSITION','coverageReserveShortfall',mean(o=>o.guide?.coverageReserveShortfall),'Reserve already insufficient at sensor coverage','Reserva insuficiente al cubrir el sensor','episodes');
+    signal('BACKUP_DELAY','pulseCommands',mean(o=>o.guide?.pulseCommands),'Moving packages triggered a stop','Paso de producto activó el paro','episodes');
+    signal('CLEAR_DELAY','clearWaitSeconds',mean(o=>o.guide?.clearWaitSeconds),'Clear beam with entry space during release delay','Haz libre y espacio de entrada durante el retardo de liberación','s');
+    signal('TRANSFER','primeCoveredStarvedSeconds',mean(o=>o.guide?.primeCoveredStarvedSeconds),'Covered prime with downstream starvation','Prime cubierto con falta de alimentación aguas abajo','s');
     signal('PRIME','earlyEmpty',mean(o=>o.emptyWithinFiveSecondsOfFlow),'Empty after prime','Vacío después de prime','episodes');
     signal('CLEAR_DELAY','reblock',mean(o=>o.reblockedBeforeOneUnit),'Reblocked before one unit','Rebloqueo antes de una unidad','episodes');
     signal('BACKUP_POSITION','stopOverflow',mean(o=>o.backupCommandsWithOverflow),'Backup with overflow','Backup con desbordamiento','episodes');
@@ -513,15 +521,15 @@ export function scenarioControlDiagnostics(result,equipment=[],config={}){
     add('ZERO','PRIME',primePath,['earlyEmpty','primeWait'],'Test the restart reserve at the prime sensor.','Probar la reserva de arranque ajustando la posición del prime.');
     const pulseBlocking=zone.pulseConflict&&zone.observedValues.blocked>0;
     const backupEvidence=pulseBlocking?['stopOverflow','pulse','blocked']:['stopOverflow'];
-    add('ZERO','BACKUP_DELAY','processData.accumulation.blockedTimeDelaySeconds',['pulse'],'Test the backup delay against the normal package passage time.','Probar el retardo de bloqueo frente al tiempo de paso normal del producto.');
-    add('ZERO','CLEAR_DELAY','processData.accumulation.clearTimeDelaySeconds',['reblock'],'Test the release delay after repeated reblocking.','Probar el retardo de liberación después de rebloqueos.');
+    add('ZERO','BACKUP_DELAY','processData.accumulation.blockedTimeDelaySeconds',['pulse','pulseCommands','delayReserveLoss'],'Test the backup delay against the normal package passage time.','Probar el retardo de bloqueo frente al tiempo de paso normal del producto.');
+    add('ZERO','CLEAR_DELAY','processData.accumulation.clearTimeDelaySeconds',['reblock','clearWaitSeconds'],'Test the release delay after repeated reblocking.','Probar el retardo de liberación después de rebloqueos.');
     const belt=geometry?.accumulation;
     const speedPath=belt?.speedMode==='MANUAL'&&belt.conveyorSpeedMmPerSecond>0?'conveyorSpeedMmPerSecond':belt?.speedMode!=='DYNAMIC'&&(belt?.conveyorSpeedFactorPercent??geometry?.speedAndSensors?.conveyorSpeedFactorVsDischargeVelocityPercent)>0?'conveyorSpeedFactorPercent':null;
     if(speedPath)add('ZERO','SPEED','processData.accumulation.'+speedPath,['starts'],'Test the installed conveyor speed against repeated downstream starts.','Probar la velocidad del conveyor instalado por arranques repetidos aguas abajo.');
     add('ZERO','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test the stopping reserve at the backup sensor.','Probar la reserva de paro ajustando la posición del backup.');
     // Blocking alone also occurs at the sensor threshold with room left.
-    if(zone.observedValues.starved>0||zone.observedValues.full>0&&zone.observedValues.blocked>0){
-      add('MEDIUM','LENGTH','processData.geometry.lactMm',['full','starved','blocked'],'Test usable length where reserve ran out or a full zone also showed blocking.','Probar longitud útil donde se agotó la reserva o hubo saturación y bloqueo.');
+    if(zone.observedValues.overflowSeconds>0||zone.observedValues.starved>0||zone.observedValues.full>0&&zone.observedValues.blocked>0){
+      add('MEDIUM','LENGTH','processData.geometry.lactMm',['full','starved','blocked','overflowSeconds'],'Test usable length where reserve ran out or a full zone also showed blocking.','Probar longitud útil donde se agotó la reserva o hubo saturación y bloqueo.');
       add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
     }
   }

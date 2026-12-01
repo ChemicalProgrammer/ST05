@@ -361,12 +361,11 @@ window.STMinimalMode=(function(){
       };
     }
   }
-  function renderLineDiagnosis(host,sim,data){
+  function diagnosisTable(sim,diag){
     const es=document.documentElement.lang==='es';
     const findings=[];
     const t=(en,sp)=>es?sp:en;
-    const diag=data.controlDiagnosis;
-    const names=new Map((sim.equipment||[]).map(item=>[item.id,item.name||item.id]));
+    const names=new Map((sim.equipment||[]).map(item=>[item.id,item.name]));
     const duration=diag?.durationSeconds;
     function add(name,type,description,cause,tier,solution,seconds,episodes=0,overflow=false){
       if(!Number.isFinite(seconds)||seconds<=0||!(duration>0))return;
@@ -380,7 +379,7 @@ window.STMinimalMode=(function(){
     for(const z of diag?.zones||[]){
       const v=z.observedValues;
       if(!v||!z.observedRounds||z.observedRounds!==diag.rounds)continue;
-      const name=z.name||z.equipmentId;
+      const name=names.get(z.equipmentId)||t('Unnamed conveyor','Transportador sin nombre');
       const up=names.get(z.upstreamId),down=names.get(z.downstreamId);
       const location=[up&&t('after ','después de ')+up,down&&t('before ','antes de ')+down].filter(Boolean).join(', ');
       const target=location?name+' ('+location+')':name;
@@ -447,7 +446,7 @@ window.STMinimalMode=(function(){
       }
     }
     for(const m of diag?.machines||[]){
-      const name=m.name||m.equipmentId;
+      const name=names.get(m.equipmentId)||t('Unnamed machine','Equipo sin nombre');
       const type=sim.equipment?.find(item=>item.id===m.equipmentId)?.type;
       const repair=m.reliability?.mttrRatio>1;
       const finding=add(name,type,t('Internal downtime','Paro por falla propia'),
@@ -460,9 +459,18 @@ window.STMinimalMode=(function(){
       }
     }
     findings.sort((a,b)=>b.seconds-a.seconds||Number(b.overflow)-Number(a.overflow)||b.episodes-a.episodes||a.name.localeCompare(b.name));
+    const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
+      const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
+    return {language:es?'es':'en',headers:titles,emptyMessage:t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.'),rows:findings.map(f=>({
+      equipment:f.name,type:f.type,observation:f.description,cause:f.cause,
+      solutions:f.alternatives.map(a=>({tier:a.tier,label:tiers[a.tier],text:a.solution}))
+    }))};
+  }
+  function renderLineDiagnosis(host,data){
+    const es=data.language==='es';
     host.replaceChildren();
-    if(!findings.length){
-      host.append(node('p',t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.')));
+    if(!data.rows.length){
+      host.append(node('p',data.emptyMessage));
       return;
     }
     const wrapper=node('div');
@@ -470,11 +478,10 @@ window.STMinimalMode=(function(){
     const table=node('table');
     table.className='equipment-editor-table';
     table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
-    const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
-    setupDiagnosisColumns(wrapper,table,titles,es);
+    setupDiagnosisColumns(wrapper,table,data.headers,es);
     const body=table.createTBody();
-    for(const finding of findings){
-      const {name,description,cause,alternatives}=finding;
+    for(const finding of data.rows){
+      const {equipment:name,observation:description,cause,solutions}=finding;
       const row=body.insertRow();
       const label=node('th');label.scope='row';
       const identity=node('span',null,'diagnosis-identity');
@@ -486,12 +493,11 @@ window.STMinimalMode=(function(){
       const cell=node('td'),list=node('ul');
       list.style.margin='0';
       list.style.paddingInlineStart='1.2em';
-      const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
-      for(const option of alternatives){
+      for(const option of solutions){
         const item=node('li');
-        const tierLabel=node('strong',tiers[option.tier]);
+        const tierLabel=node('strong',option.label);
         tierLabel.dataset.tier=option.tier;
-        item.append(tierLabel,document.createTextNode(' · '+option.solution));
+        item.append(tierLabel,document.createTextNode(' · '+option.text));
         list.append(item);
       }
       cell.append(list);row.append(cell);
@@ -506,7 +512,7 @@ window.STMinimalMode=(function(){
     show('minimal-diagnosis',!!result);
     const language=document.documentElement.lang;
     if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
-    if(result)renderLineDiagnosis(host,sim,settings.conveyorObservationExport(sim,state.activeCase));
+    if(result)renderLineDiagnosis(host,settings.conveyorObservationExport(sim,state.activeCase).diagnosisTable||diagnosisTable(sim,null));
     else host.replaceChildren();
     diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
   }
@@ -729,6 +735,6 @@ window.STMinimalMode=(function(){
     };
     window.addEventListener('st-language-change',()=>{tableKey=resultKey='';sync(state);});
   }
-  return {resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
+  return {diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
 })();
 </script>

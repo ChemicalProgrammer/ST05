@@ -3221,6 +3221,8 @@ function scenarioControlDiagnostics(result,equipment=[],config={}){
     const observed=observations.length===rounds&&observations.every(r=>r?.observer?.version===1)?observations.map(r=>r.observer):rounds===1&&z.observer?.version===1?[z.observer]:[];
     const mean=get=>observed.length&&observed.every(o=>Number.isFinite(get(o)))?observed.reduce((n,o)=>n+get(o),0)/observed.length:null;
     const down=machines.find(m=>m.equipmentId===z.downstreamControlEquipmentId);
+    const overflowSeconds=mean(o=>o.overflow?.totalSeconds);
+    if(Number.isFinite(overflowSeconds))observedValues.overflowSeconds=overflowSeconds;
     signal('PRIME','earlyEmpty',mean(o=>o.emptyWithinFiveSecondsOfFlow),'Empty after prime','Vacío después de prime','episodes');
     signal('CLEAR_DELAY','reblock',mean(o=>o.reblockedBeforeOneUnit),'Reblocked before one unit','Rebloqueo antes de una unidad','episodes');
     signal('BACKUP_POSITION','stopOverflow',mean(o=>o.backupCommandsWithOverflow),'Backup with overflow','Backup con desbordamiento','episodes');

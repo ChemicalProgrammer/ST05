@@ -33,7 +33,10 @@ test('calculation dialog renders every formula as MathML in both languages and c
       const term=formula.querySelector('.calculation-term');
       Object.defineProperty(term,'scrollWidth',{value:400,configurable:true});
       resized();
-      assert(parseFloat(term.style.fontSize)<1);
+      assert(parseFloat(term.style.fontSize)<2);
+      Object.defineProperty(formula,'clientWidth',{value:800,configurable:true});
+      resized();
+      assert.equal(term.style.fontSize,'2em');
       assert.match(dialog.textContent,lang==='es'?/Velocidad recomendada de máquina/:/recommended machine speed/);
       w.document.getElementById('calculation-reference-close').click();
       assert(!dialog.open);

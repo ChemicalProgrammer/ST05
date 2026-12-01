@@ -10,7 +10,7 @@
 #calculation-reference-dialog tbody tr:hover>:is(td,th){background:var(--secondary-soft)}
 #calculation-reference-dialog tbody .calculation-group th{background:var(--secondary-soft);font-weight:600;color:var(--text)}
 #calculation-reference-dialog .calculation-formula{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:.4em;padding:4px 0}
-#calculation-reference-dialog .calculation-term{min-width:0;max-width:100%;display:block}
+#calculation-reference-dialog .calculation-term{min-width:0;max-width:100%;display:block;font-size:2em}
 #calculation-reference-dialog math{font-size:1em}
 #calculation-reference-dialog p{margin:0 0 12px}
 </style>
@@ -89,9 +89,9 @@ window.STCalculationReference=(function(){
       const available=cell.clientWidth-parseFloat(getComputedStyle(cell).paddingLeft)-parseFloat(getComputedStyle(cell).paddingRight);
       if(!(available>0))continue;
       for(const part of cell.querySelectorAll('.calculation-term')){
-        part.style.fontSize='1em';
+        part.style.fontSize='2em';
         const natural=part.scrollWidth;
-        if(natural>available)part.style.fontSize=(available/natural)+'em';
+        if(natural>available)part.style.fontSize=(2*available/natural)+'em';
       }
     }
   }

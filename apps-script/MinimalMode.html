@@ -366,9 +366,13 @@ window.STMinimalMode=(function(){
       const target=location?name+' ('+location+')':name;
       const type='CONVEYOR';
       const zoneStart=findings.length;
-      if(v.stopOverflow>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
+      const spillMeasured=Number.isFinite(v.overflowSeconds);
+      if(v.stopOverflow>0)add(name,type,spillMeasured?t('Time with product overflow','Tiempo con desbordamiento de producto'):t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('Overflow occurred during backup stops. The remaining space on '+name+' did not absorb incoming product during the stop.','Hubo desbordamiento durante el paro por backup. El espacio libre en '+name+' fue insuficiente para recibir el producto durante el paro.'),
-        'ZERO',t('Move the backup sensor on '+target+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+target+' para ordenar el paro con más espacio libre.'),v.blocked*60,v.stopOverflow,true);
+        'ZERO',t('Move the backup sensor on '+target+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+target+' para ordenar el paro con más espacio libre.'),spillMeasured?v.overflowSeconds:v.blocked*60,v.stopOverflow,true);
+      else if(v.overflowSeconds>0)add(name,type,t('Time with product overflow','Tiempo con desbordamiento de producto'),
+        t('Incoming product exceeded the available entry space.','El producto entrante excedió el espacio disponible en la entrada.'),
+        'MEDIUM',t('Test additional accumulation length on ','Probar una mayor longitud de acumulación en ')+target+'.',v.overflowSeconds,0,true);
       if(v.reblock>=2)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('After release, blocking resumed before one unit was produced.','Tras liberarse la señal, el bloqueo se repitió antes de producir una unidad.'),
         'ZERO',t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+target+'.',v.blocked*60,v.reblock);
@@ -397,7 +401,7 @@ window.STMinimalMode=(function(){
           if(!finding.alternatives.some(option=>option.tier==='MEDIUM')){
             finding.alternatives.push({tier:'MEDIUM',solution:t('Test a longer accumulation section on '+target+' to absorb incoming product during stops.','Probar una mayor longitud de acumulación en '+target+' para recibir el producto durante el paro.')});
           }
-          finding.alternatives.push({tier:'MEDIUM',solution:t('Test the extension together with a new backup sensor position on '+name+' to preserve stopping reserve.','Probar la ampliación junto con una nueva posición del sensor backup de '+name+' para conservar la reserva de paro.')});
+          if(v.stopOverflow>0)finding.alternatives.push({tier:'MEDIUM',solution:t('Test the extension together with a new backup sensor position on '+name+' to preserve stopping reserve.','Probar la ampliación junto con una nueva posición del sensor backup de '+name+' para conservar la reserva de paro.')});
         }
         findings.push(finding);
       }

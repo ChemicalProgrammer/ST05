@@ -219,6 +219,12 @@ window.STLanguage=(function(){
     var parent=node.nodeType===3?node.parentElement:node;
     return !parent||!!parent.closest?.(skipSelector);
   }
+  function displayUnits(value){
+    return value.replace(/\b(bottles|botellas)\b/gi,word=>{
+      const unit=word.toLowerCase()==='bottles'?'units':'unidades';
+      return word===word.toUpperCase()?unit.toUpperCase():word[0]===word[0].toUpperCase()?unit[0].toUpperCase()+unit.slice(1):unit;
+    });
+  }
   function updateText(node){
     if(!node||node.nodeType!==3)return;
     var raw=node.nodeValue||'',entry=originals.get(node),key=raw.trim();
@@ -226,14 +232,15 @@ window.STLanguage=(function(){
     // need translation or a WeakMap entry.
     if(!entry&&!Object.prototype.hasOwnProperty.call(translations,key)&&!Object.prototype.hasOwnProperty.call(englishOfSpanish,key))return;
     if(skipped(node)||node.parentElement?.closest('textarea'))return;
-    if(!entry||raw!==entry.en&&raw!==entry.es){
+    if(!entry||raw!==entry.en&&raw!==entry.es&&raw!==entry.display){
       entry={en:raw,es:localized(raw,'es')};
       if(Object.prototype.hasOwnProperty.call(englishOfSpanish,raw.trim())){
         entry.en=localized(raw,'en');entry.es=raw;
       }
       originals.set(node,entry);
     }
-    var wanted=language==='es'?entry.es:entry.en;
+    var wanted=displayUnits(language==='es'?entry.es:entry.en);
+    entry.display=wanted;
     if(raw!==wanted)node.nodeValue=wanted;
   }
   function updateAttribute(node,name){
@@ -243,14 +250,15 @@ window.STLanguage=(function(){
     if(skipped(node))return;
     if(!cache){cache={};attributes.set(node,cache);}
     var entry=cache[name];
-    if(!entry||current!==entry.en&&current!==entry.es){
+    if(!entry||current!==entry.en&&current!==entry.es&&current!==entry.display){
       entry={en:current,es:localized(current,'es')};
       if(Object.prototype.hasOwnProperty.call(englishOfSpanish,current.trim())){
         entry.en=localized(current,'en');entry.es=current;
       }
       cache[name]=entry;
     }
-    var wanted=language==='es'?entry.es:entry.en;
+    var wanted=displayUnits(language==='es'?entry.es:entry.en);
+    entry.display=wanted;
     if(current!==wanted)node.setAttribute(name,wanted);
   }
   Object.assign(translations,{"Dynamic line balancing":"Balanceo dinámico de línea","Dynamic balancing":"Balanceo dinámico","Experimental numerical conveyor speed control. Configure each participating conveyor in Dynamic balancing.":"Control experimental de velocidad en simulación numérica. Configura cada conveyor participante en Balanceo dinámico.","Experimental numerical control. Use measured VFD limits; sensor positions are calculated from compact queue reserves.":"Control numérico experimental. Usa límites medidos del variador; las posiciones de sensores se calculan a partir de reservas de cola compacta.","Enable for this conveyor":"Activar para este conveyor","Maximum belt speed (m/min)":"Velocidad máxima de banda (m/min)","Recovery boost (%)":"Incremento de recuperación (%)","Low reserve (s)":"Reserva baja (s)","High reserve (s)":"Reserva alta (s)","Acceleration time (s)":"Tiempo de aceleración (s)","Deceleration time (s)":"Tiempo de desaceleración (s)","Sensor confirmation (s)":"Confirmación de sensor (s)","Minimum dwell (s)":"Permanencia mínima (s)","Belt speed":"Velocidad de banda","Target belt speed":"Velocidad objetivo de banda","Boost requests":"Solicitudes de aceleración","Boost time":"Tiempo sobre nominal","Covered":"Cubierto","BOOST":"RECUPERACIÓN","NOMINAL":"NOMINAL","RAMP_UP":"ACELERANDO","RAMP_DOWN":"DESACELERANDO","Dynamic balancing applies only to numerical simulation; 2D runs at fixed speeds.":"El balanceo dinámico sólo aplica a la simulación numérica; la 2D usa velocidades fijas."});
@@ -2328,6 +2336,13 @@ window.STLanguage=(function(){
   "Current equipment": "Equipo actual",
   "Complete intervention": "Intervención completa"
 };
+  Object.assign(additionalLabels,{
+    'Theoretical equipment OEE':'OEE teórico de los equipos',
+    'Simulated OEE (including conveyors)':'OEE simulado (incluye transportadores)',
+    'Line Average Speed':'Velocidad promedio de la línea',
+    'Simulated OEE = 100 × actual line output / ideal output at the reference rate for the same simulated period (maximum 100%).':'OEE simulado = 100 × producción real de la línea / producción ideal a la velocidad de referencia durante el mismo periodo simulado (máximo 100 %).',
+    'Units produced':'Unidades producidas'
+  });
   for(const [en,es] of Object.entries(additionalLabels)){
     translations[en]=es;
     englishOfSpanish[es]=en;

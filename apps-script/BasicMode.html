@@ -202,7 +202,7 @@ window.STBasicMode=(function(){
       }
     });
     var simulatedEfficiency=state.run.result?.provisional?null:state.run.result?.summary?.lineOeePercent;
-    efficiencies.replaceChildren();metric(efficiencies,'Theoretical equipment efficiency',number(availability*100,1),Number.isFinite(availability)?'%':'');
+    efficiencies.replaceChildren();metric(efficiencies,'Theoretical equipment OEE',number(availability*100,1),Number.isFinite(availability)?'%':'');
     var es=document.documentElement.lang==='es',tip=efficiencies.lastElementChild;
     var details=equipment.map(e=>{
       if(!machines.includes(e))return e.name+': '+(es?'Excluido (conveyor)':'Excluded (conveyor)');
@@ -211,7 +211,7 @@ window.STBasicMode=(function(){
     });
     tip.title=(es?'Eficiencia teórica = 100 × producto de MTBF / (MTBF + MTTR). Máquinas incluidas: ':'Theoretical efficiency = 100 × product of MTBF / (MTBF + MTTR). Included machines: ')+machines.length+' / '+equipment.length+'\n'+details.join('\n')+'\n'+(es?'No incluye pérdidas de flujo, velocidad ni calendario.':'Excludes flow, speed and calendar losses.');
     tip.setAttribute('aria-description',tip.title);tip.tabIndex=0;
-    metric(efficiencies,'Simulated efficiency',number(simulatedEfficiency,1),Number.isFinite(simulatedEfficiency)?'%':'');
+    metric(efficiencies,'Simulated OEE (including conveyors)',number(simulatedEfficiency,1),Number.isFinite(simulatedEfficiency)?'%':'');
     var simTip=efficiencies.lastElementChild;simTip.title=es?'OEE = 100 × producción buena / producción ideal del equipo crítico durante el horizonte.':'OEE = 100 × good output / ideal critical machine output over the horizon.';simTip.setAttribute('aria-description',simTip.title);simTip.tabIndex=0;
     if(!splitMounted)return;
     var chosen=list.querySelector('.equipment-selected'),id=chosen?.dataset.equipmentId,audit=audits.find(function(x){return x.equipmentId===id;});

@@ -19,7 +19,7 @@ window.STResults=(function(){
   }
   function downtime(result){return Object.values(result.equipmentMetrics||{}).reduce(function(n,m){return n+(m.pausedSeconds||0)+(m.stoppedSeconds||0);},0)/60;}
   function metrics(result,fallbackUnit){var s=result?.summary||{},unit=result?.unitOfFlow||result?.replay?.unitOfFlow||fallbackUnit;return [
-    [__ST_TEXT__('results.global_oee'),s.lineOeePercent,'%',false],[__ST_TEXT__('results.throughput'),result?.durationSeconds>0?s.outputCount/result.durationSeconds*60:null,' '+rateLabel(unit),false],[__ST_TEXT__('results.production'),s.outputCount,' '+unitLabel(unit),false],
+    [__ST_TEXT__('results.global_oee'),s.lineOeePercent,'%',false],['Line Average Speed',result?.durationSeconds>0?s.outputCount/result.durationSeconds*60:null,' '+rateLabel(unit),false],[__ST_TEXT__('results.production'),s.outputCount,' '+(unitLabel(unit)==='bottles'?'units':unitLabel(unit)),false],
     ['Rate Loss',s.lineRateLossSeconds==null?null:s.lineRateLossSeconds/60,__ST_TEXT__('client.min'),false],[__ST_TEXT__('results.equipment_downtime'),result?downtime(result):null,__ST_TEXT__('client.min'),true],[__ST_TEXT__('results.starving'),s.totalStarvedSeconds/60,__ST_TEXT__('client.min'),true],[__ST_TEXT__('results.blocking'),s.totalBlockedSeconds/60,__ST_TEXT__('client.min'),true]
   ];}
   function kpiCard(target,key,classes){

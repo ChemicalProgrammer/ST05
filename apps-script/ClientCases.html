@@ -389,12 +389,16 @@ function showArchivedCase(record){
       copy.results=null;delete copy.simulation2d;copy.geminiHistory=[];delete copy.whatIf;copy.clonedFromSimulationId=source.id;copy.createdAt=new Date().toISOString();copy.updatedAt=copy.createdAt;
       return copy;
     }
-    async function cloneActiveSimulation() {
-      if(!state.activeCase||window.STMinimalMode?.busy?.())return;
-      var record=state.activeCase,source=activePersistentSimulation();if(!source)return;
+    function cloneActiveSimulation() {
+      return cloneSelectedSimulation(activePersistentSimulation());
+    }
+    async function cloneSelectedSimulation(source,adjustCopy) {
+      var record=state.activeCase;
+      if(!record||record.archived||!source||activePersistentSimulation()!==source||window.STMinimalMode?.busy?.())return;
       try{await flushCase();}catch(error){showError(error);return;}
-      if(state.activeCase!==record||activePersistentSimulation()!==source||window.STMinimalMode?.busy?.())return;
+      if(state.activeCase!==record||record.archived||activePersistentSimulation()!==source||window.STMinimalMode?.busy?.())return;
       var copy=makeSimulationClone(source);
+      if(adjustCopy)adjustCopy(copy);
       state.activeCase.simulations.push(copy);
       activatePersistentSimulation(copy.id,true);state.uiView='editor';shell.sync();autosave.change(true);
     }

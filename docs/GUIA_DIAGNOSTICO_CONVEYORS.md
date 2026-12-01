@@ -47,6 +47,14 @@ Registrar con una base de tiempo común el estado físico del haz, la entrada de
 | La pérdida aparece solo con un formato o a velocidad baja. | Receta de control, detección y capacidad por formato. | Medir por separado la duración de los pulsos y las unidades por metro. |
 | Hay muchos paros cortos y unos pocos muy largos. | Selección de eventos que justifiquen ampliar. | Agrupar por duración y frecuencia. Estimar producción final recuperable para cada longitud y comprobar si el equipo siguiente puede vaciar la cola. |
 
+## Aplicación en LineLab
+
+El diagnóstico de Basic incluye esta guía como referencia desplegable en español e inglés. La tabla principal solo presenta hallazgos con tiempo medido. La referencia incluye las 21 situaciones de campo aunque ninguna se presente en el caso.
+
+En los episodios de backup que llegan al paro observado, el observador registra espacio libre al detectar y al ordenar el paro, y el máximo incremento neto de inventario más producto derramado después de la orden. Compara ambas reservas con esta demanda. Si la reserva era suficiente al detectar y dejó de serlo al ordenar el paro, el análisis propone probar un retardo menor. Si ya faltaba reserva al detectar, propone probar la posición. Esta comparación usa los pasos temporales de la simulación. La prueba del escenario determina el efecto real del ajuste en el modelo.
+
+El paso de producto que activa el backup, la espera con haz libre durante el temporizador y la falta de alimentación con prime cubierto se registran por separado. Los retardos o permisos de PLC no modelados, la fase mecánica de descarga, el patinaje, las guías y las comparaciones entre formatos requieren comprobaciones adicionales. La acumulación o el vaciado por sí solos no establecen cuántos metros hacen falta. Para evaluar una ampliación, comparar la producción y la recuperación de la cola bajo condiciones equivalentes.
+
 ## Comprobación en planta
 
 Ejemplo ilustrativo. A 30 cajas/min, algunos grupos mantienen el backup cubierto 1.2 s. Cuando llega una cola real queda un espacio libre y después de recibir el paro la empacadora aún entrega dos cajas. Incluso con respuesta inmediata del PLC falta un espacio si aguas abajo permanece detenido. Investigar una detección más temprana y después medir el retardo admisible en esa posición.

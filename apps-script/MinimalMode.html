@@ -348,13 +348,14 @@ window.STMinimalMode=(function(){
     const diag=data.controlDiagnosis;
     const names=new Map((sim.equipment||[]).map(item=>[item.id,item.name||item.id]));
     const duration=diag?.durationSeconds;
-    function add(name,type,description,cause,solution,seconds,episodes=0,overflow=false){
+    function add(name,type,description,cause,tier,solution,seconds,episodes=0,overflow=false){
       if(!Number.isFinite(seconds)||seconds<=0||!(duration>0))return;
       if(seconds<duration*.01&&episodes<2&&!overflow)return;
       const elapsed=seconds>=60?number(seconds/60,1)+' min':(seconds<0.1?'<0.1':number(seconds,1))+' s';
       const percent=100*seconds/duration;
       const detail=elapsed+' ('+(percent<0.1?'<0.1':number(percent,1))+'%)';
-      findings.push({name,type,description:description+' · '+detail,cause,solution,seconds,episodes,overflow});
+      findings.push({name,type,description:description+' · '+detail,cause,alternatives:[{tier,solution}],seconds,episodes,overflow});
+      return findings[findings.length-1];
     }
     for(const z of diag?.zones||[]){
       const v=z.observedValues;
@@ -367,41 +368,52 @@ window.STMinimalMode=(function(){
       const zoneStart=findings.length;
       if(v.stopOverflow>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('Overflow occurred during backup stops. The remaining space on '+name+' did not absorb incoming product during the stop.','Hubo desbordamiento durante el paro por backup. El espacio libre en '+name+' fue insuficiente para recibir el producto durante el paro.'),
-        t('Move the backup sensor on '+target+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+target+' para ordenar el paro con más espacio libre.'),v.blocked*60,v.stopOverflow,true);
+        'ZERO',t('Move the backup sensor on '+target+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+target+' para ordenar el paro con más espacio libre.'),v.blocked*60,v.stopOverflow,true);
       if(v.reblock>=2)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('After release, blocking resumed before one unit was produced.','Tras liberarse la señal, el bloqueo se repitió antes de producir una unidad.'),
-        t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+target+'.',v.blocked*60,v.reblock);
+        'ZERO',t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+target+'.',v.blocked*60,v.reblock);
       if(v.earlyEmpty>=2)add(name,type,t('Total time waiting for product with conveyor empty','Tiempo total de espera de producto con el transportador vacío'),
         t('The reserve ran out within five seconds of flow after restart.','La reserva se agotó en los primeros cinco segundos de flujo tras el arranque.'),
-        t('Reposition the prime sensor on '+target+' to require more accumulated product before restart.','Reubicar el sensor de arranque (prime) de '+target+' para exigir mayor acumulación antes de arrancar.'),v.starved*60,v.earlyEmpty);
+        'ZERO',t('Reposition the prime sensor on '+target+' to require more accumulated product before restart.','Reubicar el sensor de arranque (prime) de '+target+' para exigir mayor acumulación antes de arrancar.'),v.starved*60,v.earlyEmpty);
       if(z.pulseConflict&&v.blocked>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('Normal product passage lasts at least as long as the configured backup delay.','El paso normal del producto dura tanto como el retardo de bloqueo configurado o más.'),
-        t('Set the backup detection delay on '+target+' above the normal passage time','Aumentar el retardo de detección del sensor backup de '+target+' por encima del tiempo de paso normal')+' ('+number(z.normalPulseSeconds,3)+' s).',v.blocked*60);
-      if(v.full>0&&v.blocked>0&&!z.pulseConflict)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
+        'ZERO',t('Set the backup detection delay on '+target+' above the normal passage time','Aumentar el retardo de detección del sensor backup de '+target+' por encima del tiempo de paso normal')+' ('+number(z.normalPulseSeconds,3)+' s).',v.blocked*60);
+      if(v.full>0&&v.blocked>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('The conveyor reached capacity and its backup signal stopped upstream discharge.','El transportador alcanzó su capacidad y la señal backup detuvo la descarga aguas arriba.'),
-        t('Increase usable accumulation length on ','Aumentar la longitud útil de acumulación de ')+target+'.',v.blocked*60);
-      if(v.starved>0&&!(v.earlyEmpty>=2))add(name,type,t('Product starvation with conveyor empty','Espera de producto con el transportador vacío'),
+        'MEDIUM',t('Increase usable accumulation length on ','Aumentar la longitud útil de acumulación de ')+target+'.',v.blocked*60);
+      if(v.starved>0)add(name,type,t('Total time waiting for product with conveyor empty','Tiempo total de espera de producto con el transportador vacío'),
         t('The downstream infeed ran out of product reserve.','La alimentación aguas abajo agotó su reserva de producto.'),
-        t('Increase the usable accumulation length on '+target+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+target+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
+        'MEDIUM',t('Increase the usable accumulation length on '+target+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+target+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
       const byObservation=new Map();
       for(const finding of findings.splice(zoneStart)){
         const existing=byObservation.get(finding.description);
         if(existing){
           existing.cause+=' '+finding.cause;
-          existing.solution+=' '+finding.solution;
+          existing.alternatives.push(...finding.alternatives);
         }else byObservation.set(finding.description,finding);
       }
-      findings.push(...byObservation.values());
+      for(const finding of byObservation.values()){
+        if(finding.overflow){
+          if(!finding.alternatives.some(option=>option.tier==='MEDIUM')){
+            finding.alternatives.push({tier:'MEDIUM',solution:t('Test a longer accumulation section on '+target+' to absorb incoming product during stops.','Probar una mayor longitud de acumulación en '+target+' para recibir el producto durante el paro.')});
+          }
+          finding.alternatives.push({tier:'MEDIUM',solution:t('Test the extension together with a new backup sensor position on '+name+' to preserve stopping reserve.','Probar la ampliación junto con una nueva posición del sensor backup de '+name+' para conservar la reserva de paro.')});
+        }
+        findings.push(finding);
+      }
     }
     for(const m of diag?.machines||[]){
       const name=m.name||m.equipmentId;
       const type=sim.equipment?.find(item=>item.id===m.equipmentId)?.type;
       const repair=m.reliability?.mttrRatio>1;
-      add(name,type,t('Internal downtime','Paro por falla propia'),
+      const finding=add(name,type,t('Internal downtime','Paro por falla propia'),
         repair?t('Average repair time exceeds the target for this machine.','El tiempo medio de reparación supera la meta de este equipo.'):
           t('Internal failures interrupted production on ','Las fallas internas interrumpieron la producción de ')+name+'.',
-        repair?t('Shorten repair time on '+name+' with staged spares and a standard repair procedure.','Reducir el tiempo de reparación de '+name+' con repuestos preparados y un procedimiento estándar de intervención.'):
+        'ZERO',repair?t('Shorten repair time on '+name+' with staged spares and a standard repair procedure.','Reducir el tiempo de reparación de '+name+' con repuestos preparados y un procedimiento estándar de intervención.'):
           t('Schedule preventive maintenance on '+name+' to reduce internal failures.','Programar mantenimiento preventivo en '+name+' para reducir la frecuencia de fallas internas.'),m.failureSeconds);
+      if(finding&&diag.recommendations?.some(rec=>rec.equipmentId===m.equipmentId&&rec.tier==='HIGH'&&['MTTR','MTBF'].includes(rec.kind))){
+        finding.alternatives.push({tier:'HIGH',solution:t('Compare replacement of '+name+' with a more reliable machine using its specified failure and repair times.','Comparar el reemplazo de '+name+' por un equipo más confiable, usando sus tiempos especificados entre fallas y de reparación.')});
+      }
     }
     findings.sort((a,b)=>Number(b.overflow)-Number(a.overflow)||b.seconds-a.seconds||b.episodes-a.episodes);
     host.replaceChildren();
@@ -418,7 +430,7 @@ window.STMinimalMode=(function(){
     setupDiagnosisColumns(table,titles,es);
     const body=table.createTBody();
     for(const finding of findings.slice(0,5)){
-      const {name,description,cause,solution}=finding;
+      const {name,description,cause,alternatives}=finding;
       const row=body.insertRow();
       const label=node('th');label.scope='row';
       const identity=node('span',null,'diagnosis-identity');
@@ -426,7 +438,17 @@ window.STMinimalMode=(function(){
       symbol.setAttribute('aria-hidden','true');
       symbol.innerHTML=window.STIcons?.equipment(finding.type)||'';
       identity.append(symbol,node('span',name));label.append(identity);row.append(label);
-      for(const value of [description,cause,solution])row.append(node('td',value));
+      row.append(node('td',description),node('td',cause));
+      const cell=node('td'),list=node('ul');
+      list.style.margin='0';
+      list.style.paddingInlineStart='1.2em';
+      const tiers={ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
+      for(const option of alternatives){
+        const item=node('li');
+        item.append(node('strong',tiers[option.tier]),document.createTextNode(' · '+option.solution));
+        list.append(item);
+      }
+      cell.append(list);row.append(cell);
     }
     enableDiagnosisSelection(body);
     wrapper.append(table);

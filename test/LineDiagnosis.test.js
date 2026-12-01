@@ -8,7 +8,7 @@ test('line diagnosis separates observation and duration in the displayed and exp
   try{
     const w=dom.window;
     const source=fs.readFileSync('apps-script/MinimalMode.html','utf8').replace(/^<script>|<\/script>\s*$/g,'');
-    w.eval(source.replace('return {diagnosisTable,resultValues','return {renderLineDiagnosis,diagnosisTable,resultValues'));
+    w.eval(source.replace('return {setupDiagnosisColumns,diagnosisTable,resultValues','return {renderLineDiagnosis,setupDiagnosisColumns,diagnosisTable,resultValues'));
     const sim={equipment:[{id:'f',name:'Filler',type:'FILLER'},{id:'c',name:'Conveyor',type:'CONVEYOR'}]};
     const diagnosis={durationSeconds:600,rounds:1,machines:[{equipmentId:'f',failureSeconds:120}],zones:[{
       equipmentId:'c',observedRounds:1,observedValues:{stopOverflow:2,overflowSeconds:30,delayReserveLoss:1,coverageReserveShortfall:1}

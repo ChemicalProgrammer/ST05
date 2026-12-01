@@ -277,7 +277,7 @@ window.STMinimalMode=(function(){
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
   const diagnosisWidths=[16,20,12,24,28];
-  function setupDiagnosisColumns(wrapper,table,titles,es){
+  function setupDiagnosisColumns(wrapper,table,titles,es,widths=diagnosisWidths){
     const head=table.createTHead();
     const labels=head.insertRow();
     labels.className='equipment-table-groups';
@@ -286,14 +286,14 @@ window.STMinimalMode=(function(){
     const columns=titles.map(()=>group.appendChild(node('col')));
     const handles=[];
     function apply(){
-      columns.forEach((col,i)=>{col.style.width=diagnosisWidths[i]+'%';});
+      columns.forEach((col,i)=>{col.style.width=widths[i]+'%';});
       let boundary=0;
       handles.forEach((handle,i)=>{
-        boundary+=diagnosisWidths[i];
+        boundary+=widths[i];
         handle.style.left=boundary+'%';
         handle.setAttribute('aria-valuemin','10');
-        handle.setAttribute('aria-valuemax',String(Math.round(diagnosisWidths[i]+diagnosisWidths[i+1]-10)));
-        handle.setAttribute('aria-valuenow',String(Math.round(diagnosisWidths[i])));
+        handle.setAttribute('aria-valuemax',String(Math.round(widths[i]+widths[i+1]-10)));
+        handle.setAttribute('aria-valuenow',String(Math.round(widths[i])));
       });
     }
     titles.forEach((title,i)=>{
@@ -307,8 +307,8 @@ window.STMinimalMode=(function(){
       handle.setAttribute('aria-label',(es?'Ajustar ancho de ':'Resize ')+title);
       wrapper.append(handle);handles.push(handle);
       function move(left,total){
-        diagnosisWidths[i]=Math.max(10,Math.min(total-10,left));
-        diagnosisWidths[i+1]=total-diagnosisWidths[i];
+        widths[i]=Math.max(10,Math.min(total-10,left));
+        widths[i+1]=total-widths[i];
         apply();
       }
       let drag=null;
@@ -316,7 +316,7 @@ window.STMinimalMode=(function(){
         if(event.button!==0||drag)return;
         const width=table.getBoundingClientRect().width;
         if(!width)return;
-        drag={id:event.pointerId,x:event.clientX,left:diagnosisWidths[i],total:diagnosisWidths[i]+diagnosisWidths[i+1],width};
+        drag={id:event.pointerId,x:event.clientX,left:widths[i],total:widths[i]+widths[i+1],width};
         handle.setPointerCapture(event.pointerId);
         event.preventDefault();
       };
@@ -327,7 +327,7 @@ window.STMinimalMode=(function(){
       handle.onkeydown=event=>{
         if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
         event.preventDefault();
-        move(diagnosisWidths[i]+(event.key==='ArrowLeft'?-2:2),diagnosisWidths[i]+diagnosisWidths[i+1]);
+        move(widths[i]+(event.key==='ArrowLeft'?-2:2),widths[i]+widths[i+1]);
       };
     });
     apply();
@@ -741,6 +741,6 @@ window.STMinimalMode=(function(){
     };
     window.addEventListener('st-language-change',()=>{tableKey=resultKey='';sync(state);});
   }
-  return {diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
+  return {setupDiagnosisColumns,diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
 })();
 </script>

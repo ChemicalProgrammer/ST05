@@ -9,16 +9,31 @@ test('calculation dialog renders every formula as MathML in both languages and c
   const dom=new JSDOM('<!doctype html>'+read('CalculationReference.html'),{runScripts:'outside-only'});
   try{
     const w=dom.window;
-    w.eval(script('KaTeX.html'));w.eval(script('CalculationReference.html'));
+    w.eval(script('KaTeX.html'));w.eval(script('MinimalMode.html'));w.eval(script('CalculationReference.html'));
+    let resized;
+    w.ResizeObserver=class {constructor(callback){resized=callback;}observe(){}disconnect(){}};
     const dialog=w.document.querySelector('dialog');
     dialog.showModal=()=>dialog.setAttribute('open','');
     dialog.close=()=>dialog.removeAttribute('open');
     for(const lang of ['en','es']){
       w.document.documentElement.lang=lang;w.STCalculationReference.open();
       assert(dialog.open);
-      assert.equal(dialog.querySelectorAll('tbody tr').length,17);
-      assert.equal(dialog.querySelectorAll('math').length,17);
+      assert.equal(dialog.querySelectorAll('tbody tr[data-calculation]').length,23);
+      assert.equal(dialog.querySelectorAll('.calculation-group').length,5);
+      assert(dialog.querySelectorAll('math').length>=23);
+      assert.equal(dialog.querySelectorAll('.diagnosis-resizer').length,2);
+      const col=dialog.querySelector('col');
+      const width=parseFloat(col.style.width);
+      dialog.querySelector('.diagnosis-resizer').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+      assert.equal(parseFloat(col.style.width),width+2);
+      assert.equal([...dialog.querySelectorAll('col')].reduce((sum,c)=>sum+parseFloat(c.style.width),0),100);
       assert.equal(dialog.querySelectorAll('merror').length,0);
+      const formula=dialog.querySelector('td[data-formula]');
+      Object.defineProperty(formula,'clientWidth',{value:200,configurable:true});
+      const term=formula.querySelector('.calculation-term');
+      Object.defineProperty(term,'scrollWidth',{value:400,configurable:true});
+      resized();
+      assert(parseFloat(term.style.fontSize)<1);
       assert.match(dialog.textContent,lang==='es'?/Velocidad recomendada de máquina/:/recommended machine speed/);
       w.document.getElementById('calculation-reference-close').click();
       assert(!dialog.open);

@@ -1,18 +1,22 @@
 <style>
-#calculation-reference-dialog{width:min(1120px,94vw);max-height:90vh;padding:0}
-#calculation-reference-dialog .table-scroll{overflow:auto}
-#calculation-reference-dialog table{width:100%;border-collapse:collapse}
-#calculation-reference-dialog th,#calculation-reference-dialog td{padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
-#calculation-reference-dialog td:first-child{min-width:150px;font-weight:600}
-#calculation-reference-dialog td:nth-child(2){min-width:250px}
-#calculation-reference-dialog td:last-child{min-width:260px}
-#calculation-reference-dialog .calculation-formula{overflow-x:auto;padding:4px 0}
-#calculation-reference-dialog math{font-size:1.08em}
+#calculation-reference-dialog{width:min(1600px,96vw);max-width:96vw;max-height:90vh;padding:0}
+#calculation-reference-dialog .dialog-body{min-width:0;overflow-x:hidden}
+#calculation-reference-dialog .calculation-table{position:relative;min-width:0;border:1px solid var(--line);border-radius:var(--radius-sm,6px)}
+#calculation-reference-dialog table{width:100%;min-width:0;table-layout:fixed;border-collapse:separate;border-spacing:0}
+#calculation-reference-dialog :is(th,td){min-width:0;white-space:normal;overflow-wrap:anywhere}
+#calculation-reference-dialog thead th{text-align:center}
+#calculation-reference-dialog tbody :is(th,td){padding:.45rem .65rem;border:0;border-inline-end:1px solid var(--line);border-bottom:1px solid var(--line);vertical-align:middle;text-align:start;background:var(--surface);font-weight:normal}
+#calculation-reference-dialog tr>:last-child{border-inline-end:0}
+#calculation-reference-dialog tbody tr:hover>:is(td,th){background:var(--secondary-soft)}
+#calculation-reference-dialog tbody .calculation-group th{background:var(--secondary-soft);font-weight:600;color:var(--text)}
+#calculation-reference-dialog .calculation-formula{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:.4em;padding:4px 0}
+#calculation-reference-dialog .calculation-term{min-width:0;max-width:100%;display:block}
+#calculation-reference-dialog math{font-size:1em}
 #calculation-reference-dialog p{margin:0 0 12px}
 </style>
 <dialog id="calculation-reference-dialog" aria-labelledby="calculation-reference-title">
   <header class="dialog-heading"><h2 id="calculation-reference-title"></h2><button id="calculation-reference-close" type="button" class="ghost icon-button" data-icon="x"></button></header>
-  <div class="dialog-body"><p id="calculation-reference-note"></p><div class="table-scroll"><table><thead><tr id="calculation-reference-head"></tr></thead><tbody id="calculation-reference-rows"></tbody></table></div></div>
+  <div class="dialog-body"><p id="calculation-reference-note"></p><div class="calculation-table"><table class="equipment-editor-table"></table></div></div>
 </dialog>
 <script>
 window.STCalculationReference=(function(){
@@ -20,41 +24,76 @@ window.STCalculationReference=(function(){
   function rows(es){
     const text=(en,spanish)=>es?spanish:en;
     return [
-      [text('Theoretical equipment OEE','Eficiencia teórica de equipos'),String.raw`\eta_{th}=100\prod_{i=1}^{m}\frac{MTBF_i}{MTBF_i+MTTR_i}`,
+      ['CASE',text('Theoretical equipment OEE','Eficiencia teórica de equipos'),String.raw`\eta_{th}=100\prod_{i=1}^{m}\frac{MTBF_i}{MTBF_i+MTTR_i}`,
         text('Product of machine availabilities. Conveyors are excluded. A machine without a modeled failure profile contributes 1. Invalid reliability data makes the value unavailable.','Producto de disponibilidades de las máquinas. Se excluyen conveyors. Una máquina sin modelo de fallas aporta 1. Datos de confiabilidad inválidos dejan el valor sin calcular.')],
-      [text('Simulated line OEE','Eficiencia simulada de la línea'),String.raw`\eta_{sim}=100\min\left(1,\frac{N_{out}}{N_{ideal}}\right)`,
+      ['RESULTS',text('Simulated line OEE','Eficiencia simulada de la línea'),String.raw`\eta_{sim}=100\min\left(1,\frac{N_{out}}{N_{ideal}}\right)`,
         text('Final line output divided by ideal output for the simulated period, including the effect of conveyors. The reference is the pacemaker, otherwise the filler, otherwise the first machine.','Producción final de la línea dividida entre la ideal del período simulado, incluyendo el efecto de conveyors. La referencia es el pacemaker, en su ausencia la llenadora y después la primera máquina.')],
-      [text('Ideal production','Producción ideal'),String.raw`N_{ideal}=\sum_f r_{ref,f}\,T_f`,
+      ['SIMULATION',text('Ideal production','Producción ideal'),String.raw`N_{ideal}=\sum_f r_{ref,f}\,T_f`,
         text('Reference output rate r in units/s × seconds T for each active format f. Cases are converted to bottle equivalents when the result uses bottles. A fixed format gives r × T.','Velocidad de referencia r en unidades/s × segundos T de cada formato activo f. Las cajas se convierten a botellas equivalentes cuando el resultado usa botellas. Con formato fijo es r × T.')],
-      [text('Average line speed','Velocidad media de la línea'),String.raw`v_{avg}=\frac{60N_{out}}{T}`,
+      ['RESULTS',text('Average line speed','Velocidad media de la línea'),String.raw`v_{avg}=\frac{60N_{out}}{T}`,
         text('Output units per minute over the entire simulated duration T in seconds. Production is the final output counter N.','Unidades producidas por minuto durante toda la duración simulada T en segundos. Producción es el contador final N de salida.')],
-      [text('Round averages','Promedios de rondas'),String.raw`\bar{x}=\frac{1}{n}\sum_{j=1}^{n}x_j`,
+      ['RESULTS',text('Round averages','Promedios de rondas'),String.raw`\bar{x}=\frac{1}{n}\sum_{j=1}^{n}x_j`,
         text('Average view uses the arithmetic mean of each metric across completed rounds. Selecting a round shows that round. The theoretical KPI uses the configured equipment.','La vista promedio usa la media aritmética de cada indicador de las rondas completas. Al seleccionar una ronda se muestran sus valores. El indicador teórico usa los equipos configurados.')],
-      [text('Gross rate loss, continuous flow','Rate loss bruto, flujo continuo'),String.raw`L_t=\sum_k\max\left(0,\Delta t_k-\frac{\Delta N_k}{r_k}\right)`,
+      ['SIMULATION',text('Gross rate loss, continuous flow','Rate loss bruto, flujo continuo'),String.raw`L_t=\sum_k\max\left(0,\Delta t_k-\frac{\Delta N_k}{r_k}\right)`,
         text('For intervals with positive final flow. Δt is seconds, ΔN final output and r the active reference in units/s. Full stops are accounted for separately.','Para intervalos con flujo final positivo. Δt son segundos, ΔN la producción final y r la referencia activa en unidades/s. Las paradas completas se contabilizan por separado.')],
-      [text('Recovery and net rate balance','Recuperación y balance neto'),String.raw`R_t=\sum_k\max\left(0,\frac{\Delta N_k}{r_k}-\Delta t_k\right),\quad B_t=L_t-R_t`,
+      ['SIMULATION',text('Recovery and net rate balance','Recuperación y balance neto'),String.raw`R_t=\sum_k\max\left(0,\frac{\Delta N_k}{r_k}-\Delta t_k\right),\quad B_t=L_t-R_t`,
         text('Above-reference discharge contributes recovery R. Net balance B equals line running time minus equivalent runtime. Convert seconds to minutes by dividing by 60.','La descarga por encima de la referencia aporta recuperación R. El balance neto B equivale al tiempo de marcha de línea menos el tiempo equivalente. Para convertir segundos a minutos se divide entre 60.')],
-      [text('Discrete package rate loss','Rate loss con envases discretos'),String.raw`T_{eq}=\sum_k\frac{\Delta N_k}{r_k},\quad L_t=\max(0,T_{run}-T_{eq}),\quad R_t=\max(0,T_{eq}-T_{run})`,
+      ['SIMULATION',text('Discrete package rate loss','Rate loss con envases discretos'),String.raw`T_{eq}=\sum_k\frac{\Delta N_k}{r_k},\quad L_t=\max(0,T_{run}-T_{eq}),\quad R_t=\max(0,T_{eq}-T_{run})`,
         text('The discrete engine balances cumulative output against running time. Running time counts outlet Running, Ramp up and Backup stopping states. This is the rate-loss basis used by Basic discrete runs.','El motor discreto balancea producción acumulada contra tiempo de marcha. Este tiempo cuenta los estados Running, Ramp up y Backup stopping de la salida. Es la base de rate loss en las ejecuciones discretas de Basic.')],
-      [text('Equivalent unproduced output','Producción equivalente no producida'),String.raw`N_L=\sum_k r_k L_{t,k},\quad P_L=100\frac{N_L}{N_{ideal}}`,
+      ['RESULTS',text('Equivalent unproduced output','Producción equivalente no producida'),String.raw`N_L=\sum_k r_k L_{t,k},\quad P_L=100\frac{N_L}{N_{ideal}}`,
         text('Continuous flow converts each deficit using its active format reference. Discrete output uses its cumulative loss time × the active reference. P is shown as ideal production lost (%) and efficiency lost (pp), with a negative sign on the loss cards. Both share the same denominator.','El flujo continuo convierte cada déficit con la referencia de su formato activo. El discreto usa su pérdida acumulada × la referencia activa. P se muestra como producción ideal perdida (%) y eficiencia perdida (pp), con signo negativo en las tarjetas de pérdida. Ambos usan el mismo denominador.')],
-      [text('Effective Runtime','Tiempo efectivo de marcha'),String.raw`T_{eff}=T_{available}-T_{unplanned}-L_t=T_{run}-L_t`,
+      ['RESULTS',text('Effective Runtime','Tiempo efectivo de marcha'),String.raw`T_{eff}=T_{available}-T_{unplanned}-L_t,\quad T_{eff}=T_{run}-L_t`,
         text('Available time reflects the applied calendar. Unplanned time is available time minus measured running time. The effective-runtime target accumulates this same running-time-minus-loss quantity. Missing required counters leave the value unavailable.','El tiempo disponible considera el calendario aplicado. El tiempo no planeado es el disponible menos el tiempo de marcha medido. El objetivo de tiempo efectivo acumula esta misma diferencia entre marcha y pérdidas. Sin los contadores requeridos el valor queda sin calcular.')],
-      [text('Total failure downtime','Downtime total por fallas'),String.raw`D_{fail}=\frac{1}{60}\sum_i T_{fail,i}`,
+      ['RESULTS',text('Total failure downtime','Downtime total por fallas'),String.raw`D_{fail}=\frac{1}{60}\sum_i T_{fail,i}`,
         text('Sum of own failure seconds per equipment, expressed in minutes. Simultaneous failures contribute to each equipment counter. In average view the per-round means are summed.','Suma de segundos de falla propia por equipo, expresada en minutos. Las fallas simultáneas aportan al contador de cada equipo. En vista promedio se suman las medias por ronda.')],
-      [text('Equipment availability','Disponibilidad del equipo'),String.raw`A=\frac{T_{productive}}{T_{productive}+T_{internal}}`,
+      ['RESULTS',text('Equipment availability','Disponibilidad del equipo'),String.raw`A=\frac{T_{productive}}{T_{productive}+T_{internal}}`,
         text('Internal downtime includes own failures and microstops. Productive time comes from the exclusive state accounting. Percent = 100 × A.','El downtime interno incluye fallas propias y microparos. El tiempo productivo proviene del conteo exclusivo de estados. Porcentaje = 100 × A.')],
-      [text('Equipment runtime efficiency','Eficiencia de marcha del equipo'),String.raw`E_{run}=\frac{N_{good}}{N_{design,productive}}`,
+      ['RESULTS',text('Equipment runtime efficiency','Eficiencia de marcha del equipo'),String.raw`E_{run}=\frac{N_{good}}{N_{design,productive}}`,
         text('Good output divided by integrated design output during productive states. Design output accounts for format changes. Exclusive state accounting retains values above design to expose discrepancies.','Producción buena dividida entre producción de diseño integrada en estados productivos. El diseño considera cambios de formato. El conteo exclusivo conserva valores superiores al diseño para mostrar discrepancias.')],
-      [text('Operational efficiency and throughput','Eficiencia operacional y throughput'),String.raw`E_{op}=A E_{run},\quad v_{eq}=60E_{op}\frac{N_{design,productive}}{T_{productive}}`,
+      ['RESULTS',text('Operational efficiency and throughput','Eficiencia operacional y throughput'),String.raw`E_{op}=A E_{run},\quad v_{eq}=60E_{op}\frac{N_{design,productive}}{T_{productive}}`,
         text('Operational efficiency is availability × runtime efficiency. Equipment throughput here is units/min on the productive-plus-internal-downtime basis. The line average uses the full simulation duration.','Eficiencia operacional es disponibilidad × eficiencia de marcha. El throughput del equipo se expresa aquí en unidades/min sobre tiempo productivo más downtime interno. La velocidad media de línea usa la duración completa.')],
-      [text('V-Graph recommended machine speed','Velocidad recomendada de máquina en V-Graph'),String.raw`B=\left\lfloor\frac{L_{useful}}{p_{acc}}\right\rfloor,\quad N_{rec}=\min(v_{normal}MTTR,B),\quad v_{rec}=v_{normal}+\frac{60N_{rec}}{T_{rec}}`,
+      ['CASE',text('V-Graph recommended machine speed','Velocidad recomendada de máquina en V-Graph'),String.raw`B=\left\lfloor\frac{L_{useful}}{p_{acc}}\right\rfloor,\quad N_{rec}=\min(v_{normal}MTTR,B),\quad v_{rec}=v_{normal}+\frac{60N_{rec}}{T_{rec}}`,
         text('Normal speed in units/min, MTTR in minutes, useful accumulation length and accumulated pitch in mm. Recovery time T is seconds, using the explicit setting or MTBF × 60. The conveyor toward the pacemaker supplies B. The pacemaker and machines without an adjacent conveyor retain normal speed. Missing geometry or reliability leaves the recommendation unavailable.','Velocidad normal en unidades/min, MTTR en minutos, longitud útil y pitch acumulado en mm. El tiempo de recuperación T está en segundos, usa el valor explícito o MTBF × 60. El conveyor hacia el pacemaker aporta B. El pacemaker y las máquinas sin conveyor adyacente conservan su velocidad normal. Sin geometría o confiabilidad la recomendación queda sin calcular.')],
-      [text('V-Graph bottle conversion','Conversión a botellas en V-Graph'),String.raw`v_{bpm}=v_{cases/min}\,n_{bottles/case},\quad v_{\%}=100\frac{v_{bpm}}{v_{pacemaker,bpm}}`,
+      ['CASE',text('V-Graph bottle conversion','Conversión a botellas en V-Graph'),String.raw`v_{bpm}=v_{cases/min}\,n_{bottles/case},\quad v_{\%}=100\frac{v_{bpm}}{v_{pacemaker,bpm}}`,
         text('All V-Graph machine speeds use bottle equivalents per minute. Recommended speeds are recovery estimates based on the configured buffer and reliability.','Todas las velocidades de máquinas del V-Graph usan botellas equivalentes por minuto. Las recomendaciones son estimaciones de recuperación basadas en el buffer y la confiabilidad configurados.')],
-      [text('Recommended conveyor speed','Velocidad recomendada del conveyor'),String.raw`v_{belt}=\frac{v_{infeed}\,p_{infeed}}{60}\left(1+\frac{o}{100}\right)`,
+      ['CASE',text('Recommended conveyor speed','Velocidad recomendada del conveyor'),String.raw`v_{belt}=\frac{v_{infeed}\,p_{infeed}}{60}\left(1+\frac{o}{100}\right)`,
         text('Infeed speed in packages/min × infeed pitch in mm gives mm/s after dividing by 60. Overspeed o is a percentage. Convert mm/s to m/min by multiplying by 0.06.','Velocidad de entrada en envases/min × pitch de entrada en mm, dividida entre 60, da mm/s. El overspeed o es un porcentaje. Para pasar de mm/s a m/min se multiplica por 0.06.')]
-    ];
+    ].concat([
+      ['OBSERVATIONS',text('Observed time and share','Tiempo observado y participación'),String.raw`T_{min}=\frac{T_s}{60},\quad P=100\frac{T_s}{T_{observed}}`,
+        text('Diagnosis duration in minutes or seconds and its share of the observed period. Each finding uses its own measured duration.','Duración del diagnóstico en minutos o segundos y su participación en el período observado. Cada hallazgo utiliza su propia duración medida.')],
+      ['OBSERVATIONS',text('Episode frequency','Frecuencia de episodios'),String.raw`f_{hour}=\frac{3600n_{episodes}}{T_{observed}}`,
+        text('Episodes per simulated hour. The observation export reports backup stop, empty feed and full accumulation counts separately. Duration is in seconds.','Episodios por hora simulada. La exportación de observaciones informa por separado paros por backup, falta de producto y acumulación llena. La duración se expresa en segundos.')],
+      ['SCENARIOS',text('Scenario improvement','Mejora del escenario'),String.raw`\Delta\eta=\eta_{scenario}-\eta_{base},\quad\Delta v=v_{scenario}-v_{base}`,
+        text('Efficiency difference in percentage points and throughput difference in units/min. Comparisons use matched seeds and the same simulation horizon and units.','Diferencia de eficiencia en puntos porcentuales y de throughput en unidades/min. Se comparan las mismas semillas, horizonte simulado y unidades.')],
+      ['SCENARIOS',text('Mean paired improvement','Mejora media pareada'),String.raw`d_j=y_{scenario,j}-y_{base,j},\quad\bar d=\frac{1}{n}\sum_j d_j`,
+        text('One difference per matched seed j. y is the efficiency or throughput response. The mean summarizes the tested replications.','Una diferencia por semilla pareada j. La respuesta y es eficiencia o throughput. La media resume las réplicas evaluadas.')],
+      ['SCENARIOS',text('Uncertainty of the mean improvement','Incertidumbre de la mejora media'),String.raw`SE=\frac{s_d}{\sqrt n},\quad CI=\bar d\pm t_{1-\alpha/2,n-1}SE`,
+        text('Student interval across independent seed differences, using the configured confidence, 95% by default. At least two valid replications and nonzero observed variance are required for inference.','Intervalo de Student entre diferencias de semillas independientes, con la confianza configurada, 95% por defecto. La inferencia requiere al menos dos réplicas válidas y varianza observada distinta de cero.')],
+      ['SCENARIOS',text('Factorial DOE effect','Efecto del DOE factorial'),String.raw`e_j=\frac{\sum_{i=1}^{2^k}s_i y_{ij}}{2^{k-1}},\quad\bar e=\frac{1}{n}\sum_j e_j`,
+        text('k factors, high/low signs s for the factor or interaction, one contrast per seed. The analysis uses these contrasts with Holm-adjusted p-values across effects and both responses when a complete eligible DOE is available.','k factores, signos alto/bajo s del factor o interacción y un contraste por semilla. El análisis utiliza estos contrastes con valores p ajustados por Holm para los efectos y ambas respuestas cuando existe un DOE completo elegible.')]
+    ]);
+  }
+  const widths=[24,38,38];
+  let formulaObserver=null;
+  function renderFormula(tex,cell){
+    const line=document.createElement('div');line.className='calculation-formula';
+    for(const equation of tex.split(/,?\\quad\s*/)){
+      const part=document.createElement('span');part.className='calculation-term';
+      window.katex.render(equation,part,{displayMode:false,output:'mathml',trust:false,throwOnError:true});
+      line.append(part);
+    }
+    cell.append(line);
+  }
+  function fitFormulas(table){
+    for(const cell of table.querySelectorAll('td[data-formula]')){
+      const available=cell.clientWidth-parseFloat(getComputedStyle(cell).paddingLeft)-parseFloat(getComputedStyle(cell).paddingRight);
+      if(!(available>0))continue;
+      for(const part of cell.querySelectorAll('.calculation-term')){
+        part.style.fontSize='1em';
+        const natural=part.scrollWidth;
+        if(natural>available)part.style.fontSize=(available/natural)+'em';
+      }
+    }
   }
   function open(){
     const dialog=document.getElementById('calculation-reference-dialog');
@@ -65,21 +104,34 @@ window.STCalculationReference=(function(){
     close.setAttribute('aria-label',es?'Cerrar':'Close');close.title=es?'Cerrar':'Close';close.onclick=()=>dialog.close();
     const note=document.getElementById('calculation-reference-note');
     note.textContent=es?'Fórmulas de los indicadores de Basic. Cada fila define su base de tiempo y sus unidades. Los porcentajes de eficiencia se obtienen multiplicando la fracción por 100.':'Formulas for Basic indicators. Each row defines its time basis and units. Efficiency percentages equal the fractional value multiplied by 100.';
-    const head=document.getElementById('calculation-reference-head');head.replaceChildren();
-    for(const label of es?['Indicador','Fórmula','Variables y criterio']:['Metric','Formula','Variables and basis']){
-      const th=document.createElement('th');th.scope='col';th.textContent=label;head.append(th);
-    }
-    const body=document.getElementById('calculation-reference-rows');body.replaceChildren();
-    for(const [label,tex,description] of rows(es)){
-      const row=document.createElement('tr');
-      const name=document.createElement('td');name.textContent=label;
-      const formula=document.createElement('td'),math=document.createElement('div');math.className='calculation-formula';
-      window.katex.render(tex,math,{displayMode:true,output:'mathml',trust:false,throwOnError:true});
-      formula.append(math);
-      const detail=document.createElement('td');detail.textContent=description;
-      row.append(name,formula,detail);body.append(row);
+    formulaObserver?.disconnect();
+    const table=dialog.querySelector('table'),wrapper=table.parentElement;
+    table.replaceChildren();wrapper.querySelectorAll('.diagnosis-resizer').forEach(handle=>handle.remove());
+    const titles=es?['Indicador','Fórmula','Variables y criterio']:['Metric','Formula','Variables and basis'];
+    window.STMinimalMode.setupDiagnosisColumns(wrapper,table,titles,es,widths);
+    const groups=es?
+      [['CASE','Información del caso · Cálculos estáticos'],['SIMULATION','Simulación'],['RESULTS','Resultados'],['OBSERVATIONS','Observaciones'],['SCENARIOS','Escenarios']]:
+      [['CASE','Case information · Static calculations'],['SIMULATION','Simulation'],['RESULTS','Results'],['OBSERVATIONS','Observations'],['SCENARIOS','Scenarios']];
+    const formulas=rows(es);
+    for(const [group,title] of groups){
+      const body=table.createTBody(),heading=body.insertRow();heading.className='calculation-group';
+      const groupTitle=document.createElement('th');groupTitle.scope='rowgroup';groupTitle.colSpan=3;groupTitle.textContent=title;heading.append(groupTitle);
+      for(const [category,label,tex,description] of formulas){
+        if(category!==group)continue;
+        const row=body.insertRow();row.dataset.calculation=group;
+        const name=document.createElement('th');name.scope='row';name.textContent=label;
+        const formula=document.createElement('td');formula.dataset.formula='';renderFormula(tex,formula);
+        const detail=document.createElement('td');detail.textContent=description;
+        row.append(name,formula,detail);
+      }
     }
     if(!dialog.open)dialog.showModal();
+    fitFormulas(table);
+    if(window.ResizeObserver){
+      formulaObserver=new ResizeObserver(()=>fitFormulas(table));
+      table.querySelectorAll('td[data-formula]').forEach(cell=>formulaObserver.observe(cell));
+    }
+    dialog.onclose=()=>formulaObserver?.disconnect();
     close.focus();
   }
   return {open};

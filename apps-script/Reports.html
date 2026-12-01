@@ -700,8 +700,11 @@ window.STReports=(function(){
     if(window.STMinimalMode?.isMinimal()){
       record=JSON.parse(JSON.stringify(record));
       (record.simulations||[]).forEach(function(simulation){
-        if(window.STSettings?.observationResultReady(simulation)){
-          simulation.observations=STSettings.conveyorObservationExport(simulation,record);
+        if(window.STSettings?.observationResultReady(simulation)||!simulation.observations?.diagnosisTable||simulation.observations?.diagnosisCoverage?.scope==='STATIC_ONLY'){
+          try{simulation.observations=STSettings.conveyorObservationExport(simulation,record);}
+          catch(error){
+            simulation.observations={...simulation.observations,diagnosisGenerationError:error.message||String(error)};
+          }
         }
       });
     }

@@ -102,7 +102,7 @@ window.STSettings = (function() {
       ||Object.values(simulation?.results?.accumulationZoneMetrics||{}).some(zone=>zone.observer?.version===1);
   }
   function conveyorObservationExport(simulation,record){
-    const result=simulation.results;
+    const result=simulation.results||{},complete=observationResultReady(simulation);
     const names=new Map((simulation.equipment||[]).map(item=>[item.id,item.name]));
     function conveyors(zones,duration){
       return zones.filter(z=>z.observer?.version===1).map(z=>{
@@ -122,12 +122,12 @@ window.STSettings = (function() {
       if(single.length)return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
     }
     function header(){
-      const controlDiagnosis=window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig);
+      const controlDiagnosis=complete?window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig):null;
       const diagnosisTable=window.STMinimalMode?.diagnosisTable(simulation,controlDiagnosis,record);
-      return {controlDiagnosis,diagnosisTable:diagnosisTable||undefined,schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+      return {controlDiagnosis,diagnosisTable:diagnosisTable||undefined,diagnosisCoverage:{simulationComplete:complete,scope:complete?'SIMULATION_AND_STATIC':'STATIC_ONLY',hasSavedResult:!!simulation.results?.summary},schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
-        coverage:'Machine statistics and instrumented physical zones. Machine exposure and failure counts span all observed replications.'};
+        coverage:complete?'Machine statistics and instrumented physical zones. Machine exposure and failure counts span all observed replications.':'Static engineering recommendations. Completed-run observation coverage is unavailable; inspect the saved numerical results for any partial evidence.'};
     }
     return {...header(),rounds};
   }

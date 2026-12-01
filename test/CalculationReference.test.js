@@ -67,11 +67,18 @@ test('Basic complete export retains every simulation and adds the displayed diag
     w.__ST_TEXT__=key=>key;
     w.eval(script('Reports.html'));w.eval(script('Settings.html'));
     const diagnosis={rows:[{equipment:'Filler',observation:'Repeated stops'}]};
-    w.STScenarioSearch={controlDiagnostics:()=>({findings:['Repeated stops']})};
-    w.STMinimalMode={isMinimal:()=>true,diagnosisTable:()=>diagnosis};
+    let observerCalls=0;
+    w.STScenarioSearch={controlDiagnostics:()=>{observerCalls++;return {findings:['Repeated stops']};}};
+    w.STMinimalMode={isMinimal:()=>true,diagnosisTable:simulation=>{
+      if(simulation.id==='d')throw Error('Incomplete format geometry');
+      return simulation.id==='a'?diagnosis:{rows:[]};
+    }};
     const record={id:'case',name:'Case',metadata:{note:'keep'},simulations:[
       {id:'a',equipment:[{id:'f',name:'Filler'}],dynamicConfig:{seed:17},results:{summary:{outputCount:4},equipmentMetrics:{f:{failureSeconds:5}},replicationStatus:{state:'COMPLETE',rounds:1}}},
-      {id:'b',equipment:[],dynamicConfig:{seed:19},whatIf:{evaluations:[{tier:'ZERO'}]}}
+      {id:'b',equipment:[],dynamicConfig:{seed:19},whatIf:{evaluations:[{tier:'ZERO'}]}},
+      {id:'c',equipment:[],observations:{diagnosisTable:{rows:[{equipment:'Saved machine'}]}}},
+      {id:'d',equipment:[],dynamicConfig:{seed:20}},
+      {id:'e',equipment:[],results:{summary:{outputCount:3},equipmentMetrics:{machine:{failureSeconds:7}}}}
     ]};
     const before=JSON.stringify(record);
     w.STReports.exportCompleteCase(record);
@@ -80,12 +87,20 @@ test('Basic complete export retains every simulation and adds the displayed diag
       reader.onload=()=>{
         try{
           const saved=JSON.parse(reader.result);
-          assert.equal(saved.simulations.length,2);
+          assert.equal(saved.simulations.length,5);
           assert.equal(saved.simulations[0].results.summary.outputCount,4);
           assert.deepEqual(saved.simulations[0].observations.diagnosisTable,diagnosis);
           assert.equal(saved.simulations[0].observations.simulationId,'a');
           assert.equal(saved.simulations[1].whatIf.evaluations[0].tier,'ZERO');
-          assert.equal(saved.simulations[1].observations,undefined);
+          assert.equal(saved.simulations[0].observations.diagnosisCoverage.simulationComplete,true);
+          assert.deepEqual(saved.simulations[1].observations.diagnosisTable,{rows:[]});
+          assert.equal(saved.simulations[1].observations.diagnosisCoverage.scope,'STATIC_ONLY');
+          assert.deepEqual(saved.simulations[2].observations,record.simulations[2].observations);
+          assert.equal(saved.simulations[3].observations.diagnosisGenerationError,'Incomplete format geometry');
+          assert.equal(saved.simulations[4].observations.diagnosisCoverage.scope,'STATIC_ONLY');
+          assert.equal(saved.simulations[4].observations.diagnosisCoverage.hasSavedResult,true);
+          assert.equal(saved.simulations[4].results.equipmentMetrics.machine.failureSeconds,7);
+          assert.equal(observerCalls,1);
           assert.equal(JSON.stringify(record),before);
           resolve();
         }catch(error){reject(error);}finally{dom.window.close();}

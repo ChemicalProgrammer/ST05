@@ -68,6 +68,13 @@ test('diagnosis uses the exact V-Graph recommendation for every machine and clas
       const exported=w.STSettings.conveyorObservationExport(sim,record).diagnosisTable;
       assert.deepEqual(exported,table);
     }
+    delete sim.results;
+    const configurationOnly=w.STSettings.conveyorObservationExport(sim,record);
+    assert.equal(configurationOnly.diagnosisCoverage.scope,'STATIC_ONLY');
+    assert.equal(configurationOnly.diagnosisCoverage.hasSavedResult,false);
+    assert.equal(configurationOnly.controlDiagnosis,null);
+    assert.equal(configurationOnly.diagnosisTable.rows.length,2);
+    assert(configurationOnly.diagnosisTable.rows[1].cause.includes('216 bpm'));
     w.STProducts.linePackSize=()=>999;
     assert.equal(w.STLinePerformance.simulationProfile(sim,record).points[1].recommendedBpm,216);
     packer.processData.equipment.maximumSpeedBpm=15;

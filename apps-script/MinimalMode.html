@@ -263,26 +263,42 @@ window.STMinimalMode=(function(){
     const es=document.documentElement.lang==='es';
     const findings=[];
     let measured=false;
-    function record(name,en,sp,seconds,duration){
+    const conditions={
+      blockedSeconds: es
+        ? ["Descarga bloqueada","El siguiente equipo podría detenerse o recibir producto más lento.","Compara sus paros y su velocidad de entrada con los periodos de bloqueo."]
+        : ["Discharge blocked","The next machine may be stopping or taking product too slowly.","Compare its stops and intake rate with the periods of blocking."],
+      starvedSeconds: es
+        ? ["Espera de producto","El equipo anterior podría alimentar de forma intermitente.","Revisa si los paros o huecos de producto aguas arriba coinciden con la espera."]
+        : ["Waiting for product","The previous machine may be feeding intermittently.","Check whether upstream stops or gaps coincide with the wait."],
+      failureSeconds: es
+        ? ["Paro por falla propia","Las fallas podrían ser frecuentes o las reparaciones prolongadas.","Revisa la bitácora y prioriza la falla que acumula más tiempo de paro."]
+        : ["Internal downtime","Failures may be frequent or repairs may take too long.","Review the fault log and prioritize the fault with the most accumulated downtime."],
+      waitingForPrimeSeconds: es
+        ? ["Espera de acumulación para arrancar","El producto podría llegar lento o el sensor de arranque podría exigir demasiada acumulación.","Verifica cuánto producto hay al arrancar y prueba la posición o el retardo del sensor de arranque."]
+        : ["Waiting for restart accumulation","Supply may be slow or the prime threshold may require excess stock.","Check stock at restart and test the prime sensor position or delay."],
+      backupStopSeconds: es
+        ? ["Paro por señal de bloqueo","La descarga podría estar saturada o el sensor podría reaccionar a acumulaciones breves.","Revisa cuánto espacio queda al activarse la señal antes de ajustar la posición o el retardo del sensor."]
+        : ["Stopped by the backup signal","The discharge may be congested or the sensor may react to brief queues.","Check available space when the signal trips before adjusting its position or delay."],
+      microStopSeconds: es
+        ? ["Microparos","Podrían repetirse interrupciones breves en el mismo punto del ciclo.","Registra qué dispara cada microparo y corrige el motivo más frecuente."]
+        : ["Short stops","Brief interruptions may recur at the same point in the cycle.","Log the trigger and correct the most frequent interruption."],
+      full: es
+        ? ["Transportador lleno","Podría llegar más producto del que recibe el siguiente equipo.","Revisa los paros aguas abajo y compara la entrada y la salida antes de ampliar el transportador."]
+        : ["Conveyor full","Product may arrive faster than the next machine can accept it.","Check downstream stops and compare infeed and discharge rates before extending the conveyor."]
+    };
+    function record(name,key,seconds,duration){
       if(!Number.isFinite(seconds)||seconds<0)return;
       measured=true;
-      if(seconds>0)findings.push({name,description:es?sp:en,seconds,duration});
+      if(seconds>0)findings.push({name,key,seconds,duration});
     }
     const result=sim.results;
     const multiple=(result.batch?.rounds??result.replicationStatus?.rounds??1)>1;
-    const states=[
-      ['blockedSeconds','could not discharge product','estuvo bloqueado al descargar producto'],
-      ['starvedSeconds','waited for incoming product','esperó producto en la entrada'],
-      ['failureSeconds','was stopped by internal failures','estuvo detenido por fallas propias'],
-      ['waitingForPrimeSeconds','waited for the minimum product accumulation to restart','esperó la acumulación mínima para arrancar'],
-      ['backupStopSeconds','was stopped by the backup signal','estuvo detenido por la señal de bloqueo'],
-      ['microStopSeconds','was stopped by short interruptions','registró microparos']
-    ];
+    const states=Object.keys(conditions).filter(key=>key!=='full');
     for(const item of sim.equipment||[]){
       if(item.type==='CONVEYOR'||item.processData?.role==='CONVEYOR')continue;
-      for(const [key,en,sp] of states){
+      for(const key of states){
         const seconds=result.batch?.equipmentStatistics?.[item.id]?.[key]?.mean??(!multiple?result.equipmentMetrics?.[item.id]?.[key]:null);
-        record(item.name||item.id,en,sp,seconds,result.durationSeconds);
+        record(item.name||item.id,key,seconds,result.durationSeconds);
       }
     }
     const zones=new Map();
@@ -297,7 +313,7 @@ window.STMinimalMode=(function(){
     }
     for(const zone of zones.values()){
       if(multiple&&zone.count!==(result.batch?.rounds??result.replicationStatus.rounds))continue;
-      record(zone.name,'was full','permaneció lleno',zone.seconds/zone.count,zone.duration/zone.count);
+      record(zone.name,'full',zone.seconds/zone.count,zone.duration/zone.count);
     }
     findings.sort((a,b)=>b.seconds-a.seconds);
     host.replaceChildren();
@@ -305,16 +321,27 @@ window.STMinimalMode=(function(){
       host.append(node('p',measured?(es?'Los indicadores disponibles no registraron tiempo en estas condiciones.':'The available indicators recorded no time in these conditions.'):(es?'Faltan mediciones de duración para identificar oportunidades.':'Duration measurements are unavailable.')));
       return;
     }
-    host.append(node('strong',es?'Condiciones que ocuparon más tiempo':'Conditions that lasted longest'));
-    const list=node('ol');
+    const wrapper=node('div');
+    wrapper.style.overflowX='auto';
+    const table=node('table');
+    table.append(node('caption',es?'Condiciones que ocuparon más tiempo':'Conditions that lasted longest'));
+    const headers=table.createTHead().insertRow();
+    for(const title of (es?['Equipo','Observación','Posible causa','Posible solución']:['Equipment','Observation','Possible cause','Possible solution'])){
+      const cell=node('th',title);cell.scope='col';headers.append(cell);
+    }
+    const body=table.createTBody();
     for(const finding of findings.slice(0,5)){
-      const {name,description,seconds,duration}=finding;
+      const {name,key,seconds,duration}=finding;
+      const [description,cause,solution]=conditions[key];
       const time=seconds>=60?number(seconds/60,1)+' min':(seconds<1?'<1':number(seconds,0))+' s';
       const percent=duration>0?100*seconds/duration:null;
       const share=percent===null?'':' ('+(percent<0.1?'<0.1':number(percent,1))+'% '+(es?'del tiempo simulado':'of simulated time')+')';
-      const li=node('li');li.append(node('strong',name),document.createTextNode(' '+description+' '+(es?'durante ':'for ')+time+share+'.'));list.append(li);
+      const row=body.insertRow();
+      const label=node('th',name);label.scope='row';row.append(label);
+      for(const value of [description+' · '+time+share,cause,solution])row.append(node('td',value));
     }
-    host.append(list);
+    wrapper.append(table);
+    host.append(wrapper);
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;

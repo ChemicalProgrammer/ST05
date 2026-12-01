@@ -529,7 +529,6 @@ window.STMinimalMode=(function(){
     var sheetExport=el('minimal-export-equipment-sheet');if(sheetExport)sheetExport.disabled=lock||state.saving||sheetExport.dataset.busy==='true';
     var running=starting||actions.locked(),r=runStopRequested?null:result(),review=reviewRequired(sim);
     syncDiagnosis(sim,!!r&&!running);
-    window.STSettings?.syncObservationButton?.('minimal-view-observations',sim,!!r&&!running);
     show('minimal-input-review',review||!!sim?.sourceImport?.simpleImportIssues?.length&&!r);
     show('minimal-run-progress',running&&!runStopRequested);
     if(running&&!runStopRequested){runProgress=Math.max(runProgress,Math.min(100,100*actions.progress()));progress('minimal-run-progress',runProgress);}

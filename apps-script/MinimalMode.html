@@ -259,6 +259,55 @@ window.STMinimalMode=(function(){
     });
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
+  const diagnosisWidths=[18,24,28,30];
+  function setupDiagnosisColumns(table,headers,titles,es){
+    const group=node('colgroup');
+    table.insertBefore(group,table.tHead);
+    const columns=titles.map(()=>group.appendChild(node('col')));
+    const handles=[];
+    function apply(){
+      columns.forEach((col,i)=>{col.style.width=diagnosisWidths[i]+'%';});
+      handles.forEach((handle,i)=>{
+        handle.setAttribute('aria-valuemin','10');
+        handle.setAttribute('aria-valuemax',String(Math.round(diagnosisWidths[i]+diagnosisWidths[i+1]-10)));
+        handle.setAttribute('aria-valuenow',String(Math.round(diagnosisWidths[i])));
+      });
+    }
+    titles.forEach((title,i)=>{
+      const cell=node('th',title);cell.scope='col';headers.append(cell);
+      if(i===titles.length-1)return;
+      const handle=node('span',null,'diagnosis-resizer');
+      handle.tabIndex=0;
+      handle.setAttribute('role','separator');
+      handle.setAttribute('aria-orientation','vertical');
+      handle.setAttribute('aria-label',(es?'Ajustar ancho de ':'Resize ')+title);
+      cell.append(handle);handles.push(handle);
+      function move(left,total){
+        diagnosisWidths[i]=Math.max(10,Math.min(total-10,left));
+        diagnosisWidths[i+1]=total-diagnosisWidths[i];
+        apply();
+      }
+      let drag=null;
+      handle.onpointerdown=event=>{
+        if(event.button!==0||drag)return;
+        const width=table.getBoundingClientRect().width;
+        if(!width)return;
+        drag={id:event.pointerId,x:event.clientX,left:diagnosisWidths[i],total:diagnosisWidths[i]+diagnosisWidths[i+1],width};
+        handle.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      };
+      handle.onpointermove=event=>{
+        if(drag?.id===event.pointerId)move(drag.left+100*(event.clientX-drag.x)/drag.width,drag.total);
+      };
+      handle.onlostpointercapture=()=>{drag=null;};
+      handle.onkeydown=event=>{
+        if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+        event.preventDefault();
+        move(diagnosisWidths[i]+(event.key==='ArrowLeft'?-2:2),diagnosisWidths[i]+diagnosisWidths[i+1]);
+      };
+    });
+    apply();
+  }
   function renderLineDiagnosis(host,sim,data){
     const es=document.documentElement.lang==='es';
     const findings=[];
@@ -326,9 +375,8 @@ window.STMinimalMode=(function(){
     const table=node('table');
     table.append(node('caption',es?'Condiciones que ocuparon más tiempo':'Conditions that lasted longest'));
     const headers=table.createTHead().insertRow();
-    for(const title of (es?['Equipo','Observación','Posible causa','Posible solución']:['Equipment','Observation','Possible cause','Possible solution'])){
-      const cell=node('th',title);cell.scope='col';headers.append(cell);
-    }
+    const titles=es?['Equipo','Observación','Posible causa','Posible solución']:['Equipment','Observation','Possible cause','Possible solution'];
+    setupDiagnosisColumns(table,headers,titles,es);
     const body=table.createTBody();
     for(const finding of findings.slice(0,5)){
       const {name,key,seconds,duration}=finding;

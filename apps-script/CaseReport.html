@@ -164,14 +164,14 @@ window.STCaseReport=(()=>{
         const v=STMinimalMode.resultValues(r),theory=STBasicMode.theoreticalEfficiency(eq);
         const count=r.batch?.rounds??r.replicationStatus?.rounds??r.rounds??1;
         html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+esc(fmt(r.durationSeconds/60))+' min · '+esc(count)+' '+(count===1?t('round','ronda'):t('rounds · average','rondas · promedio'))+'</p><div class="kpis">';
-        for(const [label,n,unit] of [[t('Theoretical equipment efficiency','Eficiencia teórica de equipos'),theory,'%'],[t('Simulated efficiency','Eficiencia simulada'),v.oee,'%'],[t('Throughput','Ritmo de producción'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count]]){
+        for(const [label,n,unit] of [[t('Theoretical equipment OEE','OEE teórico de los equipos'),theory,'%'],[t('Simulated OEE (including conveyors)','OEE simulado (incluye transportadores)'),v.oee,'%'],[t('Line Average Speed','Velocidad promedio de la línea'),v.throughput,v.unit.rate],[t('Production','Producción'),v.output,v.unit.count==='bottles'?t('units','unidades'):v.unit.count]]){
           html+='<div><span>'+label+'</span><strong>'+esc(fmt(n))+' '+esc(tr(unit))+'</strong></div>';
         }
         html+='</div>';
       }
       else html+='<h3>'+t('Simulation results','Resultados de simulación')+'</h3><p>'+t('No saved numerical results.','Sin resultados numéricos guardados.')+'</p>';
       const spatial=sim.simulation2d?.summary;
-      if(spatial?.durationSeconds>0)html+='<h3>'+t('2D simulation','Simulación 2D')+'</h3><p>'+fmt(spatial.durationSeconds/60)+' min'+(Number.isFinite(spatial.materialBalance?.outputBottles)?' · '+fmt(spatial.materialBalance.outputBottles)+' '+t('bottles produced','botellas producidas'):'')+'</p>';
+      if(spatial?.durationSeconds>0)html+='<h3>'+t('2D simulation','Simulación 2D')+'</h3><p>'+fmt(spatial.durationSeconds/60)+' min'+(Number.isFinite(spatial.materialBalance?.outputBottles)?' · '+fmt(spatial.materialBalance.outputBottles)+' '+t('units produced','unidades producidas'):'')+'</p>';
       if(r?.summary){
         const data=STSettings.conveyorObservationExport(sim,record);
         html+='<h3>'+t('Simulation observations','Observaciones de la simulación')+'</h3>';

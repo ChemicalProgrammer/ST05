@@ -742,6 +742,7 @@ window.STMinimalMode=(function(){
       return {...c,after:Math.min(high,Math.max(low,target))};
     })};
   }
+  let cloningPortfolio=false;
   function renderPortfolio(sim,r){
     let host=el('minimal-joint-actions');
     if(!host){host=node('div');host.id='minimal-joint-actions';el('minimal-scenario-cards').after(host);}
@@ -758,7 +759,31 @@ window.STMinimalMode=(function(){
     labels.forEach(label=>head.append(node('th',label)));
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(p.groups));
     const button=node('button',local('Recalculate OEE','Recalcular OEE')),status=node('p');button.type='button';button.disabled=locked;
-    const dirty=()=>{pendingPortfolio={record:p,groups:draft};status.textContent=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
+    const clone=node('button',local('Clone with selected adjustments','Clonar con los ajustes seleccionados'));
+    clone.type='button';window.STIcons?.button(clone,'copy');
+    function updateClone(){
+      const selected=draft.filter(g=>g.enabled);
+      const editedLimits=draft.some((g,i)=>g.enabled&&g.changes.some((c,j)=>
+        ['min','max'].some(k=>c[k]!==p.groups[i].changes[j][k])));
+      clone.disabled=locked||cloningPortfolio||!selected.length||editedLimits;
+      clone.title=editedLimits?local('Recalculate OEE to apply the edited limits.','Recalcula el OEE para aplicar los límites editados.'):clone.textContent;
+    }
+    updateClone();
+    clone.onclick=async()=>{
+      if(clone.disabled||cloningPortfolio)return;
+      const selected=draft.filter(g=>g.enabled);
+      cloningPortfolio=true;updateClone();
+      try{
+        await actions.cloneSelectedSimulation(sim,copy=>{
+          if(portfolio(sim)!==p||result()!==r)throw Error(local('The source changed. Run the search again.','Cambió la simulación base. Vuelve a buscar.'));
+          copy.equipment=jointModel(sim,selected).equipment;
+          delete copy.scenario;
+          copy.name=sim.name+local(' · Optimized',' · Optimizada');
+        });
+      }catch(error){actions.error(error);}
+      finally{cloningPortfolio=false;updateClone();}
+    };
+    const dirty=()=>{updateClone();pendingPortfolio={record:p,groups:draft};status.textContent=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
     draft.forEach(group=>{
       group.changes.forEach((c,index)=>{
         const row=body.insertRow(),info=STWhatIf.changeInfo(c,sim.equipment),[scale,unit]=scaledChange(c);
@@ -779,7 +804,7 @@ window.STMinimalMode=(function(){
       });
     });
     button.onclick=()=>{if([...table.querySelectorAll('input')].every(input=>input.reportValidity()))runPortfolio(draft);};
-    wrap.append(table);host.append(wrap,node('small',local('Contributions are measured in table order. Linked variables are tested together.','Los aportes se miden en el orden de la tabla. Las variables vinculadas se prueban juntas.')),status,button);
+    wrap.append(table);host.append(wrap,node('small',local('Contributions are measured in table order. Linked variables are tested together.','Los aportes se miden en el orden de la tabla. Las variables vinculadas se prueban juntas.')),status);const tools=node('div',null,'button-row');tools.append(button,clone);host.append(tools);
   }
   async function runPortfolio(draft){
     if(busy()||state.saving||state.activeCase?.archived||!result()||actions.capturePlantLimits?.()===false)return;

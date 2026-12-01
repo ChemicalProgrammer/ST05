@@ -302,8 +302,8 @@ window.STReports=(function(){
   }
   function rateLossHighlights(result){
     const impact=rateLossImpact(result),gross=impact.rows[0],unit=rateLossOutputUnit(result);
-    const count=unit==='bottles'?'botellas':unit==='cases'?'cajas':'unidades';
-    const label=unit==='bottles'?'Botellas':unit==='cases'?'Cajas':'Unidades';
+    const count=unit==='cases'?'cajas':'unidades';
+    const label=unit==='cases'?'Cajas':'Unidades';
     const lostPoints=Number.isFinite(gross[3])?(-gross[3]||0):null;
     return {cards:[
       {label:label+' equivalentes no producidas por rate loss',value:gross[2],unit:' '+count,digits:2,help:'Pérdida bruta de producción equivalente en la salida final. Se suman los déficits con flujo positivo respecto a la referencia de cada formato, antes de descontar la recuperación. No son rechazos ni una predicción de producción recuperable.'},

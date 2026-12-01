@@ -123,7 +123,7 @@ window.STSettings = (function() {
     }
     function header(){
       const controlDiagnosis=window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig);
-      const diagnosisTable=controlDiagnosis&&window.STMinimalMode?.diagnosisTable(simulation,controlDiagnosis);
+      const diagnosisTable=window.STMinimalMode?.diagnosisTable(simulation,controlDiagnosis,record);
       return {controlDiagnosis,diagnosisTable:diagnosisTable||undefined,schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},

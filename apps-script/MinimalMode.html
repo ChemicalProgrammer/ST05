@@ -361,7 +361,7 @@ window.STMinimalMode=(function(){
       };
     }
   }
-  function diagnosisTable(sim,diag){
+  function diagnosisTable(sim,diag,record){
     const es=document.documentElement.lang==='es';
     const findings=[];
     const t=(en,sp)=>es?sp:en;
@@ -460,6 +460,36 @@ window.STMinimalMode=(function(){
       }
     }
     findings.sort((a,b)=>b.seconds-a.seconds||Number(b.overflow)-Number(a.overflow)||b.episodes-a.episodes||a.name.localeCompare(b.name));
+    const speedProfile=window.STLinePerformance?.simulationProfile?.(sim,record);
+    for(const point of speedProfile?.points||[]){
+      const machine=(sim.equipment||[]).find(item=>item.id===point.id);
+      const available=Number.isFinite(point.normalBpm)&&Number.isFinite(point.recommendedBpm);
+      const increase=available&&point.recommendedBpm>point.normalBpm+1e-9;
+      const configuredMaximum=Number(machine?.processData?.equipment?.maximumSpeedBpm);
+      const maximum=Number.isFinite(configuredMaximum)&&configuredMaximum>=point.configuredBpm&&point.configuredBpm>0&&Number.isFinite(point.normalBpm)
+        ?configuredMaximum*point.normalBpm/point.configuredBpm:null;
+      let tier='FIELD',cause,solution;
+      if(!available){
+        cause=t('The V-Graph recommendation requires complete accumulation, reliability and bottle conversion inputs.','La recomendación del V-Graph requiere datos completos de acumulación, confiabilidad y conversión a botellas.');
+        solution=t('Complete the missing inputs for '+point.name+' to obtain its recommended speed.','Completar los datos faltantes de '+point.name+' para obtener su velocidad recomendada.');
+      }else{
+        const current=number(point.normalBpm,2)+' bpm',recommended=number(point.recommendedBpm,2)+' bpm';
+        cause=t('Current speed '+current+'. Recommended speed '+recommended+'. Static recovery estimate from the V-Graph.','Velocidad actual '+current+'. Velocidad recomendada '+recommended+'. Estimación estática de recuperación del V-Graph.');
+        if(!increase){
+          tier='ZERO';
+          solution=t('Maintain '+point.name+' at '+recommended+(point.isPacemaker?' as the line reference.':'.'),'Mantener '+point.name+' en '+recommended+(point.isPacemaker?' como referencia de la línea.':'.'));
+        }else if(Number.isFinite(maximum)&&point.recommendedBpm>maximum+1e-9){
+          tier='HIGH';
+          solution=t('Evaluate additional capacity for '+point.name+' to reach '+recommended+'. Configured maximum '+number(maximum,2)+' bpm.','Evaluar mayor capacidad para '+point.name+' hasta alcanzar '+recommended+'. Máximo configurado '+number(maximum,2)+' bpm.');
+        }else if(Number.isFinite(maximum)){
+          tier='ZERO';
+          solution=t('Test adjusting '+point.name+' from '+current+' to '+recommended+' within its configured maximum of '+number(maximum,2)+' bpm.','Probar el ajuste de '+point.name+' de '+current+' a '+recommended+' dentro de su máximo configurado de '+number(maximum,2)+' bpm.');
+        }else{
+          solution=t('Verify the installed capacity of '+point.name+' before testing '+recommended+'. Current speed '+current+'.','Verificar la capacidad instalada de '+point.name+' antes de probar '+recommended+'. Velocidad actual '+current+'.');
+        }
+      }
+      findings.push({name:point.name,type:machine?.type,description:t('V-Graph recommended operating speed','Velocidad operativa recomendada por V-Graph'),time:'—',cause,alternatives:[{tier,solution}]});
+    }
     const titles=es?['Equipo','Observación','Tiempo','Causa','Solución']:['Equipment','Observation','Time','Cause','Solution'];
       const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
     return {language:es?'es':'en',headers:titles,emptyMessage:t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.'),rows:findings.map(f=>({

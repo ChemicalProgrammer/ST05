@@ -137,21 +137,35 @@ window.STLinePerformance = (function() {
     });
     return {points,missingPack};
   }
-  function designProfile(result,equipment){
-    if(basicSectionMounted)result=null;
-    const format=window.STProducts?.currentFormat?.();
+  function designProfile(result,equipment,options){
+    if(basicSectionMounted||options?.nominalOnly)result=null;
+    const format=options?options.format:window.STProducts?.currentFormat?.();
     // A mixed-format run has no single native observed rate. Draw the design
     // profile for the selected format and leave observed rates unpopulated.
     if(result?.products){
       if(format)equipment=window.SimulatorEngine.applyProductProfile(equipment,format);
       result=null;
     }
-    var nominalOnly=basicSectionMounted||document.documentElement.dataset.uiMode==='basic';
+    var nominalOnly=options?options.nominalOnly:basicSectionMounted||document.documentElement.dataset.uiMode==='basic';
     if(nominalOnly)equipment=window.SimulatorEngine.projectMachineDesign?.(equipment,{machineMaximumSpeedEnabled:false})||equipment;
     var analysis = window.SimulatorEngine.analyzeLinePerformance(equipment, result);
-    const pack=window.STProducts?.linePackSize?.(format);
+    const pack=options?options.pack:window.STProducts?.linePackSize?.(format);
     const {points,missingPack}=bottleProfile(equipment,result,analysis,format,pack);
     return {analysis,points,missingPack,pack,result,nominalOnly};
+  }
+  function simulationProfile(simulation,record){
+    const equipment=simulation.equipment||[],run=simulation.dynamicConfig||{},engine=window.SimulatorEngine;
+    const metadata=record?.metadata||{},catalog=engine.normalizeFormatCatalog(metadata,equipment);
+    const formats=record?engine.resolvePackingFormats(catalog,equipment):(run.productCatalog||[]);
+    const initial=run.initialFormatId??run.initialProductId??'';
+    const single=!!record&&(metadata.productFormatMode==='single'||metadata.productFormatMode!=='multiple'&&catalog.products.length<=1&&catalog.formats.length<=1);
+    let format=formats.find(item=>item.id===initial);
+    if(single&&format)format={...format,equipment:{}};
+    const activeFormats=single?[formats.find(item=>item.id===initial)||formats[0]].filter(Boolean):formats;
+    const packSize=item=>item?.bottlesPerCase??item?.presentations?.case?.bottlesPerCase;
+    const sizes=new Set(activeFormats.map(packSize));
+    const pack=format?packSize(format):record?.engineConfig?.packConfiguration?.bottlesPerCase??(sizes.size===1?[...sizes][0]:null);
+    return designProfile(null,equipment,{format,pack,nominalOnly:true});
   }
   function render(result, equipment) {
     if (!document.getElementById('line-performance')) return;
@@ -191,6 +205,6 @@ window.STLinePerformance = (function() {
       tr(__ST_TEXT__('performance.equipment_note'));
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
-  return {designProfile,bottleProfile,render:render,syncBasicSection:syncBasicSection};
+  return {designProfile,simulationProfile,bottleProfile,render:render,syncBasicSection:syncBasicSection};
 })();
 </script>

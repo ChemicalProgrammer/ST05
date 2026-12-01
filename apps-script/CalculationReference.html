@@ -132,12 +132,12 @@ window.STCalculationReference=(function(){
          [String.raw`v_{\%}`,text("Speed relative to the pacemaker (%)","Velocidad relativa al pacemaker (%)")],
          [String.raw`v_{pacemaker,bpm}`,text("Pacemaker reference speed (bottles/min)","Velocidad de referencia del pacemaker (botellas/min)")]],
         text('All V-Graph machine speeds use bottle equivalents per minute. Recommended speeds are recovery estimates based on the configured buffer and reliability.','Todas las velocidades de máquinas del V-Graph usan botellas equivalentes por minuto. Las recomendaciones son estimaciones de recuperación basadas en el buffer y la confiabilidad configurados.')],
-      ['CASE',text('Recommended conveyor speed','Velocidad recomendada del conveyor'),String.raw`v_{belt}=\frac{v_{infeed}\,p_{infeed}}{60}\left(1+\frac{o}{100}\right)`,
-        [[String.raw`v_{belt}`,text("Recommended belt speed (mm/s)","Velocidad recomendada de banda (mm/s)")],
+      ['CASE',text('Recommended conveyor speed','Velocidad recomendada del conveyor'),String.raw`v_{belt}=\frac{v_{infeed}\,p_{infeed}}{60000}\left(1+\frac{o}{100}\right)`,
+        [[String.raw`v_{belt}`,text("Recommended belt speed (m/s)","Velocidad recomendada de banda (m/s)")],
          [String.raw`v_{infeed}`,text("Downstream infeed speed (packages/min)","Velocidad de entrada al equipo siguiente (envases/min)")],
          [String.raw`p_{infeed}`,text("Required infeed pitch (mm/package)","Pitch requerido en la entrada (mm/envase)")],
          [String.raw`o`,text("Infeed overspeed setting (%)","Ajuste de sobrevelocidad de entrada (%)")]],
-        text('Infeed speed in packages/min × infeed pitch in mm gives mm/s after dividing by 60. Overspeed o is a percentage. Convert mm/s to m/min by multiplying by 0.06.','Velocidad de entrada en envases/min × pitch de entrada en mm, dividida entre 60, da mm/s. El overspeed o es un porcentaje. Para pasar de mm/s a m/min se multiplica por 0.06.')]
+        text('Infeed speed in packages/min × infeed pitch in mm divided by 60000 gives m/s. Overspeed o is a percentage.','Velocidad de entrada en envases/min × pitch de entrada en mm, dividida entre 60000, da m/s. El overspeed o es un porcentaje.')]
     ].concat([
       ['OBSERVATIONS',text('Observed time and share','Tiempo observado y participación'),String.raw`T_{min}=\frac{T_s}{60},\quad P=100\frac{T_s}{T_{observed}}`,
         [[String.raw`T_{min}`,text("Observed event duration (min)","Duración observada del evento (min)")],

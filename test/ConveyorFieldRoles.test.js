@@ -27,7 +27,7 @@ function harness(){
 }
 test('geometry source switches are exclusive and derived values cannot become stored overrides',()=>{
  const h=harness();try{
-  const {f,check,sync,read}=h;f('speed-mode').value='MANUAL';f('belt-speed').value='32.49';
+  const {f,check,sync,read}=h;f('speed-mode').value='MANUAL';f('belt-speed').value='0.5415';
   check('backup');f('backup').value='3000';sync();
   assert.equal(read().backupSensorPositionMm,3000);assert(f('lba').readOnly);
   check('lba');f('lba').value='34000';sync();f('backup').value='2500';
@@ -38,15 +38,15 @@ test('geometry source switches are exclusive and derived values cannot become st
 });
 test('speed target stores only active inputs and restores manual speed and factors after switching',()=>{
  const h=harness();try{
-  const {f,check,sync,read}=h;f('speed-mode').value='MANUAL';f('belt-speed').value='32.49';f('moving-gap').value='20';f('acc-factor').value='15';sync();
+  const {f,check,sync,read}=h;f('speed-mode').value='MANUAL';f('belt-speed').value='0.5415';f('moving-gap').value='20';f('acc-factor').value='15';sync();
   assert(f('acc-factor').readOnly);assert.equal(read().accFactorPercent,undefined);
-  check('population');f('population').value='40';sync();f('belt-speed').value='44';f('moving-gap').value='100';f('acc-factor').value='80';
+  check('population');f('population').value='40';sync();f('belt-speed').value='0.7333333333333333';f('moving-gap').value='100';f('acc-factor').value='80';
   assert(f('belt-speed').readOnly&&f('moving-gap').readOnly);
   assert.equal(read().targetPopulationPercent,40);assert.equal(read().conveyorSpeedMmPerSecond,undefined);assert.equal(read().movingGapMm,undefined);
   assert(Math.abs(read().inputValues.beltSpeedMmPerSecond-541.5)<1e-8);
   check('overspeed');assert(!f('population-enabled').checked);assert(f('population').readOnly);
   f('overspeed-enabled').checked=false;sync();
-  assert.equal(f('belt-speed').value,'32.49');assert(f('moving-gap').readOnly);assert.equal(read().movingGapMm,undefined);assert(!f('belt-speed').readOnly);
+  assert.equal(f('belt-speed').value,'0.5415');assert(f('moving-gap').readOnly);assert.equal(read().movingGapMm,undefined);assert(!f('belt-speed').readOnly);
   f('speed-mode').value='AUTO';sync();
   assert(f('belt-speed').readOnly);assert.equal(f('acc-factor').value,'15');assert.equal(read().accFactorPercent,15);
  }finally{h.close();}
@@ -56,13 +56,13 @@ test('declared accumulation and discharge velocity retain manual references; mov
  const h=harness();try{
   const {f,check,sync,read}=h;sync();
   assert(f('accumulation-seconds').readOnly);assert(f('discharge-velocity').readOnly);
-  f('accumulation-seconds').value='12.5';f('discharge-velocity').value='30';
+  f('accumulation-seconds').value='12.5';f('discharge-velocity').value='0.5';
   assert.equal(read().declaredAccumulationSeconds,undefined);assert.equal(read().dischargeVelocityMPerMinute,undefined);
   check('accumulation-seconds');f('accumulation-seconds').value='45';sync();assert.equal(read().declaredAccumulationSeconds,45);
   f('accumulation-seconds-enabled').checked=false;sync();f('accumulation-seconds').value='18';
   assert.equal(read().declaredAccumulationSeconds,undefined);assert.equal(read().inputValues.declaredAccumulationSeconds,45);
   check('accumulation-seconds');assert.equal(f('accumulation-seconds').value,'45');
-  check('discharge-velocity');f('discharge-velocity').value='26';sync();assert.equal(read().dischargeVelocityMPerMinute,26);
+  check('discharge-velocity');f('discharge-velocity').value='0.43333333333333335';sync();assert.equal(read().dischargeVelocityMPerMinute,26);
   f('moving-gap').value='12';sync();assert(f('moving-gap').readOnly);assert.equal(f('moving-gap-enabled'),null);assert.equal(f('accumulated-gap'),null);
   assert.equal(read().movingGapMm,undefined);assert.equal(read().accumulatedGapMm,undefined);assert.equal(read().inputValues.movingGapMm,undefined);
   check('population');assert(f('moving-gap').readOnly);assert.equal(read().movingGapMm,undefined);
@@ -70,10 +70,10 @@ test('declared accumulation and discharge velocity retain manual references; mov
  }finally{h.close();}
 });
 
-test('Basic manual speed and m/min conversion',()=>{
+test('Basic manual speed and m/s conversion',()=>{
  const h=harness();try{
   h.w.STBasicMode.isBasic=()=>true;
-  h.f('speed-mode').value='AUTO';h.f('belt-speed').value='30';h.f('population-enabled').checked=true;h.sync();
+  h.f('speed-mode').value='AUTO';h.f('belt-speed').value='0.5';h.f('population-enabled').checked=true;h.sync();
   assert.equal(h.f('speed-mode').value,'MANUAL');assert(h.f('speed-mode').closest('label').hidden);
   assert(!h.f('belt-speed').readOnly);assert.equal(h.read().conveyorSpeedMmPerSecond,500);
   assert.equal(h.read().targetPopulationPercent,undefined);assert(h.f('population-enabled').disabled);
@@ -83,7 +83,7 @@ test('runout length from design transit time, manual blank zero',()=>{
  const h=harness();try{
   const {f,check,sync,read}=h;sync();
   assert.equal(read().dischargeRunoutLengthMm,0);assert.equal(read().rejectRunoutLengthMm,0);
-  check('discharge-velocity');f('discharge-velocity').value='18.7';f('speed-factor').value='10';f('coding-factor').value='5';
+  check('discharge-velocity');f('discharge-velocity').value='0.31166666666666665';f('speed-factor').value='10';f('coding-factor').value='5';
   f('discharge-runout-enabled').checked=false;f('reject-runout-enabled').checked=false;sync();
   assert.equal(read().dischargeRunoutLengthMm,undefined);
   f('discharge-runout-time').value='3';f('reject-runout-time').value='4';sync();
@@ -96,7 +96,7 @@ test('Minimal follows the Basic conveyor speed policy even though it uses the Ad
  const h=harness();try{
   h.w.STBasicMode.isBasic=()=>true;
   h.w.STBasicMode.isBasicEditor=()=>false;
-  h.f('speed-mode').value='AUTO';h.f('belt-speed').value='30';h.f('population-enabled').checked=true;h.sync();
+  h.f('speed-mode').value='AUTO';h.f('belt-speed').value='0.5';h.f('population-enabled').checked=true;h.sync();
   assert.equal(h.f('speed-mode').value,'MANUAL');assert(h.f('speed-mode').closest('label').hidden);
   assert(!h.f('belt-speed').readOnly);assert.equal(h.read().conveyorSpeedMmPerSecond,500);
   assert.equal(h.read().targetPopulationPercent,undefined);assert.equal(h.read().speedMode,'MANUAL');
@@ -106,8 +106,8 @@ test('Minimal follows the Basic conveyor speed policy even though it uses the Ad
 test('Compact Basic hides discharge override, Stop Response and accumulation factor without discarding values',()=>{
  const h=harness();try{
   h.w.STMinimalMode={isMinimal:()=>true};h.w.STBasicMode.isBasic=()=>true;
-  h.f('discharge-velocity-enabled').checked=true;h.f('discharge-velocity').value='26';
-  h.f('discharge-velocity').dataset.manualValue='26';h.f('discharge-velocity').dataset.inputMode='true';
+  h.f('discharge-velocity-enabled').checked=true;h.f('discharge-velocity').value='0.43333333333333335';
+  h.f('discharge-velocity').dataset.manualValue='0.43333333333333335';h.f('discharge-velocity').dataset.inputMode='true';
   h.f('stop-response').value='3';h.f('acc-factor').value='12';
   h.sync();assert(h.f('discharge-velocity').closest('label').hidden);assert(h.f('moving-gap').closest('label').hidden);
   assert(h.f('discharge-velocity-enabled').disabled);

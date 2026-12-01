@@ -1204,7 +1204,7 @@ window.STSimulation2D=(function(){
     const duration=(label,key)=>[label,num(accounting?(accounting.stateSeconds[stateKeys[key]]??0):
       key==='starving'?Math.max(0,(item.durations?.starving??0)-(item.waitingForPrimeSeconds??0)):item.durations?.[key]??0),'s'];
     const extraState=(label,key,fallback)=>[label,num(accounting?(accounting.stateSeconds[key]??0):fallback),'s'];
-    const summary=[['Design speed',num(belt?item.speed*.06:designSpeed*60),belt?'m/min':cases?'cpm':'bpm'],
+    const summary=[['Design speed',num(belt?item.speed*.001:designSpeed*60),belt?'m/s':cases?'cpm':'bpm'],
       ['Flow',bottles(rate),'bpm'],['Processed',bottles(produced),'bottles']];
     if(!belt&&!window.STBasicMode?.isBasic())summary.push(['Scrap',num(item.macroScrap?.actualBottles??0),'bottles']);
     if(cases)summary.push(['Case flow',num(rate),'cpm'],['Cases made',num(produced),'cases']);

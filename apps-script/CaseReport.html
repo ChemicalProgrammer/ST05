@@ -44,13 +44,13 @@ window.STCaseReport=(()=>{
         "accumulation": "Acumulación",
         "actualCodingMm": "Longitud de codificación (mm)",
         "actualDischargeMm": "Longitud de descarga (mm)",
-        "beltSpeedMmPerSecond": "Velocidad de banda (mm/s)",
+        "beltSpeedMmPerSecond": "Velocidad de banda (m/s)",
         "blockedTimeDelaySeconds": "Retardo de bloqueo (s)",
         "bottlesDischargedAtStop": "Botellas descargadas al parar",
         "characteristics": "Características",
         "clearTimeDelaySeconds": "Retardo de liberación (s)",
         "codingConveyorSpeedFactorVsPreviousConveyorPercent": "Velocidad respecto al transportador anterior (%)",
-        "conveyorSpeedMmPerSecond": "Velocidad del transportador (mm/s)",
+        "conveyorSpeedMmPerSecond": "Velocidad del transportador (m/s)",
         "criticalMachine": "Máquina crítica",
         "declaredAccumulationSeconds": "Acumulación declarada (s)",
         "dischargePitchMm": "Paso de descarga (mm)",
@@ -124,13 +124,15 @@ window.STCaseReport=(()=>{
       for(const [index,item] of eq.entries()){
         if(printed.has((index+1)+'. '+item.name))continue;
         const rows=[];
-        function read(obj,path){
+        function read(obj,path,inheritedScale=1){
           for(const [key,val] of Object.entries(obj)){
-            const caption=es?(fieldLabels[key]??key):key;
+            const speedScale=key.endsWith('MmPerSecond')?.001:key.endsWith('MPerMinute')?1/60:inheritedScale;
+            const caption=(key.endsWith('MmPerSecond')||key.endsWith('MPerMinute'))?(es?fieldLabels[key]||'Velocidad de banda (m/s)':key.replace(/MmPerSecond$|MPerMinute$/,'').replace(/([a-z])([A-Z])/g,'$1 $2')+' (m/s)'):es?(fieldLabels[key]??key):key;
             const label=path?path+' › '+caption:caption;
-            if(val&&typeof val==='object')read(val,label);
+            if(val&&typeof val==='object')read(val,label,speedScale);
             else if(val!=null){
               let display=val;
+              if(typeof val==='number')display=val*speedScale;
               if(typeof val==='boolean')display=val?t('Yes','Sí'):t('No','No');
               else if(es&&['type','machineType','role','initialMode','occupancyMode','speedMode','rateBasis','input','output','unitOfFlow'].includes(key))
                 display=optionLabels[val]??tr(val);

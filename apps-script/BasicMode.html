@@ -123,15 +123,15 @@ window.STBasicMode=(function(){
     var setup=fields.querySelector('.format-zone-setup'),worksheet=node('div','','basic-conveyor-worksheet');setup.appendChild(worksheet);
     var groups=[
       ['Upstream','upstream',[
-        ['package-length','Package length (mm)'],['discharge-pitch','Discharge pitch (mm)'],['discharge-velocity','Upstream Discharge Velocity (m/min)'],['startup','Startup time (sec)'],['restart-first-package','Time to First Package After Restart (s)'],['residual','Bottles at stop'],['stop-response','Stop response (sec)'],
-        [null,'Package velocity (m/min)','package-velocity'],[null,'Output rate B2B (m/min)','output-b2b']]],
+        ['package-length','Package length (mm)'],['discharge-pitch','Discharge pitch (mm)'],['discharge-velocity','Upstream Discharge Velocity (m/s)'],['startup','Startup time (sec)'],['restart-first-package','Time to First Package After Restart (s)'],['residual','Bottles at stop'],['stop-response','Stop response (sec)'],
+        [null,'Package velocity (m/s)','package-velocity'],[null,'Output rate B2B (m/s)','output-b2b']]],
       ['Downstream','downstream',[
-        ['infeed','Infeed pitch (mm)'],['downstream-ramp','Ramp up time (sec)'],[null,'Consumption rate (m/min)','consumption']]],
+        ['infeed','Infeed pitch (mm)'],['downstream-ramp','Ramp up time (sec)'],[null,'Consumption rate (m/s)','consumption']]],
       ['Geometry','geometry',[
         ['material-flow','Transport unit'],['lact','Lact = Total length (mm)'],['lp-prime','Lp = Prime zone (mm)'],['discharge-runout','Discharge actual (mm)'],['discharge-runout-time','Discharge design transit (s)'],['reject-runout','Coding actual (mm)'],['reject-runout-time','Coding design transit (s)'],['backup','Back-up sensor position (mm)'],
         [null,'Overflow (mm)','overflow'],[null,'Lbu (mm)','lbu'],['lba','LBA (mm)'],['accumulation-seconds','Accumulation (s)']]],
       ['Speed & sensors','sensors',[
-        ['speed-mode','Speed mode'],['moving-gap','Moving gap (mm)'],['population','Population (%)'],['belt-speed',__ST_TEXT__('conveyor.belt_speed_m_min')],['dynamic-reference','Specified speed reference'],['dynamic-percent','Maximum speed (% of normal)'],['dynamic-range','Calculated speed range (m/min)'],['speed-factor','Discharge factor (%)'],['coding-factor','Coding factor (%)'],['acc-factor','Accumulation speed factor (%)'],['blocked-delay','Back up block delay (sec)'],
+        ['speed-mode','Speed mode'],['moving-gap','Moving gap (mm)'],['population','Population (%)'],['belt-speed',__ST_TEXT__('conveyor.belt_speed_m_min')],['dynamic-reference','Specified speed reference'],['dynamic-percent','Maximum speed (% of normal)'],['dynamic-range','Calculated speed range (m/s)'],['speed-factor','Discharge factor (%)'],['coding-factor','Coding factor (%)'],['acc-factor','Accumulation speed factor (%)'],['blocked-delay','Back up block delay (sec)'],
         ['clear-delay','Back up clear delay (sec)'],['insurance','Insurance factor (pkgs)'],['overspeed','Conveyor overspeed (%)']]]
     ];
     groups.forEach(function(group){var section=node('section','','basic-worksheet-group'),h=node('h4',group[0]);h.dataset.basicGroup=group[1];section.appendChild(h);worksheet.appendChild(section);
@@ -160,10 +160,10 @@ window.STBasicMode=(function(){
     var fields=card._fields,c=audit?.engineering?.calculated,up=equipment.find(function(e){return e.id===audit?.upstreamId;}),down=equipment.find(function(e){return e.id===audit?.downstreamId;});
     fields.querySelector('[data-basic-group=upstream]').textContent='Upstream: '+(up?.name||'—')+' ('+number(up?.nominalRatePerSecond*60)+' BPM)';
     fields.querySelector('[data-basic-group=downstream]').textContent='Downstream: '+(down?.name||'—')+' ('+number(down?.nominalRatePerSecond*60)+' BPM)';
-    var outputs={'package-velocity':c?.upstreamDischargeVelocityMmPerSecond*.06,'output-b2b':c?.machineOutputRateMmPerSecond*.06,'consumption':c?.downstreamConsumptionRateMmPerSecond*.06,'overflow':c?.overflowProductLengthMm,'lbu':c?.actualBackupSensorPositionMm,'lba':c?.usefulAccumulationLengthMm};
+    var outputs={'package-velocity':c?.upstreamDischargeVelocityMmPerSecond*.001,'output-b2b':c?.machineOutputRateMmPerSecond*.001,'consumption':c?.downstreamConsumptionRateMmPerSecond*.001,'overflow':c?.overflowProductLengthMm,'lbu':c?.actualBackupSensorPositionMm,'lba':c?.usefulAccumulationLengthMm};
     fields.querySelectorAll('[data-basic-output]').forEach(function(output){output.textContent=number(outputs[output.dataset.basicOutput]);});
   }
-  function number(value,digits){return Number.isFinite(value)?value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'—';}
+  function number(value,digits){return Number.isFinite(value)?value.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:4}):'—';}
   function node(tag,text,cls){var n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n;}
   // Tarjeta KPI destacada para eficiencia; las métricas ordinarias siguen con basic-metric.
   function metric(host,label,value,unit){var row=node('div','','basic-metric'),strong=node('strong',value);if(host===efficiencies)row.classList.add('metric-card','metric-card--featured');if(unit){strong.classList.add('metric-value');strong.append(node('span',unit,'metric-unit'));}row.append(node('span',label),strong);host.appendChild(row);}
@@ -234,7 +234,7 @@ window.STBasicMode=(function(){
     pass.append(node('span','Lact vs Lmin'),node('strong',pass.dataset.status));left.appendChild(pass);
     metric(right,'Conv Loss (%)',number(zone?.conveyorConstraintLossPercent));
     [['Lba available (mm)',geometry?.lba],['Lba min rampup (mm)',audit?.engineering?.calculated?.minimumRampAccumulationLengthMm],['Lrec (mm)',margin],['Overflow req (mm)',geometry?.overflow.value],
-      ['Lmin required (mm)',geometry?.minimumLength],['Min infeed speed (m/min)',STConveyorAnalysis.recommendedSpeed(profile)]].forEach(function(row){metric(left,row[0],number(row[1]));});
+      ['Lmin required (mm)',geometry?.minimumLength],['Min infeed speed (m/s)',STConveyorAnalysis.recommendedSpeed(profile)]].forEach(function(row){metric(left,row[0],number(row[1]));});
     if(margin<0)metric(left,'Recovery deficit (mm)',number(-margin));
     [['Discharge zone',profile?.dischargePopulation],['Coding zone',profile?.codingPopulation],['Acc zone',profile?.population]].forEach(function(row){
       var percent=row[1]*100;
@@ -249,9 +249,9 @@ window.STBasicMode=(function(){
     if(balancing){
       metric(left,'S Low (m)',number(balancing.lowSensorPositionMm/1000));
       metric(left,'S High (m)',number(balancing.highSensorPositionMm/1000));
-      metric(left,'Recovery speed (m/min)',number(balancing.highSpeedMmPerSecond*.06));
-      metric(right,'Average belt speed (m/min)',number(balancing.averageSpeedMmPerSecond*.06));
-      metric(right,'Peak belt speed (m/min)',number(balancing.peakSpeedMmPerSecond*.06));
+      metric(left,'Recovery speed (m/s)',number(balancing.highSpeedMmPerSecond*.001));
+      metric(right,'Average belt speed (m/s)',number(balancing.averageSpeedMmPerSecond*.001));
+      metric(right,'Peak belt speed (m/s)',number(balancing.peakSpeedMmPerSecond*.001));
       metric(right,'Boost requests',number(balancing.boostRequests,0));
       metric(right,'Boost time (s)',number(balancing.boostSeconds));
       metric(right,'Speed ramp time (s)',number(balancing.rampSeconds));

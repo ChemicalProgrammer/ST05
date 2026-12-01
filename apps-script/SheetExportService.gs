@@ -49,7 +49,7 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
     });
     stopRows.forEach(function(row,index){if(row.some(function(value){return value!=='';}))data.rows[index].splice(3,2,'','');});
     var stopResponseRows=equipment.map(function(unit){return [unit.type==='CONVEYOR'?unit.processData?.accumulation?.upstreamStopResponseSeconds??'':''];});
-    var review=parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{stopResponseRows:stopResponseRows,stopResponseColumn:policy.dischargeVelocity?'AJ':'AF',mode:mode,nominalOnlyColumn:!policy.maximum,nominalSpeedRows:policy.maximum?equipment.map(function(unit){return [unit.nominalRatePerSecond*60];}):null,start:8,inlineStops:true,stopRows:stopRows,metadataCells:compactEquipmentMetadataCells_(),allowEmpty:true});
+    var review=parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{conveyorSpeedMetersPerSecond:true,stopResponseRows:stopResponseRows,stopResponseColumn:policy.dischargeVelocity?'AJ':'AF',mode:mode,nominalOnlyColumn:!policy.maximum,nominalSpeedRows:policy.maximum?equipment.map(function(unit){return [unit.nominalRatePerSecond*60];}):null,start:8,inlineStops:true,stopRows:stopRows,metadataCells:compactEquipmentMetadataCells_(),allowEmpty:true});
     if (!review.canImport) throw createSimulatorError_('INVALID_SHEET_EXPORT','Some values cannot be represented in the import format.',review.errors.map(function(issue){return issue.cell+': '+issue.message;}));
     stage='OPEN_WORKSPACE_FOLDER';
     var folder=getWorkspaceFolders_().root;
@@ -110,7 +110,7 @@ function writeEquipmentWorkbook_(request,mode,blankTemplate) {
       visible[0]=label(visible[0]);visible[2]=label(visible[2]);
       var unit=equipment[index],conveyor=unit.type==='CONVEYOR';
       var flow=unit.processData?.flowUnits,flowText=['BOTTLES','CASES'].includes(flow?.input)&&['BOTTLES','CASES'].includes(flow?.output)?flow.input+'/'+flow.output:'';
-      values[index+7]=visible.concat([unit.id],policy.capacity?row.slice(25):[label(flowText)],[policy.dischargeVelocity?(conveyor?unit.processData?.upstream?.dischargeVelocityMPerMinute??'':''):stopResponseRows[index][0],policy.firstPackage&&conveyor?unit.processData?.accumulation?.restartToFirstPackageSeconds??'':'',policy.residence&&!conveyor?unit.processData?.equipment?.residenceTimeSeconds??'':'',policy.maximum?unit.nominalRatePerSecond*60:'',policy.dischargeVelocity?stopResponseRows[index][0]:'']).slice(0,width).map(sheetExportLiteral_);
+      values[index+7]=visible.concat([unit.id],policy.capacity?row.slice(25):[label(flowText)],[policy.dischargeVelocity?(conveyor?(Number.isFinite(unit.processData?.upstream?.dischargeVelocityMPerMinute)?unit.processData.upstream.dischargeVelocityMPerMinute/60:''):''):stopResponseRows[index][0],policy.firstPackage&&conveyor?unit.processData?.accumulation?.restartToFirstPackageSeconds??'':'',policy.residence&&!conveyor?unit.processData?.equipment?.residenceTimeSeconds??'':'',policy.maximum?unit.nominalRatePerSecond*60:'',policy.dischargeVelocity?stopResponseRows[index][0]:'']).slice(0,width).map(sheetExportLiteral_);
     });
     for(var i=equipment.length;i<slots;i++)values[i+7][29]='slot-'+book.getId()+'-'+(i+1);
     if(groupedBasic){
@@ -195,7 +195,7 @@ function equipmentHeaderNotes_(policy,language){
       'Mean time between internal failures when using general stops.',
       'Mean repair time when using general stops.',
       policy.maximum?'Maximum machine speed. Nominal operating speed is entered separately.':'Normal machine production rate in output units per minute.',
-      'Linear belt speed in metres per minute.',
+      'Linear belt speed in metres per second.',
       'Reference accumulation time in seconds. Simulated capacity depends on geometry.',
       'Installed conveyor length in millimetres.',
       'Length of the prime reserve feeding the next machine, in millimetres.',
@@ -356,7 +356,7 @@ function equipmentSheetData_(equipment, metadata, mode) {
       conveyor?current(a,'blockedTimeDelaySeconds',s):value(s,'blockedTimeDelaySeconds'),conveyor?current(a,'clearTimeDelaySeconds',s):value(s,'clearTimeDelaySeconds'),
       conveyor?current(a,'insuranceFactorUnits',s):value(s,'insuranceFactorUnits'),value(s,'overspeedVsInfeedScrewPercent')];
     var belt=a.speedMode==='MANUAL'&&a.targetPopulationPercent===undefined&&a.targetOverspeedPercent===undefined?a.conveyorSpeedMmPerSecond:speeds.get(unit.id);
-    row.splice(6,0,conveyor&&belt>0?Number((belt*.06).toPrecision(12)):'NA',conveyor?value(a,'declaredAccumulationSeconds'):'NA');
+    row.splice(6,0,conveyor&&belt>0?Number((belt*.001).toPrecision(15)):'NA',conveyor?value(a,'declaredAccumulationSeconds'):'NA');
     row.push(conveyor||mode==='MINIMAL'?'':e.internalCapacityBottles??'');
     return row;
   })};

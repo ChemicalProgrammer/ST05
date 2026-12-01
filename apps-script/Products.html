@@ -278,10 +278,10 @@ window.STProducts=(function(){
       note(conveyorInputs,kind==='formats'?'Conveyor transport units follow the connected machines’ Material flow. Unchecked rows inherit installed defaults.':'Unchecked rows inherit installed defaults. Geometry and sensors remain in Conveyors. Dynamic speed overrides use the selected Normal or Maximum reference.');
       var showMovingGap=String(state?.bootstrap?.uiMode||'MINIMAL').toUpperCase()!=='MINIMAL';
       var movingGapOutputs=[];
-      table(conveyorInputs,'Conveyors',['Conveyor','Use settings','Transported unit',...(showMovingGap?['Moving gap (mm)']:[]),'Discharge gap (mm)','Infeed gap (mm)','Specified speed (m/min)',''],belts,function(row,e){
+      table(conveyorInputs,'Conveyors',['Conveyor','Use settings','Transported unit',...(showMovingGap?['Moving gap (mm)']:[]),'Discharge gap (mm)','Infeed gap (mm)','Specified speed (m/s)',''],belts,function(row,e){
         name(row,e);applies(row,e);textCell(row,usage(e));var p=profile(e);
         if(showMovingGap){var td=document.createElement('td');td.className='numeric';td.title=tr('Calculated from belt speed and upstream nominal package rate; varies by format.');td.textContent='—';row.append(td);movingGapOutputs.push({id:e.id,cell:td});}
-        [['dischargeGapMm','Discharge gap (mm)'],['infeedGapMm','Infeed gap (mm)'],['speedMmPerSecond','Specified speed (m/min)',{min:'0.001',scale:.06}]].forEach(spec=>inputCell(row,e,p,spec[0],spec[1],spec[2]));defaults(row,e);disable(row,e);
+        [['dischargeGapMm','Discharge gap (mm)'],['infeedGapMm','Infeed gap (mm)'],['speedMmPerSecond','Specified speed (m/s)',{min:'0.000001',scale:.001}]].forEach(spec=>inputCell(row,e,p,spec[0],spec[1],spec[2]));defaults(row,e);disable(row,e);
       });
       refreshMovingGaps=function(){
         if(!movingGapOutputs.length)return;

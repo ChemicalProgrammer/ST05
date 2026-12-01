@@ -95,13 +95,13 @@ window.STEquipmentTable=(function(){
     zone('backup','Back-up (mm)','Back-up (mm)',true),zone('lba','LBA (mm)','LBA (mm)',true),
     zone('accumulation-seconds','Accumulation (s)','Acumulación (s)',true)]);
   var upstream=group('Upstream','Equipo anterior',[
-    zone('discharge-pitch','Discharge pitch (mm)','Pitch de descarga (mm)'),zone('discharge-velocity','Discharge velocity (m/min)','Vel. de descarga (m/min)',true),
+    zone('discharge-pitch','Discharge pitch (mm)','Pitch de descarga (mm)'),zone('discharge-velocity','Discharge velocity (m/s)','Vel. de descarga (m/s)',true),
     zone('startup','Startup (s)','Arranque (s)'),zone('restart-first-package','First package after restart (s)','Primer envase al rearrancar (s)'),
     zone('residual','Bottles at stop (pkgs)','Descarga al paro (unid.)'),zone('stop-response','Stop response (s)','Respuesta de paro (s)')]);
   var downstream=group('Downstream','Equipo siguiente',[
     zone('infeed','Infeed pitch (mm)','Pitch de entrada (mm)'),zone('downstream-ramp','Ramp up (s)','Rampa de arranque (s)')]);
   var speeds=group('Speed & sensors','Velocidad y sensores',[
-    zone('speed-mode','Speed mode','Modo de velocidad'),zone('belt-speed','Belt speed (m/min)','Vel. de banda (m/min)'),
+    zone('speed-mode','Speed mode','Modo de velocidad'),zone('belt-speed','Belt speed (m/s)','Vel. de banda (m/s)'),
     zone('moving-gap','Moving gap (mm)','Separación en movimiento (mm)'),
     zone('population','Population (%)','Población (%)',true),zone('overspeed','Overspeed (%)','Sobrevelocidad (%)',true),
     zone('speed-factor','Discharge factor (%)','Factor de descarga (%)'),zone('coding-factor','Coding factor (%)','Factor de codificado (%)'),
@@ -109,7 +109,7 @@ window.STEquipmentTable=(function(){
     zone('clear-delay','Clear delay (s)','Retardo de liberación (s)'),zone('insurance','Insurance factor (pkgs)','Factor de seguridad (unid.)')]);
   var dynamic=group('Dynamic balancing','Balanceo dinámico',[
     zone('dynamic-reference','Specified speed reference','Referencia de velocidad'),
-    zone('dynamic-percent','Speed ratio (%)','Relación de velocidades (%)'),zone('dynamic-range','Speed range (m/min)','Rango de velocidad (m/min)'),
+    zone('dynamic-percent','Speed ratio (%)','Relación de velocidades (%)'),zone('dynamic-range','Speed range (m/s)','Rango de velocidad (m/s)'),
     col('low-reserve','[data-balancing-field="lowReserveSeconds"]','Low reserve (s)','Reserva baja (s)'),
     col('high-reserve','[data-balancing-field="highReserveSeconds"]','High reserve (s)','Reserva alta (s)'),
     col('acceleration','[data-balancing-field="accelerationSeconds"]','Acceleration (s)','Aceleración (s)'),
@@ -122,7 +122,7 @@ window.STEquipmentTable=(function(){
     ['accumulation.backupSensorPositionMm','Backup position from infeed','Posición backup desde la entrada','mm'],
     ['accumulation.blockedTimeDelaySeconds','Block delay','Retardo de bloqueo','s'],
     ['accumulation.clearTimeDelaySeconds','Clear delay','Retardo de liberación','s'],
-    ['accumulation.conveyorSpeedMmPerSecond','Belt speed','Velocidad de banda','mm/s'],
+    ['accumulation.conveyorSpeedMmPerSecond','Belt speed','Velocidad de banda','m/s'],
     ['accumulation.conveyorSpeedFactorPercent','Speed factor','Factor de velocidad','%']
   ];
   const plantLimits=group('Plant adjustment limits','Límites de ajuste en planta',limitFields.flatMap(([path,en,es,unit])=>['min','max'].map(side=>{

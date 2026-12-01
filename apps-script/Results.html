@@ -313,7 +313,7 @@ window.STResults=(function(){
     scroll.className='table-scroll';
     const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
     const showScrap=!window.STBasicMode?.isBasic();
-    ['Equipo','Velocidad productiva','Banda (m/min)','Pitch transporte (mm)','Pitch acumulado (mm)','Inventario medio','Inventario máximo','Fallas','MTBF observado (min)','MTTR observado (min)',...(showScrap?['Macrostop scrap (bottles)','Pending scrap (bottles)']:[])].forEach((label,index)=>{
+    ['Equipo','Velocidad productiva','Banda (m/s)','Pitch transporte (mm)','Pitch acumulado (mm)','Inventario medio','Inventario máximo','Fallas','MTBF observado (min)','MTTR observado (min)',...(showScrap?['Macrostop scrap (bottles)','Pending scrap (bottles)']:[])].forEach((label,index)=>{
       const cell=document.createElement('th');cell.scope='col';cell.textContent=label;if(index)cell.className='numeric';head.append(cell);
     });
     for(const model of equipment){
@@ -324,7 +324,7 @@ window.STResults=(function(){
       const equipmentZones=zones.map(round=>conveyor?round.find(zone=>zone.ownerEquipmentId===model.id&&Number.isFinite(zone.conveyorSpeedMmPerSecond)):null);
       const belt=mean(equipmentZones.map(zone=>zone?.conveyorSpeedMmPerSecond));
       const cellWithUnit=(value,suffix)=>Number.isFinite(value)?number(value,2)+' '+suffix:'—';
-      const values=[model.name||model.id,cellWithUnit(speed,rateLabel(flowUnit)),number(belt===null?null:belt*0.06,2),
+      const values=[model.name||model.id,cellWithUnit(speed,rateLabel(flowUnit)),number(belt===null?null:belt*0.001,2),
         number(mean(equipmentZones.map(zone=>zone?.movingPitchMm)),2),number(mean(equipmentZones.map(zone=>zone?.accumulatedPitchMm)),2),
         cellWithUnit(mean(equipmentZones.map(zone=>zone?.averageInventoryUnits)),unit),
         cellWithUnit(mean(equipmentZones.map(zone=>zone?.maximumInventoryUnits)),unit),number(m.failureCount,2),

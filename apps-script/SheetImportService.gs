@@ -196,7 +196,7 @@ function inferSheetMachineType_(name) {
 }
 // Fixed plant worksheet contract. Reads only; never writes to the source Sheet.
 // Column and metadata mappings live here so a layout change is localized.
-function sheetDischargeVelocityHeading_() { return 'Upstream Discharge Velocity (m/min)'; }
+function sheetDischargeVelocityHeading_() { return 'Upstream Discharge Velocity (m/s)'; }
 
 function sheetRestartFirstPackageHeading_() { return 'Time to First Package After Restart (s)'; }
 
@@ -217,15 +217,15 @@ function sheetImportColumns_(layout) {
   ];
   if(layout==='plant-sheet-v2'){
     columns=columns.map(function(c,i){return [String.fromCharCode(65+i+(i>=6?2:0)),c[1],c[2]];});
-    columns.splice(6,0,['G','conveyorSpeedMPerMinute','Conveyor Speed (m/min)'],['H','declaredAccumulationSeconds','Accumulation (s)']);
+    columns.splice(6,0,['G','conveyorSpeedMPerMinute','Conveyor Speed (m/s)'],['H','declaredAccumulationSeconds','Accumulation (s)']);
   }
   return columns;
 }
 function detectSheetImportLayout_(headers){
   var g=headers.map(function(row){return String(readSheetText_(row[0])||'');}).join(' ').toLowerCase(),h=headers.map(function(row){return String(readSheetText_(row[1])||'');}).join(' ').toLowerCase();
   var speed=/conveyor\s*speed/.test(g),accumulation=/accumulation/.test(h);
-  if(speed&&accumulation&&/m\s*\/\s*min\b/.test(g)&&/(?:\(\s*s\s*\)|\[\s*s\s*\]|\bseconds?\b|\bsec\b)/.test(h))return 'plant-sheet-v2';
-  if(speed||accumulation)throw createSimulatorError_('INVALID_SHEET_LAYOUT','The updated layout requires G = Conveyor Speed (m/min) and H = Accumulation (s).');
+  if(speed&&accumulation&&/\bm\s*\/\s*(?:min|s)\b/.test(g)&&/(?:\(\s*s\s*\)|\[\s*s\s*\]|\bseconds?\b|\bsec\b)/.test(h))return 'plant-sheet-v2';
+  if(speed||accumulation)throw createSimulatorError_('INVALID_SHEET_LAYOUT','The updated layout requires G = Conveyor Speed (m/s or m/min) and H = Accumulation (s).');
   return 'plant-sheet-v1';
 }
 
@@ -278,7 +278,9 @@ function readSheetImport_(request,mode,requireCompatible) {
     function column(i){return header.map(function(r){return String(r[i]||'');}).join(' ');}
     recognized=/(?:type|tipo|equipment|machine|equipo)/i.test(column(0))&&/(?:name|nombre|equipment|machine|equipo)/i.test(column(1))&&/mtbf/i.test(column(3))&&/mttr/i.test(column(4));
   }
-  var layout=detectSheetImportLayout_(sheet.getRange(start-2,inlineStops?physical(11):7,2,2).getValues()),width=sheetImportColumns_(layout).length,lastColumn=capacityColumn?'AE':inlineStops?'AC':String.fromCharCode(64+width);
+  var speedHeaders=sheet.getRange(start-2,inlineStops?physical(11):7,2,2).getValues();
+  var conveyorSpeedMetersPerSecond=/\bm\s*\/\s*s\b/i.test(speedHeaders.map(function(row){return String(row[0]||'');}).join(' '));
+  var layout=detectSheetImportLayout_(speedHeaders),width=sheetImportColumns_(layout).length,lastColumn=capacityColumn?'AE':inlineStops?'AC':String.fromCharCode(64+width);
   var policy=sheetModeColumns_(mode);
   function headingAt(column){column=physical(column);return sheet.getMaxColumns()>=column?String(readSheetText_(sheet.getRange(start-1,column,1,1).getValues()?.[0]?.[0])||'').trim():'';}
   var rateColumn=inlineStops?10:6,rateHeader=headingAt(rateColumn);
@@ -287,7 +289,7 @@ function readSheetImport_(request,mode,requireCompatible) {
   var flowColumn=capacityColumn&&/^material flow$/i.test(headingAt(31));
   var nominalOnlyColumn=/nominal/i.test(String(rateHeader||''));
   var nominalSpeedColumn=capacityColumn&&/nominal.*speed/i.test(headingAt(35));
-  var sourceDischargeVelocity=capacityColumn&&/^Upstream Discharge Velocity\s*[\[(]m\/min[\])]$/i.test(headingAt(32));
+  var sourceDischargeVelocity=capacityColumn&&/^Upstream Discharge Velocity\s*[\[(]m\/(?:min|s)[\])]$/i.test(headingAt(32));
   var dischargeVelocityColumn=policy.dischargeVelocity&&sourceDischargeVelocity;
   // AF is available in the compact Basic layout, AJ in other layouts.
   // Recognize the header, not the letter alone, to keep old AF imports safe.
@@ -345,7 +347,7 @@ function readSheetImport_(request,mode,requireCompatible) {
   var flowRows=flowColumn&&count?sheet.getRange(start,physical(31),count,1).getValues():null;
   var stopResponseRows=stopResponseAt&&count?sheet.getRange(start,physical(stopResponseAt),count,1).getValues():null;
   if(flowRows)flowRows=flowRows.map(function(row){return [readSheetText_(row[0])];});
-  var result = parseEquipmentSheet_(metadata, rows, formats,layout,{groupedBasic:groupedBasic,stopResponseRows:stopResponseRows,stopResponseColumn:stopResponseColumn,flowRows:flowRows,mode:mode,nominalOnlyColumn:nominalOnlyColumn,nominalSpeedRows:nominalSpeedRows,residenceRows:residenceRows,containerUnit:containerUnit,metadataColumn:metadataColumn,metadataCells:metadataCells,stopRows:stopRows,dischargeVelocityRows:dischargeVelocityRows,restartFirstPackageRows:restartFirstPackageRows,inlineStops:inlineStops,start:start,allowEmpty:compact||marker==='st-equipment-metadata-b-v2'});
+  var result = parseEquipmentSheet_(metadata, rows, formats,layout,{conveyorSpeedMetersPerSecond:conveyorSpeedMetersPerSecond,dischargeVelocityMetersPerSecond:/m\/s[\])]$/i.test(headingAt(32)),groupedBasic:groupedBasic,stopResponseRows:stopResponseRows,stopResponseColumn:stopResponseColumn,flowRows:flowRows,mode:mode,nominalOnlyColumn:nominalOnlyColumn,nominalSpeedRows:nominalSpeedRows,residenceRows:residenceRows,containerUnit:containerUnit,metadataColumn:metadataColumn,metadataCells:metadataCells,stopRows:stopRows,dischargeVelocityRows:dischargeVelocityRows,restartFirstPackageRows:restartFirstPackageRows,inlineStops:inlineStops,start:start,allowEmpty:compact||marker==='st-equipment-metadata-b-v2'});
   // Legacy unmarked sheets may lack the conventional labels; require typed equipment and physical data, never accept an unrelated grid.
   if(!recognized&&!rows.some(function(row){return /^(?:MACHINE|BLOWER|BLOWMOLDER|BLOWMOULDER|CONVEYOR|PACEMAKER|PUCKER|FILLER|CAPPER|TAPADORA|TAPONADORA|ROSCADORA|FEEDER|DEPUCKER|SLEEVER|CASEPACKER|PALLETIZER|PALLETISER|CUSTOM|OTHER)$/.test(String(row[0]||'').toUpperCase().replace(/[\s_-]+/g,''))&&String(row[1]||'').trim()&&row.slice(3).some(function(value){return typeof value==='number'&&Number.isFinite(value)&&value>0;});}))throw createSimulatorError_('INVALID_SHEET_LAYOUT','Incorrect format. No compatible Equipment table was found.');
   result.source = {schemaVersion:layout,spreadsheetId:reference.id,sheetId:sheet.getSheetId(),sheetName:sheet.getName(),metadataColumn:metadataColumn,readAt:new Date().toISOString(),equipmentRange:'A'+start+':'+lastColumn+(count?count+start-1:start)};
@@ -549,6 +551,7 @@ function parseEquipmentSheet_(metadataCells, rows, formats,layout,options) {
     if(conveyor){
       if(options?.dischargeVelocityRows&&options.mode!=='MINIMAL'){
         var dischargeVelocity=numeric(options.dischargeVelocityRows[offset]?.[0],'AF'+rowNumber);
+        if(dischargeVelocity!==null&&options.dischargeVelocityMetersPerSecond)dischargeVelocity*=60;
         if(dischargeVelocity===0)issue(errors,'AF'+rowNumber,'Upstream discharge velocity must be greater than zero or NA.');
         unit.processData.upstream.dischargeVelocityMPerMinute=values.dischargeVelocityMPerMinute=dischargeVelocity;
       }
@@ -562,6 +565,7 @@ function parseEquipmentSheet_(metadataCells, rows, formats,layout,options) {
         unit.processData.accumulation.restartToFirstPackageSeconds=values.restartToFirstPackageSeconds=restartFirstPackage;
       }
       if(layout==='plant-sheet-v2'){
+        if(values.conveyorSpeedMPerMinute!==null&&options?.conveyorSpeedMetersPerSecond)values.conveyorSpeedMPerMinute*=60;
         unit.processData.accumulation.declaredAccumulationSeconds=values.declaredAccumulationSeconds;
         if(values.conveyorSpeedMPerMinute===0)issue(errors,'G'+rowNumber,'Conveyor speed must be greater than zero or NA.');
         if(values.conveyorSpeedMPerMinute>0){unit.processData.accumulation.speedMode='MANUAL';unit.processData.accumulation.conveyorSpeedMmPerSecond=values.conveyorSpeedMPerMinute*1000/60;}
@@ -588,7 +592,7 @@ function parseEquipmentSheet_(metadataCells, rows, formats,layout,options) {
     'P is retained including Prime sensor delay and used as the ramp duration. The model also waits for physical Prime; it cannot separate the delay and ramp components from one total.'
   ];
   if(options?.mode)notes[0]=options.nominalSpeedRows?'The nominal speed column defines the operating rate; an installed maximum is optional in Advance.':'The sheet speed initializes nominal running speed; maximum speed is not imported in Basic or Standard.';
-  if(layout==='plant-sheet-v2')notes=notes.map(function(note){return note.replace(/\b([G-W])(?=\/|\b)/g,function(letter){return String.fromCharCode(letter.charCodeAt(0)+2);});}).concat(['G is the physical conveyor speed in m/min and selects manual belt speed when provided. H is the declared accumulation time in seconds, retained as a reference; geometry still determines simulated capacity.']);
+  if(layout==='plant-sheet-v2')notes=notes.map(function(note){return note.replace(/\b([G-W])(?=\/|\b)/g,function(letter){return String.fromCharCode(letter.charCodeAt(0)+2);});}).concat(['G is the physical conveyor speed in its declared m/s or m/min unit and selects manual belt speed when provided. H is the declared accumulation time in seconds, retained as a reference; geometry still determines simulated capacity.']);
   return {contractVersion:sheetImportContractVersion_(),layout:layout,columns:columns,metadata:metadata,equipment:equipment,sourceRows:sourceRows,errors:errors,warnings:warnings,notes:notes,canImport:errors.length===0};
 }
 

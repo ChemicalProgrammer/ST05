@@ -104,7 +104,7 @@ test('Sheets export uses every import column and current overrides, preserves ze
   delete unit.processData.geometry.actualDischargeMm;
   unit.processData.accumulation.dischargeRunoutLengthMm=0;
   unit.processData.accumulation.rejectRunoutLengthMm=123;
-  const data=c.equipmentSheetData_(request.equipment,request.metadata),roundtrip=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout);
+  const data=c.equipmentSheetData_(request.equipment,request.metadata),roundtrip=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{conveyorSpeedMetersPerSecond:true});
   assert.equal(roundtrip.canImport,true);assert.equal(data.rows[0][5],420,'F is installed maximum, not nominal');
   const values=roundtrip.sourceRows[1].values;
   assert.equal(values.conveyorSpeedFactorVsDischargeVelocityPercent,75);
@@ -115,7 +115,7 @@ test('Sheets export uses every import column and current overrides, preserves ze
   assert.equal(roundtrip.metadata.containerSize,5.5);assert.equal(roundtrip.metadata.containerSizeOz,null);assert.equal(roundtrip.equipment[0].characteristics.isPacemaker,true);
   assert.deepEqual(JSON.parse(JSON.stringify(roundtrip.equipment[2].noiseProfile)),{});
   // All 23 mapped cells survive re-import, with NA normalized to null.
-  roundtrip.sourceRows.forEach((row,i)=>c.sheetImportColumns_(data.layout).forEach((column,j)=>assert.equal(row.values[column[1]],data.rows[i][j]==='NA'?null:data.rows[i][j])));
+  roundtrip.sourceRows.forEach((row,i)=>c.sheetImportColumns_(data.layout).forEach((column,j)=>{const expected=data.rows[i][j]==='NA'?null:data.rows[i][j];if(column[1]==='conveyorSpeedMPerMinute'&&typeof expected==='number')assert(Math.abs(row.values[column[1]]-expected*60)<1e-10);else assert.equal(row.values[column[1]],expected);}));
 });
 
 test('authenticated export creates one new themed Sheet in Exports with batched B1:B4 / A8:AH layout and literal names',()=>{
@@ -128,7 +128,7 @@ test('authenticated export creates one new themed Sheet in Exports with batched 
   const actuals=writes[2].values;assert.equal(actuals[0][9],'st-real-inputs-v5');assert.match(actuals[15][0],/Equipment.*MATCH/);assert.equal(actuals[15][9],values[7][29]);assert.equal(actuals[16][9],values[9][29]);assert.match(actuals[15][5],/E16\/\(D16\+E16\)/);
   const catalog=writes[1].values;
   assert.equal(catalog[2][4],'Length\n[mm]');
-  assert.equal(values[6][10],'Conveyor Speed\n[m/min]');
+  assert.equal(values[6][10],'Conveyor Speed\n[m/s]');
   assert.equal(values[6][11],'Accumulation\n[s]');
   for(const heading of [...values[6],...catalog[2],...actuals[14]])assert(!heading.includes('\n('));
   assert(calls.some(call=>call[0]==='requireValueInList'&&call[1].includes('FILLER')&&call[2]));
@@ -183,8 +183,8 @@ test('regression: merged note cannot cross a frozen-column boundary; Google serv
 
 test('updated Sheets export places physical conveyor speed in G and reference accumulation in H and survives reimport',()=>{
  const {c}=runtime(),request=fixture(c),unit=request.equipment[1];unit.processData.accumulation.speedMode='MANUAL';unit.processData.accumulation.conveyorSpeedMmPerSecond=29.93*1000/60;unit.processData.accumulation.declaredAccumulationSeconds=28;
- const data=c.equipmentSheetData_(request.equipment,request.metadata);assert.equal(data.layout,'plant-sheet-v2');assert.equal(data.rows[1].length,26);assert.equal(data.rows[1][6],29.93);assert.equal(data.rows[1][7],28);assert.equal(data.rows[1][8],8000);
- const out=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout);assert(out.canImport,JSON.stringify(out.errors));assert.equal(out.equipment[1].processData.accumulation.speedMode,'MANUAL');assert.equal(out.equipment[1].processData.accumulation.declaredAccumulationSeconds,28);
+ const data=c.equipmentSheetData_(request.equipment,request.metadata);assert.equal(data.layout,'plant-sheet-v2');assert.equal(data.rows[1].length,26);assert(Math.abs(data.rows[1][6]-29.93/60)<1e-14);assert.equal(data.rows[1][7],28);assert.equal(data.rows[1][8],8000);
+ const out=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{conveyorSpeedMetersPerSecond:true});assert(out.canImport,JSON.stringify(out.errors));assert.equal(out.equipment[1].processData.accumulation.speedMode,'MANUAL');assert.equal(out.equipment[1].processData.accumulation.declaredAccumulationSeconds,28);
  assert(Math.abs(out.equipment[1].processData.accumulation.conveyorSpeedMmPerSecond-unit.processData.accumulation.conveyorSpeedMmPerSecond)<1e-10);
  assert.equal(c.detectSheetImportLayout_([c.sheetImportColumns_(data.layout).slice(6,8).map(v=>v[2])]),'plant-sheet-v2');
 });
@@ -192,7 +192,7 @@ test('updated Sheets export places physical conveyor speed in G and reference ac
 test('AUTO conveyor export resolves its actual belt speed instead of exporting an inactive manual value',()=>{
  const {c}=runtime(),request=fixture(c),unit=request.equipment[1];unit.processData.accumulation.speedMode='AUTO';unit.processData.accumulation.conveyorSpeedMmPerSecond=999999;
  const data=c.equipmentSheetData_(request.equipment,request.metadata),audit=c.STScenarioEngine_.audit({equipment:request.equipment}).find(a=>a.equipmentId===unit.id);
- assert(data.rows[1][6]>0);assert(Math.abs(data.rows[1][6]-audit.engineering.runtimeGeometry.conveyorSpeedMmPerSecond*.06)<1e-8);assert.notEqual(data.rows[1][6],999999*.06);
+ assert(data.rows[1][6]>0);assert(Math.abs(data.rows[1][6]-audit.engineering.runtimeGeometry.conveyorSpeedMmPerSecond*.001)<1e-8);assert.notEqual(data.rows[1][6],999999*.001);
 });
 
 test('container size exports and reimports its declared unit and preserves legacy ounces',()=>{
@@ -200,7 +200,7 @@ test('container size exports and reimports its declared unit and preserves legac
  for(const size of ['500 mL','1 L','250 g',500]){
   request.metadata.containerSize=size;request.metadata.containerSizeOz=12;
   const data=c.equipmentSheetData_(request.equipment,request.metadata);assert.equal(data.metadata[3],size);
-  const out=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout);assert(out.canImport);assert.equal(out.metadata.containerSize,size);assert.equal(out.metadata.containerSizeOz,null);
+  const out=c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{conveyorSpeedMetersPerSecond:true});assert(out.canImport);assert.equal(out.metadata.containerSize,size);assert.equal(out.metadata.containerSizeOz,null);
  }
  delete request.metadata.containerSize;request.metadata.containerSizeOz=12;const legacy=c.equipmentSheetData_(request.equipment,request.metadata);assert.equal(legacy.metadata[3],'12 oz');
  const out=c.parseEquipmentSheet_(legacy.metadata,legacy.rows,[],legacy.layout);assert.equal(out.metadata.containerSizeOz,12);assert.equal(out.metadata.containerSize,'12 oz');
@@ -213,7 +213,7 @@ test('three-tab export previews equipment and filled observations via the same s
  request.equipment[1].processData.accumulation.restartToFirstPackageSeconds=2;assert(h.c.exportEquipmentSheet(request).ok);
  const values=h.writes[0].values,actuals=h.writes[2].values;
  assert.equal(values[0][17],'');assert.equal(values[4][17],'');
- assert.equal(values[6][31],'Upstream Discharge Velocity\n[m/min]');assert.equal(values[8][31],18.816);
+ assert.equal(values[6][31],'Upstream Discharge Velocity\n[m/s]');assert.equal(values[8][31],18.816/60);
  assert.equal(values[6][32],'Time to First Package After Restart\n[s]');assert.equal(values[8][32],2);
  assert.equal(values[7][29],request.equipment[0].id);assert.equal(values[6][29],'Equipment ID');assert.equal(values[6][30],'Internal capacity\n[input bottles/cases]');
  assert.equal(values[2][1],46303);values[2][1]='2026-10-08';
@@ -365,7 +365,7 @@ test('Capper exports and imports as its own physical machine type',()=>{
  request.equipment[0].processData.machineType='CAPPER';
  const data=h.c.equipmentSheetData_(request.equipment,request.metadata);
  assert.equal(data.rows[0][0],'CAPPER');
- const parsed=h.c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout);
+ const parsed=h.c.parseEquipmentSheet_(data.metadata,data.rows,[],data.layout,{conveyorSpeedMetersPerSecond:true});
  assert.equal(parsed.canImport,true,JSON.stringify(parsed.errors));
  assert.equal(parsed.equipment[0].type,'CAPPER');
 });

@@ -25,7 +25,7 @@ window.STSheetImportMerge=(function(){
     field('clear','U',__ST_TEXT__('client.back_up_clear_delay_s'),['processData.speedAndSensors.clearTimeDelaySeconds','processData.accumulation.clearTimeDelaySeconds']),
     field('insurance','V',__ST_TEXT__('sheetimportmerge.insurance_factor_packages'),['processData.speedAndSensors.insuranceFactorUnits','processData.accumulation.insuranceFactorUnits']),
     field('overspeed','W',__ST_TEXT__('sheetimportmerge.overspeed_vs_infeed_screw'),['processData.speedAndSensors.overspeedVsInfeedScrewPercent'])];
-  var beltField=field('beltSpeed','G','Conveyor speed (m/min)',['processData.accumulation.conveyorSpeedMmPerSecond']);
+  var beltField=field('beltSpeed','G','Conveyor speed (m/s)',['processData.accumulation.conveyorSpeedMmPerSecond']);
   beltField.read=function(e){return get(e,'processData.accumulation.speedMode')==='MANUAL'?get(e,beltField.paths[0]):null;};
   var writeBelt=beltField.write;beltField.write=function(e,value){writeBelt(e,value);put(e,'processData.accumulation.speedMode',value>0?'MANUAL':'AUTO');if(value>0){delete e.processData.accumulation.targetPopulationPercent;delete e.processData.accumulation.targetOverspeedPercent;}};
   var accumulationField=field('declaredAccumulation','H','Declared accumulation (s) · reference',['processData.accumulation.declaredAccumulationSeconds']);
@@ -62,7 +62,7 @@ window.STSheetImportMerge=(function(){
     if(displayCols)result=result.map(f=>({...f,col:displayCols[f.col]||f.col}));
     if(preview.source?.materialFlowColumn||preview.source?.inferredMaterialFlow){var flow=field('materialFlow',preview.source.materialFlowColumn?(displayCols?.AE||'AE'):'A',preview.source.materialFlowColumn?'Material flow':'Material flow (inferred from Case Packer)',['processData.flowUnits']);flow.read=function(e){var u=e.processData?.flowUnits;return u?.input&&u?.output?u.input+'/'+u.output:null;};flow.write=function(e,value){if(!value)return;var pair=value.split('/');put(e,'processData.flowUnits',{input:pair[0],output:pair[1]});e.unitOfFlow=pair[1].toLowerCase();};result.push(flow);}
     if(preview.source?.capacityColumn)result.push(field('internalCapacity','AE','Internal capacity (input bottles/cases)',['processData.equipment.internalCapacityBottles']));
-    if(preview.source?.dischargeVelocityColumn)result.push(field('dischargeVelocity','AF','Upstream Discharge Velocity (m/min)',['processData.upstream.dischargeVelocityMPerMinute']));
+    if(preview.source?.dischargeVelocityColumn)result.push(field('dischargeVelocity','AF','Upstream Discharge Velocity (m/s)',['processData.upstream.dischargeVelocityMPerMinute']));
     if(preview.source?.stopResponseColumn)result.push(field('stopResponse',preview.source.stopResponseColumn,'Stop Response (s)',['processData.accumulation.upstreamStopResponseSeconds']));
     if(preview.source?.restartFirstPackageColumn)result.push(field('restartFirstPackage','AG','Time to First Package After Restart (s)',['processData.accumulation.restartToFirstPackageSeconds']));
     if(preview.source?.residenceColumn)result.push(field('residenceTime','AH','Residence time (s)',['processData.equipment.residenceTimeSeconds']));
@@ -164,7 +164,7 @@ window.STSheetImportMerge=(function(){
   }
   function display(v,f){if(v==null)return 'NA';if(f?.id==='stopInputs')return Object.entries(v).map(function(entry){
     return entry[0]+': '+display(entry[1].mtbfMinutes)+' / '+display(entry[1].mttrMinutes);
-  }).join(' · ');if(f?.id==='nominalSpeed')v=Number(v)*60;if(f?.id==='beltSpeed')v=Number(v)*.06;if(typeof v==='boolean')return v?'Y':'N';return typeof v==='number'?Number(v.toPrecision(12)).toString():String(v);}
+  }).join(' · ');if(f?.id==='nominalSpeed')v=Number(v)*60;if(f?.id==='beltSpeed')v=Number(v)*.001;if(f?.id==='dischargeVelocity')v=Number(v)/60;if(typeof v==='boolean')return v?'Y':'N';return typeof v==='number'?Number(v.toPrecision(12)).toString():String(v);}
   function sourceRow(unit,sourceImport){
     return sourceImport?.lastApplied?.equipment?.find(change=>change.equipmentId===unit?.id)?.row||unit?.characteristics?.sourceSheetRow||(/^sheet-row-(\d+)$/.exec(unit?.id||'')||[])[1];
   }

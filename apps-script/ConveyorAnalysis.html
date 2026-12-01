@@ -76,7 +76,7 @@
 <script>
 window.STConveyorAnalysis=(function(){
   // A theoretical 100% occupancy must not become a huge finite overflow
-  // because of the floating-point m/min ↔ mm/s conversion.
+  // because of the floating-point m/s ↔ mm/s conversion.
   const populationTolerance=1e-12;
   const hasFreePopulation=p=>Number.isFinite(p)&&p>=0&&p<1-populationTolerance;
   const verdictColors={'PASS':'#216343','FAIL':'#a12b36','AT LIMIT':'#805200','NOT EVALUATED':'#4b5563'};
@@ -143,24 +143,24 @@ window.STConveyorAnalysis=(function(){
   }
   function conveyorItem(item){return item&&(item.type==='CONVEYOR'||item.processData?.role==='CONVEYOR');}
   function profilePopulationHelp(p,language='en'){
-    const es=language==='es',tr=(a,b)=>es?b:a,num=v=>Number.isFinite(v)?new Intl.NumberFormat(es?'es-MX':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v):'—';
+    const es=language==='es',tr=(a,b)=>es?b:a,num=v=>Number.isFinite(v)?new Intl.NumberFormat(es?'es-MX':'en-US',{minimumFractionDigits:2,maximumFractionDigits:4}).format(v):'—';
     const unit=p.transportUnit==='CASES'?(es?'cajas':'cases'):(es?'botellas':'bottles');
     const source=p.dischargeVelocitySource==='CONFIGURED_AF'?tr('Configured Upstream Discharge Velocity (AF)','Upstream Discharge Velocity configurada (AF)'):
       p.dischargeVelocitySource==='NOMINAL_RATE_AND_PITCH'?tr('Calculated from nominal machine rate × discharge pitch (AF not configured)','Calculada con flujo nominal de máquina × pitch de descarga (AF no configurado)'):tr('Unresolved discharge velocity','Velocidad de descarga no resuelta');
     const lines=[
       tr('Population = native upstream output rate × package length / conveyor speed. Rates are not inferred from belt speed.','Population = flujo nativo de salida × longitud del envase / velocidad del conveyor. El flujo no se deduce de la velocidad de banda.'),
       tr('Package length','Longitud del envase')+' = '+num(p.length)+' mm · '+tr('Discharge pitch','Pitch de descarga')+' = '+num(p.dischargePitch)+' mm',
-      tr('Discharge velocity','Velocidad de descarga')+' = '+num(p.dischargeVelocity)+' m/min · '+source,
-      tr('Packed output rate','Flujo contiguo de salida')+' = '+num(p.flow*.06)+' m/min · '+tr('Belt speed','Velocidad de banda')+' = '+num(p.speed*.06)+' m/min',
+      tr('Discharge velocity','Velocidad de descarga')+' = '+num(p.dischargeVelocity/60)+' m/s · '+source,
+      tr('Packed output rate','Flujo contiguo de salida')+' = '+num(p.flow*.001)+' m/s · '+tr('Belt speed','Velocidad de banda')+' = '+num(p.speed*.001)+' m/s',
       tr('Native discharge rate','Flujo nativo de descarga')+': '+num(p.rate)+' '+unit+'/min',
       tr('Configured upstream machine rate','Velocidad nominal configurada de la máquina anterior')+': '+num(p.upstreamRate*60)+' '+unit+'/min',
       tr('Native downstream input rate','Flujo nativo de entrada aguas abajo')+': '+num(p.highRate)+' '+unit+'/min',
-      tr('Theoretical downstream infeed velocity','Velocidad teórica de entrada aguas abajo')+': '+num(p.infeedVelocity)+' m/min',
+      tr('Theoretical downstream infeed velocity','Velocidad teórica de entrada aguas abajo')+': '+num(p.infeedVelocity/60)+' m/s',
       tr('Belt transport capacity at discharge pitch (not machine output)','Capacidad de banda al pitch de descarga (no es flujo de máquina)')+': '+num(p.beltCapacityAtDischargePitchPackagesPerMinute)+' '+unit+'/min',
       'Population = '+num(p.population*100)+'%'
     ];
     if(p.dischargeVelocitySource==='CONFIGURED_AF'&&Number.isFinite(p.nominalDischargeVelocity)&&Math.abs(p.dischargeVelocity-p.nominalDischargeVelocity)>1e-6)
-      lines.push(tr('Configured AF differs from the theoretical discharge velocity of '+num(p.nominalDischargeVelocity)+' m/min. AF is used for local discharge velocity only; verify the measured speed and pitch if needed.','AF configurada difiere de la velocidad teórica de descarga de '+num(p.nominalDischargeVelocity)+' m/min. AF se utiliza solo como velocidad local de descarga; verifica la velocidad medida y el pitch si es necesario.'));
+      lines.push(tr('Configured AF differs from the theoretical discharge velocity of '+num(p.nominalDischargeVelocity/60)+' m/s. AF is used for local discharge velocity only; verify the measured speed and pitch if needed.','AF configurada difiere de la velocidad teórica de descarga de '+num(p.nominalDischargeVelocity/60)+' m/s. AF se utiliza solo como velocidad local de descarga; verifica la velocidad medida y el pitch si es necesario.'));
     if(Number.isFinite(p.population)&&p.population>=1-populationTolerance)lines.push(tr('Overflow requires population below 100%; the denominator 1 − population is zero or negative. This is a calculation condition, not a missing Overflow input.','Overflow requiere población menor que 100%; el denominador 1 − población es cero o negativo. Es una condición de cálculo, no un input Overflow faltante.'));
     return lines.join('\n');
   }
@@ -262,11 +262,11 @@ window.STConveyorAnalysis=(function(){
 
   function recommendedSpeed(profile){
     return profile?.infeedPitch>0&&profile.highRate>0&&Number.isFinite(profile.overspeed)
-      ?profile.highRate*profile.infeedPitch/1000*(1+profile.overspeed/100):NaN;
+      ?profile.highRate*profile.infeedPitch/60000*(1+profile.overspeed/100):NaN;
   }
   function explainVerdict(status,recovery,profiles,geometry){
     if(status==='FAIL'){
-      const deficit=(-recovery.value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+      const deficit=(-recovery.value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:4});
       return recovery.name+': Lrec es negativo. Faltan '+deficit+' mm de acumulación útil para cubrir el rearranque.';
     }
     if(status!=='NOT EVALUATED')return 'Lact vs L min';
@@ -443,29 +443,29 @@ window.STConveyorAnalysis=(function(){
       [20,"Start-up Time","sec",'Input',p=>p.startup],
       [21,"Bottles Discharged at Stop","#",'Input',p=>p.residual],
       [22,"Nominal Speed","bpm",'Upstream native nominal output rate × bottles per flow unit',p=>p.dischargeBpm],
-      [23,"Package Velocity at Discharge of Upstream Machine","m/min",'Configured AF, otherwise native nominal output rate × discharge pitch / 1000',p=>p.dischargeVelocity],
-      [24,"Machine Output Rate (m/min of containers back to back; 100% population)","m/min",'Native discharge rate × package length / 1000',p=>p.flow*.06]
+      [23,"Package Velocity at Discharge of Upstream Machine","m/s",'Configured AF, otherwise native nominal output rate × discharge pitch / 60000',p=>p.dischargeVelocity/60],
+      [24,"Machine Output Rate (m/s of containers back to back; 100% population)","m/s",'Native discharge rate × package length / 60000',p=>p.flow*.001]
     ]],
     ["Downstream Machine Details",[
       [27,"High Speed","bpm",'Downstream native input rate × bottles per flow unit',p=>p.highSpeedBpm],
       [28,"Downstream Machine - Infeed Pitch","mm",'Input',p=>p.infeedPitch],
       [29,"Ramp up Time to Full Speed (including prime sensor delay)","sec",'Input',p=>p.ramp],
-      [30,"Machine Package Consumption Rate (m/min of containers back to back; 100% population)","m/min",'Native infeed rate × package length / 1000',p=>p.consumption*.06]
+      [30,"Machine Package Consumption Rate (m/s of containers back to back; 100% population)","m/s",'Native infeed rate × package length / 60000',p=>p.consumption*.001]
     ]],
     ["Conveyor Details - Speed Selection",[
       [33,"Conveyor Speed Factor vs Discharge Velocity of the Package Leaving the Upstream Machine","%",'Input',p=>p.dischargeFactor],
-      [34,"Discharge Conveyor Speed","m/min",'=L23*(1+L33)',p=>p.dischargeSpeed*.06],
+      [34,"Discharge Conveyor Speed","m/s",'=L23*(1+L33)',p=>p.dischargeSpeed*.001],
       [35,"Population of Packaging on the Conveyor","%",'=L$24/L34',p=>p.dischargePopulation*100],
       [36,"Coding Conveyor Speed Factor vs Previous Conveyor","%",'Input',p=>p.codingFactor],
-      [37,"Coding Conveyor Speed","m/min",'=L34*(1+L36)',p=>p.codingSpeed*.06],
+      [37,"Coding Conveyor Speed","m/s",'=L34*(1+L36)',p=>p.codingSpeed*.001],
       [38,"Population of Packaging on the Conveyor","%",'=L24/L37',p=>p.codingPopulation*100],
       [39,"Conveyor Speed Factor vs Previous Conveyor (including overflow, accumulating, and prime sections)","%",'Input',p=>p.accumulationFactor],
-      [40,"Conveyor Speed","m/min",'Input',p=>p.speed*.06],
+      [40,"Conveyor Speed","m/s",'Input',p=>p.speed*.001],
       [41,"Population of Packaging on the Conveyor","%",'=L24/L40',p=>p.population*100]
     ]],
     ["Sensor Information",[
       "Back-up Sensor Operation - Blocked delay timer details",
-      [45,"Time for Package to Pass Back up Sensor","sec",'=L16/1000/L40*60',p=>p.length/p.speed],
+      [45,"Time for Package to Pass Back up Sensor","sec",'=L16/1000/L40',p=>p.length/p.speed],
       [46,"Back Up Sensor Blocked Time Delay (time for sensor to acknowledge non moving packages)","sec",'Input',p=>p.blocked],
       "Back-up Sensor Operation - Clear delay timer details",
       [48,"Back Up Sensor Clear Time Delay (time for sensor to acknowledge no packages present)","sec",'Input',p=>p.clear]
@@ -483,13 +483,13 @@ window.STConveyorAnalysis=(function(){
     ["Calculating Recovery Position and Conveyor Length needed for smooth restart after downstream machine downtime (Lrec)",[
       [61,"Back Up Sensor Clear Time Delay (time for sensor to acknowledge no packages present)","sec",'=L48',p=>p.clear],
       [62,"Time for Upstream Machine to Make Packages in Process (time delay for first package to exit)","sec",'Input',p=>p.firstPackage],
-      [63,"Time for Packages to Travel Across Discharge Conveyor","sec",'=$D$8/L$34/1000*60',p=>p.dischargeTime],
-      [64,"Time for Packages to Travel Across Coding Conveyor","sec",'=$E$8/L37/1000*60',p=>p.codingTime],
+      [63,"Time for Packages to Travel Across Discharge Conveyor","sec",'=$D$8/L$34/1000',p=>p.dischargeTime],
+      [64,"Time for Packages to Travel Across Coding Conveyor","sec",'=$E$8/L37/1000',p=>p.codingTime],
       [65,"Time for Packages to Travel Across Selected Overflow Area","sec",'Selected overflow length / conveyor speed',p=>p.overflowTime],
       [66,"Total Time for First Package to Reach the Back up Sensor","sec",'=SUM(L61:L65)',p=>p.arrival],
       [67,"Reduction of queue in time for first bottle to reach back-up sensor","mm",'Native downstream input rate × L16 / 60 × L66',p=>p.consumed],
-      [68,"Time from first bottle at backup sensor to first bottle reaching back of queue","sec",'=(L67/1000)/(L40-L30)*60',p=>p.catchTime],
-      [69,"Reduction in queue from first bottle at back up sensor to first bottle reaching queue","mm",'=L30/60*L68*1000',p=>p.extraConsumed],
+      [68,"Time from first bottle at backup sensor to first bottle reaching back of queue","sec",'=(L67/1000)/(L40-L30)',p=>p.catchTime],
+      [69,"Reduction in queue from first bottle at back up sensor to first bottle reaching queue","mm",'=L30*L68*1000',p=>p.extraConsumed],
       [70,"Recovery Distance (position where first package catches the queue being consumed on start-up)","mm",'=$I$11-L69-L67',p=>p.recovery]
     ]],
     ["Calculating Conveyor Accumulation Time (Tacc)",[
@@ -502,7 +502,7 @@ window.STConveyorAnalysis=(function(){
     ]],
     ["Calculating Downstream Machine Infeed Conveyor Speed",[
       [79,"Overspeed of conveyor vs infeed screw (5% recommended)","%",'Input',p=>p.overspeed],
-      [80,"Recommended (Minimum) Conveyor Speed","m/min",'Native downstream input rate × L28 / 1000 × (1 + L79/100)',recommendedSpeed]
+      [80,"Recommended (Minimum) Conveyor Speed","m/s",'Native downstream input rate × L28 / 60000 × (1 + L79/100)',recommendedSpeed]
     ]]
   ];
 
@@ -517,7 +517,7 @@ window.STConveyorAnalysis=(function(){
     const entry=parameterDefinitions[key];return entry?entry[language==='es'?1:0]:'';
   }
   function createPendingTrace(worksheet,context={},language='en'){
-    const es=language==='es',tr=(en,spanish)=>es?spanish:en,formatNumber=n=>new Intl.NumberFormat(es?'es-MX':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
+    const es=language==='es',tr=(en,spanish)=>es?spanish:en,formatNumber=n=>new Intl.NumberFormat(es?'es-MX':'en-US',{minimumFractionDigits:2,maximumFractionDigits:4}).format(n);
     const translate=value=>window.STLanguage?.current?.()===language?window.STLanguage.translate(value):value;
     const g=worksheet.geometry,profiles=worksheet.profiles,nodes=new Map(),common=(key)=>'common:'+key,local=(i,key)=>i+':'+key;
     const finite=Number.isFinite,positive=v=>finite(v)&&v>0,nonnegative=v=>finite(v)&&v>=0;
@@ -597,7 +597,7 @@ window.STConveyorAnalysis=(function(){
       set('L38',[pdep('L24'),pos('L37')]);
       const factorOutput=['MANUAL','DYNAMIC'].includes(p.speedMode)||p.targetPopulation!=null||p.targetOverspeed!=null;
       set('L39',factorOutput?[pos('L40'),pos('L37')]:[],factorOutput?tr('Calculated from actual belt speed and Coding speed.','Calculado con velocidad real de banda y velocidad Coding.'):tr('Optional accumulation speed factor in Auto mode; blank uses zero.','Factor de acumulación opcional en Auto; vacío usa cero.'));
-      const speedHelp=['MANUAL','DYNAMIC'].includes(p.speedMode)?tr('Enter a positive actual Conveyor Speed in Speed & Sensors (m/min in the editor).','Captura una velocidad real positiva del conveyor en Speed & Sensors (m/min en el editor).'):
+      const speedHelp=['MANUAL','DYNAMIC'].includes(p.speedMode)?tr('Enter a positive actual Conveyor Speed in Speed & Sensors (m/s in the editor).','Captura una velocidad real positiva del conveyor en Speed & Sensors (m/s en el editor).'):
         p.targetPopulation!=null?tr('Check target Population (greater than 0 and at most 100%), package length and nominal speed of '+upstream+'.','Revisa Population objetivo (mayor que 0 y hasta 100%), longitud del envase y velocidad nominal de '+upstream+'.'):
         p.targetOverspeed!=null?tr('Check target Overspeed, infeed pitch and speed of '+downstream+'.','Revisa Overspeed objetivo, pitch de entrada y velocidad de '+downstream+'.'):
         tr('Check Conveyor Speed or AUTO calculation inputs: '+upstream+' nominal speed, discharge pitch and speed factors.','Revisa Conveyor Speed o los inputs de cálculo AUTO: velocidad nominal de '+upstream+', pitch de descarga y factores de velocidad.');
@@ -642,7 +642,7 @@ window.STConveyorAnalysis=(function(){
       set('L65',[cd('AVAILABLE_OVERFLOW'),pos('L40')]);
       set('L66',['L61','L62','L63','L64','L65'].map(pdep));
       set('L67',[pdep('L30'),pdep('L66')]);
-      internal('CATCH_SPEED',tr('Recovery speed margin (Conveyor Speed − Machine Package Consumption Rate)','Margen de velocidad de recuperación (Conveyor Speed − Machine Package Consumption Rate)'),(p.speed-p.consumption)*.06,[pos('L40'),pdep('L30')],tr('Conveyor Speed must exceed Machine Package Consumption Rate; a first package cannot catch the queue otherwise.','Conveyor Speed debe superar Machine Package Consumption Rate; de lo contrario el primer envase no puede alcanzar la cola.'));
+      internal('CATCH_SPEED',tr('Recovery speed margin (Conveyor Speed − Machine Package Consumption Rate)','Margen de velocidad de recuperación (Conveyor Speed − Machine Package Consumption Rate)'),(p.speed-p.consumption)*.001,[pos('L40'),pdep('L30')],tr('Conveyor Speed must exceed Machine Package Consumption Rate; a first package cannot catch the queue otherwise.','Conveyor Speed debe superar Machine Package Consumption Rate; de lo contrario el primer envase no puede alcanzar la cola.'));
       set('L68',[pdep('L67'),pos('CATCH_SPEED')]);
       set('L69',[pdep('L30'),pdep('L68')]);
       set('L70',[cd('I11'),pdep('L69'),pdep('L67')]);
@@ -775,7 +775,7 @@ window.STConveyorAnalysis=(function(){
     if(!context)return;
     const dialog=document.getElementById('conveyor-analysis-dialog');
     const body=document.getElementById('conveyor-analysis-body');
-    const number=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+    const number=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:4});
     const valueText=value=>Number.isFinite(value)?number.format(value):'Pending';
     const worksheet=calculate(context);
     const preserveView=dialog.open,scrollTop=body.scrollTop,folds=new Map(Array.from(body.querySelectorAll('[data-analysis-group]')).map(group=>[group.dataset.analysisGroup,group.open]));

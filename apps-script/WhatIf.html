@@ -35,7 +35,10 @@ window.STWhatIf = (function() {
   function changeInfo(change,equipment){
     if(change.packageChanges)return {equipment:(equipment||[]).find(e=>e.id===change.equipmentId)?.name||change.equipmentId,parameter:change.label||change.packageId,before:'Current equipment',after:'Complete intervention',explanation:'The DOE switches every parameter in this intervention together.'};
     var field=fields[change.path],unit=change.unit||field?.[2]||'',equipmentName=(equipment||[]).find(function(e){return e.id===change.equipmentId;})?.name||change.equipmentId;
-    function value(v){return (v==null?__ST_TEXT__('scenario.not_set'):typeof v==='number'&&Number.isFinite(v)?String(Number(v.toFixed(2))):String(v))+(unit?' '+unit:'');}
+    const speedScale=(change.path.endsWith('MmPerSecond')||unit==='mm/s') ? 0.001 :
+      (change.path.endsWith('MPerMinute')||unit==='m/min')?1/60:1;
+    if(speedScale!==1)unit='m/s';
+    function value(v){if(typeof v==='number')v*=speedScale;return (v==null?__ST_TEXT__('scenario.not_set'):typeof v==='number'&&Number.isFinite(v)?String(Number(v.toFixed(speedScale!==1?6:2))):String(v))+(unit?' '+unit:'');}
     return {equipment:equipmentName,parameter:field?.[0]||change.path,before:value(change.before),after:value(change.after),explanation:field?.[1]||__ST_TEXT__('scenario.review_field')};
   }
   var fields={

@@ -140,7 +140,7 @@ test('resolved machine input/output rates, not conveyor speed, determine physica
     assert.equal(p.flow,60);assert.equal(p.consumption,72);
     assert.equal(p.population,.5);
     assert.equal(p.infeedVelocity,14.4);
-    assert(Math.abs(h.api.recommendedSpeed(p)-15.12)<1e-10);
+    assert(Math.abs(h.api.recommendedSpeed(p)-15.12/60)<1e-10);
     delete input.upstreamNominalSpeedBpm;delete input.downstreamHighSpeedBpm;
     const fallback=h.api.calculate(context([profile])).profiles[0];
     assert.equal(fallback.rate,144);assert.equal(fallback.highRate,144);

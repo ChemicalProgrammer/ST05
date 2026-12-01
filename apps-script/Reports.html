@@ -733,7 +733,7 @@ window.STReports=(function(){
           ['geometry','upstream','downstream','speedAndSensors'].forEach(function(group){rows=rows.concat(scalars(p[group],human(group)));});
           var acc=p.accumulation||{};rows=rows.concat(scalars(acc,'Accumulation'));
           var zone=audit.find(function(x){return x.equipmentId===e.id;}),calculated=zone?.engineering?.calculated,geometry=zone?.engineering?.runtimeGeometry;
-          rows.push(['Belt speed (m/min)',value(geometry?.conveyorSpeedMmPerSecond*.06)],['Population (%)',value(acc.targetPopulationPercent??(calculated?.machineOutputRateMmPerSecond/geometry?.conveyorSpeedMmPerSecond*100))],['LBA (mm)',value(acc.manualLbaMm??calculated?.usefulAccumulationLengthMm)],['Overflow (mm)',value(calculated?.overflowProductLengthMm)],['Required overflow Lbu (mm)',value(calculated?.overflowLengthMm)]);
+          rows.push(['Belt speed (m/s)',value(geometry?.conveyorSpeedMmPerSecond*.001)],['Population (%)',value(acc.targetPopulationPercent??(calculated?.machineOutputRateMmPerSecond/geometry?.conveyorSpeedMmPerSecond*100))],['LBA (mm)',value(acc.manualLbaMm??calculated?.usefulAccumulationLengthMm)],['Overflow (mm)',value(calculated?.overflowProductLengthMm)],['Required overflow Lbu (mm)',value(calculated?.overflowLengthMm)]);
         }
         slots.equipment+='<section><h2>'+reportName(e.name)+'</h2>'+table([__ST_TEXT__('exports.parameter'),__ST_TEXT__('exports.value')],rows)+'</section>';
       });

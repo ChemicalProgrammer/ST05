@@ -695,7 +695,7 @@ function conveyorEpisodeCounter(){
   return {count:0,totalSeconds:0,maxSeconds:0,longest:null,open:null};
 }
 function conveyorObserver(){
-  return {backupStop:conveyorEpisodeCounter(),emptyFeed:conveyorEpisodeCounter(),full:conveyorEpisodeCounter(),
+  return {overflow:conveyorEpisodeCounter(),lastOverflowEvents:0,backupStop:conveyorEpisodeCounter(),emptyFeed:conveyorEpisodeCounter(),full:conveyorEpisodeCounter(),
     backupCommands:0,restarts:0,reblockedBeforeOneUnit:0,primePermissions:0,earlyEmptyAfterPrime:0,
     overflowDuringStop:0,lastBackup:null,lastReblock:null,lastPrimeEmpty:null,pendingBackup:null,pendingPrime:null,pendingRestart:null};
 }
@@ -725,6 +725,9 @@ function observeConveyorTick(runtime,zone,up,down,inventory,backupStop,emptyFeed
   const o=zone.observer,time=runtime.virtualSecond,tick=runtime.run.tickSeconds;
   updateConveyorEpisode(o.backupStop,backupStop,time,tick,inventory);
   updateConveyorEpisode(o.emptyFeed,emptyFeed,time,tick,inventory);
+  // Several spills in one simulation step share the same time interval.
+  updateConveyorEpisode(o.overflow,zone.overflowEvents>o.lastOverflowEvents,time,tick,inventory);
+  o.lastOverflowEvents=zone.overflowEvents;
   updateConveyorEpisode(o.full,inventory>=zone.capacityUnits-1e-8,time,tick,inventory);
   const prime=o.pendingPrime;
   if(prime){
@@ -759,7 +762,7 @@ function conveyorObserverResult(o){
     return {count,totalSeconds,maxSeconds,longest:open&&(!longest||open.seconds>longest.seconds)?{...open,openAtBoundary:true}:longest&&{...longest},
       openAtBoundary:!!open};
   }
-  return {version:1,backupStop:summary(o.backupStop),emptyFeed:summary(o.emptyFeed),full:summary(o.full),
+  return {version:1,overflow:summary(o.overflow),backupStop:summary(o.backupStop),emptyFeed:summary(o.emptyFeed),full:summary(o.full),
     backupCommands:o.backupCommands,backupCommandsWithOverflow:o.overflowDuringStop,restartRequests:o.restarts,reblockedBeforeOneUnit:o.reblockedBeforeOneUnit,
     primePermissions:o.primePermissions,emptyWithinFiveSecondsOfFlow:o.earlyEmptyAfterPrime,
     lastBackup:o.lastBackup,lastReblock:o.lastReblock,lastPrimeEmpty:o.lastPrimeEmpty,pendingBackup:o.pendingBackup&&{...o.pendingBackup}};
@@ -2776,7 +2779,7 @@ function switchRuntimeProduct(runtime,id){
     const next=createAccumulationZoneRuntime(owner,models[i+1],models,i,runtime.run.tickSeconds,runtime.run),old=runtime.zones[i];
     if(next.observer&&old.observer){
       next.observer=old.observer;
-      for(const counter of [next.observer.backupStop,next.observer.emptyFeed,next.observer.full])updateConveyorEpisode(counter,false,runtime.virtualSecond,0,0);
+      for(const counter of [next.observer.backupStop,next.observer.emptyFeed,next.observer.full,next.observer.overflow])updateConveyorEpisode(counter,false,runtime.virtualSecond,0,0);
       finishObservedBackup(old,runtime.virtualSecond,getZoneInventory(old),'FORMAT_CHANGE');
       next.observer.pendingPrime=null;next.observer.pendingRestart=null;
     }

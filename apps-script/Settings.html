@@ -205,7 +205,8 @@ window.STSettings = (function() {
       for(const zone of row.conveyors){
         const o=zone.observation,section=make('section'),table=make('table'),thead=table.createTHead().insertRow(),tbody=table.createTBody();
         for(const text of [tr('Episode','Episodio'),tr('Count','Cantidad'),tr('Total (min)','Total (min)'),tr('Longest (s)','Mayor (s)')])thead.append(make('th',text));
-        for(const [field,name] of [['backupStop',tr('Blocked with backup','Bloqueo con backup')],['emptyFeed',tr('Starved with empty conveyor','Sin alimentación con conveyor vacío')],['full',tr('Conveyor full','Conveyor lleno')]]){
+        for(const [field,name] of [['backupStop',tr('Blocked with backup','Bloqueo con backup')],['emptyFeed',tr('Starved with empty conveyor','Sin alimentación con conveyor vacío')],['full',tr('Conveyor full','Conveyor lleno')],['overflow',tr('Product overflow','Desbordamiento de producto')]]){
+          if(field==='overflow'&&!o.overflow)continue;
           const event=o[field],r=tbody.insertRow();
           for(const value of [name,fmt(event?.count),fmt(event?.totalSeconds/60),fmt(event?.maxSeconds)])r.insertCell().textContent=value;
         }

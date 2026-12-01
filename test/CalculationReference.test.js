@@ -21,7 +21,16 @@ test('calculation dialog renders every formula as MathML in both languages and c
       assert.equal(dialog.querySelectorAll('tbody tr[data-calculation]').length,23);
       assert.equal(dialog.querySelectorAll('.calculation-group').length,5);
       assert(dialog.querySelectorAll('math').length>=23);
-      assert.equal(dialog.querySelectorAll('.diagnosis-resizer').length,2);
+      assert.equal(dialog.querySelectorAll('.diagnosis-resizer').length,3);
+      const headers=[...dialog.querySelectorAll('thead th')].map(cell=>cell.textContent);
+      assert.deepEqual(headers,lang==='es'?['Indicador','Fórmula','Variables','Explicación y bases']:['Metric','Formula','Variables','Explanation and basis']);
+      for(const row of dialog.querySelectorAll('tr[data-calculation]')){
+        assert.equal(row.children.length,4);
+        assert(row.children[2].querySelectorAll('.calculation-variables li').length>0);
+        assert(row.children[2].querySelector('math'));
+        assert(row.children[3].textContent.length>0);
+      }
+      assert([...dialog.querySelectorAll('.calculation-group th')].every(cell=>cell.colSpan===4));
       const col=dialog.querySelector('col');
       const width=parseFloat(col.style.width);
       dialog.querySelector('.diagnosis-resizer').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));

@@ -12,6 +12,8 @@
 #calculation-reference-dialog .calculation-formula{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:.4em;padding:4px 0}
 #calculation-reference-dialog .calculation-term{min-width:0;max-width:100%;display:block;font-size:2em}
 #calculation-reference-dialog math{font-size:1em}
+#calculation-reference-dialog .calculation-variables{list-style:none;margin:0;padding:0}
+#calculation-reference-dialog .calculation-variables li+li{margin-top:.5em}
 #calculation-reference-dialog p{margin:0 0 12px}
 </style>
 <dialog id="calculation-reference-dialog" aria-labelledby="calculation-reference-title">
@@ -25,55 +27,162 @@ window.STCalculationReference=(function(){
     const text=(en,spanish)=>es?spanish:en;
     return [
       ['CASE',text('Theoretical equipment OEE','Eficiencia teórica de equipos'),String.raw`\eta_{th}=100\prod_{i=1}^{m}\frac{MTBF_i}{MTBF_i+MTTR_i}`,
+        [[String.raw`\eta_{th}`,text("Theoretical efficiency (%)","Eficiencia teórica (%)")],
+         [String.raw`i, m`,text("Machine index and number of machines","Índice de máquina y número de máquinas")],
+         [String.raw`MTBF_i`,text("Mean operating time between failures of machine i (min)","Tiempo medio operativo entre fallas de la máquina i (min)")],
+         [String.raw`MTTR_i`,text("Mean repair time of machine i (min)","Tiempo medio de reparación de la máquina i (min)")]],
         text('Product of machine availabilities. Conveyors are excluded. A machine without a modeled failure profile contributes 1. Invalid reliability data makes the value unavailable.','Producto de disponibilidades de las máquinas. Se excluyen conveyors. Una máquina sin modelo de fallas aporta 1. Datos de confiabilidad inválidos dejan el valor sin calcular.')],
       ['RESULTS',text('Simulated line OEE','Eficiencia simulada de la línea'),String.raw`\eta_{sim}=100\min\left(1,\frac{N_{out}}{N_{ideal}}\right)`,
+        [[String.raw`\eta_{sim}`,text("Simulated line efficiency (%)","Eficiencia simulada de la línea (%)")],
+         [String.raw`N_{out}`,text("Final line output (output units)","Producción final de la línea (unidades de salida)")],
+         [String.raw`N_{ideal}`,text("Ideal production for the same period (same units)","Producción ideal del mismo período (mismas unidades)")]],
         text('Final line output divided by ideal output for the simulated period, including the effect of conveyors. The reference is the pacemaker, otherwise the filler, otherwise the first machine.','Producción final de la línea dividida entre la ideal del período simulado, incluyendo el efecto de conveyors. La referencia es el pacemaker, en su ausencia la llenadora y después la primera máquina.')],
       ['SIMULATION',text('Ideal production','Producción ideal'),String.raw`N_{ideal}=\sum_f r_{ref,f}\,T_f`,
+        [[String.raw`N_{ideal}`,text("Total ideal production (output units)","Producción ideal total (unidades de salida)")],
+         [String.raw`f`,text("Active format index","Índice de formato activo")],
+         [String.raw`r_{ref,f}`,text("Reference rate for format f (units/s)","Velocidad de referencia del formato f (unidades/s)")],
+         [String.raw`T_f`,text("Simulated time in format f (s)","Tiempo simulado con el formato f (s)")]],
         text('Reference output rate r in units/s × seconds T for each active format f. Cases are converted to bottle equivalents when the result uses bottles. A fixed format gives r × T.','Velocidad de referencia r en unidades/s × segundos T de cada formato activo f. Las cajas se convierten a botellas equivalentes cuando el resultado usa botellas. Con formato fijo es r × T.')],
       ['RESULTS',text('Average line speed','Velocidad media de la línea'),String.raw`v_{avg}=\frac{60N_{out}}{T}`,
+        [[String.raw`v_{avg}`,text("Average line speed (units/min)","Velocidad media de la línea (unidades/min)")],
+         [String.raw`N_{out}`,text("Final output (output units)","Producción final (unidades de salida)")],
+         [String.raw`T`,text("Total simulated duration (s)","Duración total simulada (s)")]],
         text('Output units per minute over the entire simulated duration T in seconds. Production is the final output counter N.','Unidades producidas por minuto durante toda la duración simulada T en segundos. Producción es el contador final N de salida.')],
       ['RESULTS',text('Round averages','Promedios de rondas'),String.raw`\bar{x}=\frac{1}{n}\sum_{j=1}^{n}x_j`,
+        [[String.raw`\bar x`,text("Mean of the selected metric (same units as x)","Media del indicador seleccionado (mismas unidades que x)")],
+         [String.raw`x_j`,text("Value of the metric in round j","Valor del indicador en la ronda j")],
+         [String.raw`j, n`,text("Round index and number of completed rounds","Índice de ronda y número de rondas completas")]],
         text('Average view uses the arithmetic mean of each metric across completed rounds. Selecting a round shows that round. The theoretical KPI uses the configured equipment.','La vista promedio usa la media aritmética de cada indicador de las rondas completas. Al seleccionar una ronda se muestran sus valores. El indicador teórico usa los equipos configurados.')],
       ['SIMULATION',text('Gross rate loss, continuous flow','Rate loss bruto, flujo continuo'),String.raw`L_t=\sum_k\max\left(0,\Delta t_k-\frac{\Delta N_k}{r_k}\right)`,
+        [[String.raw`L_t`,text("Cumulative equivalent loss time (s)","Tiempo equivalente acumulado de pérdida (s)")],
+         [String.raw`k`,text("Positive-flow interval index","Índice de intervalo con flujo positivo")],
+         [String.raw`\Delta t_k`,text("Interval duration (s)","Duración del intervalo (s)")],
+         [String.raw`\Delta N_k`,text("Output produced in the interval (units)","Producción del intervalo (unidades)")],
+         [String.raw`r_k`,text("Active reference rate (same units/s)","Velocidad de referencia activa (mismas unidades/s)")]],
         text('For intervals with positive final flow. Δt is seconds, ΔN final output and r the active reference in units/s. Full stops are accounted for separately.','Para intervalos con flujo final positivo. Δt son segundos, ΔN la producción final y r la referencia activa en unidades/s. Las paradas completas se contabilizan por separado.')],
       ['SIMULATION',text('Recovery and net rate balance','Recuperación y balance neto'),String.raw`R_t=\sum_k\max\left(0,\frac{\Delta N_k}{r_k}-\Delta t_k\right),\quad B_t=L_t-R_t`,
+        [[String.raw`R_t`,text("Cumulative equivalent recovery time (s)","Tiempo equivalente acumulado de recuperación (s)")],
+         [String.raw`B_t`,text("Net time balance (s)","Balance neto de tiempo (s)")],
+         [String.raw`L_t`,text("Gross equivalent loss time (s)","Tiempo equivalente de pérdida bruta (s)")],
+         [String.raw`k`,text("Positive-flow interval index","Índice de intervalo con flujo positivo")],
+         [String.raw`\Delta N_k`,text("Output produced in interval k (units)","Producción del intervalo k (unidades)")],
+         [String.raw`r_k`,text("Active reference rate (units/s)","Velocidad de referencia activa (unidades/s)")],
+         [String.raw`\Delta t_k`,text("Interval duration (s)","Duración del intervalo (s)")]],
         text('Above-reference discharge contributes recovery R. Net balance B equals line running time minus equivalent runtime. Convert seconds to minutes by dividing by 60.','La descarga por encima de la referencia aporta recuperación R. El balance neto B equivale al tiempo de marcha de línea menos el tiempo equivalente. Para convertir segundos a minutos se divide entre 60.')],
       ['SIMULATION',text('Discrete package rate loss','Rate loss con envases discretos'),String.raw`T_{eq}=\sum_k\frac{\Delta N_k}{r_k},\quad L_t=\max(0,T_{run}-T_{eq}),\quad R_t=\max(0,T_{eq}-T_{run})`,
+        [[String.raw`T_{eq}`,text("Output-equivalent runtime (s)","Tiempo de marcha equivalente a la producción (s)")],
+         [String.raw`T_{run}`,text("Measured line running time (s)","Tiempo de marcha medido de la línea (s)")],
+         [String.raw`L_t, R_t`,text("Equivalent loss and recovery times, respectively (s)","Tiempos equivalentes de pérdida y recuperación, respectivamente (s)")],
+         [String.raw`k`,text("Simulation interval index","Índice de intervalo de simulación")],
+         [String.raw`\Delta N_k`,text("Output in interval k (units)","Producción del intervalo k (unidades)")],
+         [String.raw`r_k`,text("Reference rate in interval k (units/s)","Velocidad de referencia del intervalo k (unidades/s)")]],
         text('The discrete engine balances cumulative output against running time. Running time counts outlet Running, Ramp up and Backup stopping states. This is the rate-loss basis used by Basic discrete runs.','El motor discreto balancea producción acumulada contra tiempo de marcha. Este tiempo cuenta los estados Running, Ramp up y Backup stopping de la salida. Es la base de rate loss en las ejecuciones discretas de Basic.')],
       ['RESULTS',text('Equivalent unproduced output','Producción equivalente no producida'),String.raw`N_L=\sum_k r_k L_{t,k},\quad P_L=100\frac{N_L}{N_{ideal}}`,
+        [[String.raw`N_L`,text("Equivalent unproduced output (output units)","Producción equivalente no producida (unidades de salida)")],
+         [String.raw`k`,text("Deficit interval index","Índice de intervalo con déficit")],
+         [String.raw`r_k`,text("Active reference rate (units/s)","Velocidad de referencia activa (unidades/s)")],
+         [String.raw`L_{t,k}`,text("Equivalent loss time in interval k (s)","Tiempo equivalente de pérdida del intervalo k (s)")],
+         [String.raw`P_L`,text("Ideal production lost (%) or efficiency loss magnitude (pp)","Producción ideal perdida (%) o magnitud de pérdida de eficiencia (pp)")],
+         [String.raw`N_{ideal}`,text("Ideal production over the full simulated period (units)","Producción ideal de todo el período simulado (unidades)")]],
         text('Continuous flow converts each deficit using its active format reference. Discrete output uses its cumulative loss time × the active reference. P is shown as ideal production lost (%) and efficiency lost (pp), with a negative sign on the loss cards. Both share the same denominator.','El flujo continuo convierte cada déficit con la referencia de su formato activo. El discreto usa su pérdida acumulada × la referencia activa. P se muestra como producción ideal perdida (%) y eficiencia perdida (pp), con signo negativo en las tarjetas de pérdida. Ambos usan el mismo denominador.')],
       ['RESULTS',text('Effective Runtime','Tiempo efectivo de marcha'),String.raw`T_{eff}=T_{available}-T_{unplanned}-L_t,\quad T_{eff}=T_{run}-L_t`,
+        [[String.raw`T_{eff}`,text("Effective runtime (s)","Tiempo efectivo de marcha (s)")],
+         [String.raw`T_{available}`,text("Available time after calendar exclusions (s)","Tiempo disponible tras las exclusiones de calendario (s)")],
+         [String.raw`T_{unplanned}`,text("Available time without line production (s)","Tiempo disponible sin producción de línea (s)")],
+         [String.raw`T_{run}`,text("Measured line running time (s)","Tiempo de marcha medido de la línea (s)")],
+         [String.raw`L_t`,text("Equivalent rate-loss time (s)","Tiempo equivalente de rate loss (s)")]],
         text('Available time reflects the applied calendar. Unplanned time is available time minus measured running time. The effective-runtime target accumulates this same running-time-minus-loss quantity. Missing required counters leave the value unavailable.','El tiempo disponible considera el calendario aplicado. El tiempo no planeado es el disponible menos el tiempo de marcha medido. El objetivo de tiempo efectivo acumula esta misma diferencia entre marcha y pérdidas. Sin los contadores requeridos el valor queda sin calcular.')],
       ['RESULTS',text('Total failure downtime','Downtime total por fallas'),String.raw`D_{fail}=\frac{1}{60}\sum_i T_{fail,i}`,
+        [[String.raw`D_{fail}`,text("Summed equipment failure downtime (min)","Downtime sumado por fallas de equipos (min)")],
+         [String.raw`T_{fail,i}`,text("Own failure time of equipment i (s)","Tiempo de falla propia del equipo i (s)")],
+         [String.raw`i`,text("Equipment index","Índice de equipo")]],
         text('Sum of own failure seconds per equipment, expressed in minutes. Simultaneous failures contribute to each equipment counter. In average view the per-round means are summed.','Suma de segundos de falla propia por equipo, expresada en minutos. Las fallas simultáneas aportan al contador de cada equipo. En vista promedio se suman las medias por ronda.')],
       ['RESULTS',text('Equipment availability','Disponibilidad del equipo'),String.raw`A=\frac{T_{productive}}{T_{productive}+T_{internal}}`,
+        [[String.raw`A`,text("Equipment availability (fraction)","Disponibilidad del equipo (fracción)")],
+         [String.raw`T_{productive}`,text("Productive time of the equipment (s)","Tiempo productivo del equipo (s)")],
+         [String.raw`T_{internal}`,text("Own failure and microstop time (s)","Tiempo de fallas propias y microparos (s)")]],
         text('Internal downtime includes own failures and microstops. Productive time comes from the exclusive state accounting. Percent = 100 × A.','El downtime interno incluye fallas propias y microparos. El tiempo productivo proviene del conteo exclusivo de estados. Porcentaje = 100 × A.')],
       ['RESULTS',text('Equipment runtime efficiency','Eficiencia de marcha del equipo'),String.raw`E_{run}=\frac{N_{good}}{N_{design,productive}}`,
+        [[String.raw`E_{run}`,text("Equipment runtime efficiency (fraction)","Eficiencia de marcha del equipo (fracción)")],
+         [String.raw`N_{good}`,text("Good output of the equipment (native units)","Producción buena del equipo (unidades nativas)")],
+         [String.raw`N_{design,productive}`,text("Design output integrated over productive time (same units)","Producción de diseño integrada durante el tiempo productivo (mismas unidades)")]],
         text('Good output divided by integrated design output during productive states. Design output accounts for format changes. Exclusive state accounting retains values above design to expose discrepancies.','Producción buena dividida entre producción de diseño integrada en estados productivos. El diseño considera cambios de formato. El conteo exclusivo conserva valores superiores al diseño para mostrar discrepancias.')],
       ['RESULTS',text('Operational efficiency and throughput','Eficiencia operacional y throughput'),String.raw`E_{op}=A E_{run},\quad v_{eq}=60E_{op}\frac{N_{design,productive}}{T_{productive}}`,
+        [[String.raw`E_{op}`,text("Operational efficiency (fraction)","Eficiencia operacional (fracción)")],
+         [String.raw`A`,text("Equipment availability (fraction)","Disponibilidad del equipo (fracción)")],
+         [String.raw`E_{run}`,text("Equipment runtime efficiency (fraction)","Eficiencia de marcha del equipo (fracción)")],
+         [String.raw`v_{eq}`,text("Equipment equivalent throughput (units/min)","Throughput equivalente del equipo (unidades/min)")],
+         [String.raw`N_{design,productive}`,text("Design output over productive time (native units)","Producción de diseño durante el tiempo productivo (unidades nativas)")],
+         [String.raw`T_{productive}`,text("Equipment productive time (s)","Tiempo productivo del equipo (s)")]],
         text('Operational efficiency is availability × runtime efficiency. Equipment throughput here is units/min on the productive-plus-internal-downtime basis. The line average uses the full simulation duration.','Eficiencia operacional es disponibilidad × eficiencia de marcha. El throughput del equipo se expresa aquí en unidades/min sobre tiempo productivo más downtime interno. La velocidad media de línea usa la duración completa.')],
       ['CASE',text('V-Graph recommended machine speed','Velocidad recomendada de máquina en V-Graph'),String.raw`B=\left\lfloor\frac{L_{useful}}{p_{acc}}\right\rfloor,\quad N_{rec}=\min(v_{normal}MTTR,B),\quad v_{rec}=v_{normal}+\frac{60N_{rec}}{T_{rec}}`,
+        [[String.raw`B`,text("Buffer capacity (native packages)","Capacidad del buffer (envases nativos)")],
+         [String.raw`L_{useful}`,text("Useful accumulation length (mm)","Longitud útil de acumulación (mm)")],
+         [String.raw`p_{acc}`,text("Accumulated package pitch (mm/package)","Pitch acumulado (mm/envase)")],
+         [String.raw`N_{rec}`,text("Quantity to recover (native output units)","Cantidad que debe recuperarse (unidades nativas de salida)")],
+         [String.raw`v_{normal}`,text("Normal configured machine speed (units/min)","Velocidad normal configurada de la máquina (unidades/min)")],
+         [String.raw`MTTR`,text("Mean repair time (min)","Tiempo medio de reparación (min)")],
+         [String.raw`T_{rec}`,text("Recovery window (s)","Ventana de recuperación (s)")],
+         [String.raw`v_{rec}`,text("Recommended machine speed (units/min)","Velocidad recomendada de la máquina (unidades/min)")]],
         text('Normal speed in units/min, MTTR in minutes, useful accumulation length and accumulated pitch in mm. Recovery time T is seconds, using the explicit setting or MTBF × 60. The conveyor toward the pacemaker supplies B. The pacemaker and machines without an adjacent conveyor retain normal speed. Missing geometry or reliability leaves the recommendation unavailable.','Velocidad normal en unidades/min, MTTR en minutos, longitud útil y pitch acumulado en mm. El tiempo de recuperación T está en segundos, usa el valor explícito o MTBF × 60. El conveyor hacia el pacemaker aporta B. El pacemaker y las máquinas sin conveyor adyacente conservan su velocidad normal. Sin geometría o confiabilidad la recomendación queda sin calcular.')],
       ['CASE',text('V-Graph bottle conversion','Conversión a botellas en V-Graph'),String.raw`v_{bpm}=v_{cases/min}\,n_{bottles/case},\quad v_{\%}=100\frac{v_{bpm}}{v_{pacemaker,bpm}}`,
+        [[String.raw`v_{bpm}`,text("Speed in bottle equivalents per minute","Velocidad en botellas equivalentes por minuto")],
+         [String.raw`v_{cases/min}`,text("Machine output speed (cases/min)","Velocidad de salida de la máquina (cajas/min)")],
+         [String.raw`n_{bottles/case}`,text("Bottles contained in each case (bottles/case)","Botellas contenidas en cada caja (botellas/caja)")],
+         [String.raw`v_{\%}`,text("Speed relative to the pacemaker (%)","Velocidad relativa al pacemaker (%)")],
+         [String.raw`v_{pacemaker,bpm}`,text("Pacemaker reference speed (bottles/min)","Velocidad de referencia del pacemaker (botellas/min)")]],
         text('All V-Graph machine speeds use bottle equivalents per minute. Recommended speeds are recovery estimates based on the configured buffer and reliability.','Todas las velocidades de máquinas del V-Graph usan botellas equivalentes por minuto. Las recomendaciones son estimaciones de recuperación basadas en el buffer y la confiabilidad configurados.')],
       ['CASE',text('Recommended conveyor speed','Velocidad recomendada del conveyor'),String.raw`v_{belt}=\frac{v_{infeed}\,p_{infeed}}{60}\left(1+\frac{o}{100}\right)`,
+        [[String.raw`v_{belt}`,text("Recommended belt speed (mm/s)","Velocidad recomendada de banda (mm/s)")],
+         [String.raw`v_{infeed}`,text("Downstream infeed speed (packages/min)","Velocidad de entrada al equipo siguiente (envases/min)")],
+         [String.raw`p_{infeed}`,text("Required infeed pitch (mm/package)","Pitch requerido en la entrada (mm/envase)")],
+         [String.raw`o`,text("Infeed overspeed setting (%)","Ajuste de sobrevelocidad de entrada (%)")]],
         text('Infeed speed in packages/min × infeed pitch in mm gives mm/s after dividing by 60. Overspeed o is a percentage. Convert mm/s to m/min by multiplying by 0.06.','Velocidad de entrada en envases/min × pitch de entrada en mm, dividida entre 60, da mm/s. El overspeed o es un porcentaje. Para pasar de mm/s a m/min se multiplica por 0.06.')]
     ].concat([
       ['OBSERVATIONS',text('Observed time and share','Tiempo observado y participación'),String.raw`T_{min}=\frac{T_s}{60},\quad P=100\frac{T_s}{T_{observed}}`,
+        [[String.raw`T_{min}`,text("Observed event duration (min)","Duración observada del evento (min)")],
+         [String.raw`T_s`,text("Observed event duration (s)","Duración observada del evento (s)")],
+         [String.raw`P`,text("Share of the observed period (%)","Participación en el período observado (%)")],
+         [String.raw`T_{observed}`,text("Total observed period used by the diagnosis (s)","Período observado total utilizado por el diagnóstico (s)")]],
         text('Diagnosis duration in minutes or seconds and its share of the observed period. Each finding uses its own measured duration.','Duración del diagnóstico en minutos o segundos y su participación en el período observado. Cada hallazgo utiliza su propia duración medida.')],
       ['OBSERVATIONS',text('Episode frequency','Frecuencia de episodios'),String.raw`f_{hour}=\frac{3600n_{episodes}}{T_{observed}}`,
+        [[String.raw`f_{hour}`,text("Episode frequency (episodes/h)","Frecuencia de episodios (episodios/h)")],
+         [String.raw`n_{episodes}`,text("Recorded number of episodes","Número de episodios registrados")],
+         [String.raw`T_{observed}`,text("Observed exposure duration (s)","Duración de exposición observada (s)")]],
         text('Episodes per simulated hour. The observation export reports backup stop, empty feed and full accumulation counts separately. Duration is in seconds.','Episodios por hora simulada. La exportación de observaciones informa por separado paros por backup, falta de producto y acumulación llena. La duración se expresa en segundos.')],
       ['SCENARIOS',text('Scenario improvement','Mejora del escenario'),String.raw`\Delta\eta=\eta_{scenario}-\eta_{base},\quad\Delta v=v_{scenario}-v_{base}`,
+        [[String.raw`\Delta\eta`,text("Efficiency improvement (percentage points)","Mejora de eficiencia (puntos porcentuales)")],
+         [String.raw`\eta_{scenario}, \eta_{base}`,text("Scenario and baseline efficiencies, respectively (%)","Eficiencias del escenario y de la base, respectivamente (%)")],
+         [String.raw`\Delta v`,text("Throughput improvement (units/min)","Mejora de throughput (unidades/min)")],
+         [String.raw`v_{scenario}, v_{base}`,text("Scenario and baseline throughputs, respectively (units/min)","Throughputs del escenario y de la base, respectivamente (unidades/min)")]],
         text('Efficiency difference in percentage points and throughput difference in units/min. Comparisons use matched seeds and the same simulation horizon and units.','Diferencia de eficiencia en puntos porcentuales y de throughput en unidades/min. Se comparan las mismas semillas, horizonte simulado y unidades.')],
       ['SCENARIOS',text('Mean paired improvement','Mejora media pareada'),String.raw`d_j=y_{scenario,j}-y_{base,j},\quad\bar d=\frac{1}{n}\sum_j d_j`,
+        [[String.raw`d_j`,text("Response difference for matched seed j (response units)","Diferencia de respuesta para la semilla pareada j (unidades de la respuesta)")],
+         [String.raw`y_{scenario,j}, y_{base,j}`,text("Scenario and baseline responses using seed j","Respuestas del escenario y de la base con la semilla j")],
+         [String.raw`\bar d`,text("Mean paired improvement (response units)","Mejora media pareada (unidades de la respuesta)")],
+         [String.raw`j, n`,text("Seed index and number of matched seed pairs","Índice de semilla y número de pares de semillas")]],
         text('One difference per matched seed j. y is the efficiency or throughput response. The mean summarizes the tested replications.','Una diferencia por semilla pareada j. La respuesta y es eficiencia o throughput. La media resume las réplicas evaluadas.')],
       ['SCENARIOS',text('Uncertainty of the mean improvement','Incertidumbre de la mejora media'),String.raw`SE=\frac{s_d}{\sqrt n},\quad CI=\bar d\pm t_{1-\alpha/2,n-1}SE`,
+        [[String.raw`SE`,text("Standard error of the mean difference (response units)","Error estándar de la diferencia media (unidades de la respuesta)")],
+         [String.raw`s_d`,text("Sample standard deviation of paired differences (response units)","Desviación estándar muestral de diferencias pareadas (unidades de la respuesta)")],
+         [String.raw`n`,text("Number of valid independent seed pairs","Número de pares válidos de semillas independientes")],
+         [String.raw`CI`,text("Confidence interval (response units)","Intervalo de confianza (unidades de la respuesta)")],
+         [String.raw`\bar d`,text("Mean paired improvement (response units)","Mejora media pareada (unidades de la respuesta)")],
+         [String.raw`\alpha`,text("Significance level, 0.05 for 95% confidence","Nivel de significancia, 0.05 para una confianza del 95%")],
+         [String.raw`t_{1-\alpha/2,n-1}`,text("Student critical value at the stated quantile with n−1 degrees of freedom","Valor crítico de Student del cuantil indicado con n−1 grados de libertad")]],
         text('Student interval across independent seed differences, using the configured confidence, 95% by default. At least two valid replications and nonzero observed variance are required for inference.','Intervalo de Student entre diferencias de semillas independientes, con la confianza configurada, 95% por defecto. La inferencia requiere al menos dos réplicas válidas y varianza observada distinta de cero.')],
       ['SCENARIOS',text('Factorial DOE effect','Efecto del DOE factorial'),String.raw`e_j=\frac{\sum_{i=1}^{2^k}s_i y_{ij}}{2^{k-1}},\quad\bar e=\frac{1}{n}\sum_j e_j`,
+        [[String.raw`e_j`,text("Factorial effect for seed j (response units)","Efecto factorial de la semilla j (unidades de la respuesta)")],
+         [String.raw`k`,text("Number of tested factors; 2^k design combinations","Número de factores evaluados; 2^k combinaciones del diseño")],
+         [String.raw`i, j`,text("Combination index and seed index","Índice de combinación e índice de semilla")],
+         [String.raw`s_i`,text("High/low sign (+1 or −1) of the factor or interaction in combination i","Signo alto/bajo (+1 o −1) del factor o interacción en la combinación i")],
+         [String.raw`y_{ij}`,text("Response at combination i and seed j","Respuesta de la combinación i con la semilla j")],
+         [String.raw`\bar e`,text("Mean effect across seeds (response units)","Efecto medio entre semillas (unidades de la respuesta)")],
+         [String.raw`n`,text("Number of seed replications","Número de réplicas con semillas")]],
         text('k factors, high/low signs s for the factor or interaction, one contrast per seed. The analysis uses these contrasts with Holm-adjusted p-values across effects and both responses when a complete eligible DOE is available.','k factores, signos alto/bajo s del factor o interacción y un contraste por semilla. El análisis utiliza estos contrastes con valores p ajustados por Holm para los efectos y ambas respuestas cuando existe un DOE completo elegible.')]
     ]);
   }
-  const widths=[24,38,38];
+  const widths=[18,32,24,26];
   let formulaObserver=null;
   function renderFormula(tex,cell){
     const line=document.createElement('div');line.className='calculation-formula';
@@ -107,7 +216,7 @@ window.STCalculationReference=(function(){
     formulaObserver?.disconnect();
     const table=dialog.querySelector('table'),wrapper=table.parentElement;
     table.replaceChildren();wrapper.querySelectorAll('.diagnosis-resizer').forEach(handle=>handle.remove());
-    const titles=es?['Indicador','Fórmula','Variables y criterio']:['Metric','Formula','Variables and basis'];
+    const titles=es?['Indicador','Fórmula','Variables','Explicación y bases']:['Metric','Formula','Variables','Explanation and basis'];
     window.STMinimalMode.setupDiagnosisColumns(wrapper,table,titles,es,widths);
     const groups=es?
       [['CASE','Información del caso · Cálculos estáticos'],['SIMULATION','Simulación'],['RESULTS','Resultados'],['OBSERVATIONS','Observaciones'],['SCENARIOS','Escenarios']]:
@@ -115,14 +224,21 @@ window.STCalculationReference=(function(){
     const formulas=rows(es);
     for(const [group,title] of groups){
       const body=table.createTBody(),heading=body.insertRow();heading.className='calculation-group';
-      const groupTitle=document.createElement('th');groupTitle.scope='rowgroup';groupTitle.colSpan=3;groupTitle.textContent=title;heading.append(groupTitle);
-      for(const [category,label,tex,description] of formulas){
+      const groupTitle=document.createElement('th');groupTitle.scope='rowgroup';groupTitle.colSpan=4;groupTitle.textContent=title;heading.append(groupTitle);
+      for(const [category,label,tex,variables,description] of formulas){
         if(category!==group)continue;
         const row=body.insertRow();row.dataset.calculation=group;
         const name=document.createElement('th');name.scope='row';name.textContent=label;
         const formula=document.createElement('td');formula.dataset.formula='';renderFormula(tex,formula);
+        const definitions=document.createElement('td'),list=document.createElement('ul');list.className='calculation-variables';
+        for(const [symbol,meaning] of variables){
+          const item=document.createElement('li'),variable=document.createElement('span');
+          window.katex.render(symbol,variable,{displayMode:false,output:'mathml',trust:false,throwOnError:true});
+          item.append(variable,document.createTextNode(' — '+meaning));list.append(item);
+        }
+        definitions.append(list);
         const detail=document.createElement('td');detail.textContent=description;
-        row.append(name,formula,detail);
+        row.append(name,formula,definitions,detail);
       }
     }
     if(!dialog.open)dialog.showModal();

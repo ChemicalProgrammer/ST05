@@ -277,7 +277,7 @@ window.STMinimalMode=(function(){
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
   const diagnosisWidths=[18,24,28,30];
-  function setupDiagnosisColumns(table,titles,es){
+  function setupDiagnosisColumns(wrapper,table,titles,es){
     const head=table.createTHead();
     const labels=head.insertRow();
     labels.className='equipment-table-groups';
@@ -287,7 +287,10 @@ window.STMinimalMode=(function(){
     const handles=[];
     function apply(){
       columns.forEach((col,i)=>{col.style.width=diagnosisWidths[i]+'%';});
+      let boundary=0;
       handles.forEach((handle,i)=>{
+        boundary+=diagnosisWidths[i];
+        handle.style.left=boundary+'%';
         handle.setAttribute('aria-valuemin','10');
         handle.setAttribute('aria-valuemax',String(Math.round(diagnosisWidths[i]+diagnosisWidths[i+1]-10)));
         handle.setAttribute('aria-valuenow',String(Math.round(diagnosisWidths[i])));
@@ -302,7 +305,7 @@ window.STMinimalMode=(function(){
       handle.setAttribute('role','separator');
       handle.setAttribute('aria-orientation','vertical');
       handle.setAttribute('aria-label',(es?'Ajustar ancho de ':'Resize ')+title);
-      cell.append(handle);handles.push(handle);
+      wrapper.append(handle);handles.push(handle);
       function move(left,total){
         diagnosisWidths[i]=Math.max(10,Math.min(total-10,left));
         diagnosisWidths[i+1]=total-diagnosisWidths[i];
@@ -456,7 +459,7 @@ window.STMinimalMode=(function(){
         finding.alternatives.push({tier:'HIGH',solution:t('Compare replacement of '+name+' with a more reliable machine using its specified failure and repair times.','Comparar el reemplazo de '+name+' por un equipo más confiable, usando sus tiempos especificados entre fallas y de reparación.')});
       }
     }
-    findings.sort((a,b)=>Number(b.overflow)-Number(a.overflow)||b.seconds-a.seconds||b.episodes-a.episodes||a.name.localeCompare(b.name));
+    findings.sort((a,b)=>b.seconds-a.seconds||Number(b.overflow)-Number(a.overflow)||b.episodes-a.episodes||a.name.localeCompare(b.name));
     host.replaceChildren();
     if(!findings.length){
       host.append(node('p',t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.')));
@@ -468,7 +471,7 @@ window.STMinimalMode=(function(){
     table.className='equipment-editor-table';
     table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
     const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
-    setupDiagnosisColumns(table,titles,es);
+    setupDiagnosisColumns(wrapper,table,titles,es);
     const body=table.createTBody();
     for(const finding of findings){
       const {name,description,cause,alternatives}=finding;

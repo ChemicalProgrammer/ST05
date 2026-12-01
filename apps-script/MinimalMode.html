@@ -259,13 +259,70 @@ window.STMinimalMode=(function(){
     });
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
+  function renderLineDiagnosis(host,sim,data){
+    const es=document.documentElement.lang==='es';
+    const findings=[];
+    let measured=false;
+    function record(name,en,sp,seconds,duration){
+      if(!Number.isFinite(seconds)||seconds<0)return;
+      measured=true;
+      if(seconds>0)findings.push({name,description:es?sp:en,seconds,duration});
+    }
+    const result=sim.results;
+    const multiple=(result.batch?.rounds??result.replicationStatus?.rounds??1)>1;
+    const states=[
+      ['blockedSeconds','could not discharge product','estuvo bloqueado al descargar producto'],
+      ['starvedSeconds','waited for incoming product','esperó producto en la entrada'],
+      ['failureSeconds','was stopped by internal failures','estuvo detenido por fallas propias'],
+      ['waitingForPrimeSeconds','waited for the minimum product accumulation to restart','esperó la acumulación mínima para arrancar'],
+      ['backupStopSeconds','was stopped by the backup signal','estuvo detenido por la señal de bloqueo'],
+      ['microStopSeconds','was stopped by short interruptions','registró microparos']
+    ];
+    for(const item of sim.equipment||[]){
+      if(item.type==='CONVEYOR'||item.processData?.role==='CONVEYOR')continue;
+      for(const [key,en,sp] of states){
+        const seconds=result.batch?.equipmentStatistics?.[item.id]?.[key]?.mean??(!multiple?result.equipmentMetrics?.[item.id]?.[key]:null);
+        record(item.name||item.id,en,sp,seconds,result.durationSeconds);
+      }
+    }
+    const zones=new Map();
+    for(const row of data.rounds){
+      for(const z of row.conveyors){
+        const seconds=z.observation.full?.totalSeconds;
+        if(!Number.isFinite(seconds)||seconds<0||!(row.durationSeconds>0))continue;
+        const key=z.zoneId||z.equipmentId;
+        const zone=zones.get(key)||{name:z.name||z.equipmentId,seconds:0,duration:0,count:0};
+        zone.seconds+=seconds;zone.duration+=row.durationSeconds;zone.count++;zones.set(key,zone);
+      }
+    }
+    for(const zone of zones.values()){
+      if(multiple&&zone.count!==(result.batch?.rounds??result.replicationStatus.rounds))continue;
+      record(zone.name,'was full','permaneció lleno',zone.seconds/zone.count,zone.duration/zone.count);
+    }
+    findings.sort((a,b)=>b.seconds-a.seconds);
+    host.replaceChildren();
+    if(!findings.length){
+      host.append(node('p',measured?(es?'Los indicadores disponibles no registraron tiempo en estas condiciones.':'The available indicators recorded no time in these conditions.'):(es?'Faltan mediciones de duración para identificar oportunidades.':'Duration measurements are unavailable.')));
+      return;
+    }
+    host.append(node('strong',es?'Condiciones que ocuparon más tiempo':'Conditions that lasted longest'));
+    const list=node('ol');
+    for(const finding of findings.slice(0,5)){
+      const {name,description,seconds,duration}=finding;
+      const time=seconds>=60?number(seconds/60,1)+' min':(seconds<1?'<1':number(seconds,0))+' s';
+      const percent=duration>0?100*seconds/duration:null;
+      const share=percent===null?'':' ('+(percent<0.1?'<0.1':number(percent,1))+'% '+(es?'del tiempo simulado':'of simulated time')+')';
+      const li=node('li');li.append(node('strong',name),document.createTextNode(' '+description+' '+(es?'durante ':'for ')+time+share+'.'));list.append(li);
+    }
+    host.append(list);
+  }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;
     const result=available&&settings?.observationResultReady(sim)?sim.results:null;
     show('minimal-diagnosis',!!result);
     const language=document.documentElement.lang;
     if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
-    if(result)settings.renderObservationContent(host,settings.conveyorObservationExport(sim,state.activeCase));
+    if(result)renderLineDiagnosis(host,sim,settings.conveyorObservationExport(sim,state.activeCase));
     else host.replaceChildren();
     diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
   }

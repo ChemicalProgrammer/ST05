@@ -802,7 +802,10 @@ window.STMinimalMode=(function(){
         for(let mask=1;mask<2**active.length;mask++)tests.push(active.filter((_,i)=>mask&(1<<i)));
       }
       const screen=STScenarioSearch.run(plan.run,'FAST',false,1,STScenarioSearch.settings({automaticBasic:true,numericalResolution:el('minimal-scenario-resolution').value}),sim.equipment);
-      const metric=(model,run,update)=>STScenarioExplorer.evaluate(model,[],cancelled,0,run,update,true,plan.inputUnit,'HIGH');
+      // A packaging format can accept generic units and report normalized bottle equivalents.
+      // Replay the original input unit while validating throughput against the baseline output unit.
+      const metric=(model,run,update)=>STScenarioExplorer.evaluate(
+        {...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,run,update,true,plan.inputUnit,'HIGH');
       const rank=[],seen=new Set();let done=0,total=tests.length+4+active.length;
       function progressTrial(f){searchProgress=Math.min(99,100*(done+(Number(f)||0))/total);progress('minimal-search-progress',searchProgress);}
       for(const groups of tests){

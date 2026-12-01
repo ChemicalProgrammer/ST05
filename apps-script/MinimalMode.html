@@ -173,18 +173,35 @@ window.STMinimalMode=(function(){
     }
     return {unit,oee:mean('oee','lineOeePercent'),throughput:mean('throughput','throughputPerMinute'),output:mean('output','outputCount')};
   }
-  function productionLabel(unit){return unit.count==='bottles'?'Bottles produced':'Production';}
   function renderResults(r){
     show('minimal-result-cards',!!r&&!starting&&!actions.locked());
     if(!r)return;
-    var v=resultValues(r,roundView),theory=window.STBasicMode?.theoreticalEfficiency(owner()?.equipment),key=JSON.stringify([v,theory,roundView,document.documentElement.lang]);
-    if(key===resultKey)return;resultKey=key;
-    var grid=el('minimal-result-cards');grid.replaceChildren();
-    [['Theoretical equipment efficiency',theory,'%',2],['Simulated efficiency',v.oee,'%',2],['Throughput',v.throughput,v.unit.rate,2],[productionLabel(v.unit),v.output,v.unit.count,roundView==='average'?2:0]].forEach(function(spec,i){
-      var card=node('article',null,'metric-card metric-card--featured');
-      if(i===0){card.title=tr('Theoretical efficiency = 100 × product of MTBF / (MTBF + MTTR).');card.tabIndex=0;}
-      card.append(node('span',spec[0]),metricValue(spec[1],spec[2],spec[3]));grid.append(card);
-    });
+    const sim=owner(),v=resultValues(r,roundView),theory=window.STBasicMode?.theoreticalEfficiency(sim?.equipment);
+    const key=JSON.stringify([v,theory,roundView,document.documentElement.lang]);
+    if(key===resultKey&&r===renderResults.lastResult)return;
+    resultKey=key;renderResults.lastResult=r;
+    const grid=el('minimal-result-cards');grid.replaceChildren();
+    let view=r;
+    if(roundView!=='average'&&r.batch?.rows?.length){
+      const rows=resultRoundRows(r);
+      const id=roundView==='representative'?representativeRound(r,rows):Number(roundView);
+      const row=rows.find(item=>item.round===id);
+      if(row)view={...row,durationSeconds:row.durationSeconds??r.durationSeconds,engineId:r.engineId,unitOfFlow:r.unitOfFlow,resultView:{mode:'round'}};
+    }
+    const primary=node('div',null,'minimal-result-primary'),secondary=node('div',null,'minimal-result-secondary');
+    grid.append(primary,secondary);
+    function card(host,label,value,unit,digits,help){
+      const element=node('article',null,'metric-card '+(host===primary?'metric-card--featured':'metric-card--result'));
+      if(help){element.title=tr(help);element.setAttribute('aria-description',element.title);element.tabIndex=0;}
+      element.append(node('span',tr(label)),metricValue(value,tr(unit.trim()),digits));host.append(element);
+    }
+    card(primary,'Theoretical equipment OEE',theory,'%',2,'Theoretical efficiency = 100 × product of MTBF / (MTBF + MTTR).');
+    card(primary,'Simulated OEE (including conveyors)',v.oee,'%',2,'Simulated OEE = 100 × actual line output / ideal output at the reference rate for the same simulated period (maximum 100%).');
+    card(primary,'Line Average Speed',v.throughput,v.unit.rate,2);
+    card(primary,'Production',v.output,v.unit.count==='bottles'?'units':v.unit.count,roundView==='average'?2:0);
+    card(secondary,'Total failure downtime (MTBF/MTTR)',STResults.failureBreakdown(view,sim?.equipment).total,'min',2);
+    card(secondary,'Effective Runtime',STResults.effectiveRunTime(view,sim).minutes,'min',2);
+    for(const item of STReports.rateLossHighlights(view).cards)card(secondary,item.label,item.value,item.unit,item.digits,item.help);
   }
   function sourceSignature(sim){try{return window.STScenarios?.signature(sim)||null;}catch(_){return null;}}
   // Discard only generated Zero CAPEX evaluations belonging to this simulation.

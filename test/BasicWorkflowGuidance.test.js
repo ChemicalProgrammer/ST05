@@ -13,7 +13,7 @@ function harness(){
   const sim={id:'sim',equipment:[{},{}],dynamicConfig:{},whatIf:{evaluations:[]}};
   const state={activeCase:{id:'case',metadata:{}},saving:false};
   w.SimulatorEngine={validateSimulationInput:()=>({ok:valid})};w.STSettings={observationResultReady:()=>observer};
-  w.STIcons={svg:()=>'<svg></svg>'};w.requestAnimationFrame=callback=>frames.push(callback);w.matchMedia=()=>({matches:false});
+  w.STIcons={svg:name=>`<svg data-icon="${name}"></svg>`};w.requestAnimationFrame=callback=>frames.push(callback);w.matchMedia=()=>({matches:false});
   el('minimal-optimization').scrollIntoView=options=>scrolls.push(options);
   const node=(tag,text,cls)=>{const element=w.document.createElement(tag);if(text)element.textContent=text;if(cls)element.className=cls;return element;};
   const context={window:w,document:w.document,state,el,node,reviewRequired:()=>false,busy:()=>locked,sourceSignature:()=> 'signature',ownerKey:()=>key,isMinimal:()=>true,expandForAction:()=>{},progress:()=>{},completedOutcome:o=>o.status==='NO_ELIGIBLE_TARGETS',ownedScenarioResult:(e,_sim,tiers)=>tiers.includes(e.tier)};
@@ -26,9 +26,11 @@ test('Basic shows completed and pending steps and highlights only the available 
     h.api.syncGuidance(h.sim,null,false,false,false);
     assert(h.el('minimal-run').classList.contains('minimal-next-step'));
     assert.equal(h.el('minimal-equipment').querySelector('.minimal-step-state').dataset.complete,'true');
+    assert.equal(h.el('minimal-equipment').querySelector('svg').dataset.icon,'check');
     h.valid(false);h.api.syncGuidance(h.sim,null,false,false,false);
     assert(!h.el('minimal-run').classList.contains('minimal-next-step'));
     assert.equal(h.el('minimal-equipment').querySelector('.minimal-step-state').dataset.complete,'false');
+    assert.equal(h.el('minimal-equipment').querySelector('svg').dataset.icon,'warning');
     h.valid(true);h.api.syncGuidance(h.sim,{},false,true,false);
     assert(h.el('minimal-search').classList.contains('minimal-next-step'));
     assert(!h.el('minimal-run').classList.contains('minimal-next-step'));

@@ -18,6 +18,7 @@ test('calculation dialog renders every formula as MathML in both languages and c
     for(const lang of ['en','es']){
       w.document.documentElement.lang=lang;w.STCalculationReference.open();
       assert(dialog.open);
+      assert.equal(dialog.querySelector('#calculation-reference-note'),null);
       assert.equal(dialog.querySelectorAll('tbody tr[data-calculation]').length,23);
       assert.equal(dialog.querySelectorAll('.calculation-group').length,5);
       assert(dialog.querySelectorAll('math').length>=23);

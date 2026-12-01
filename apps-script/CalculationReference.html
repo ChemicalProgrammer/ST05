@@ -18,7 +18,7 @@
 </style>
 <dialog id="calculation-reference-dialog" aria-labelledby="calculation-reference-title">
   <header class="dialog-heading"><h2 id="calculation-reference-title"></h2><button id="calculation-reference-close" type="button" class="ghost icon-button" data-icon="x"></button></header>
-  <div class="dialog-body"><p id="calculation-reference-note"></p><div class="calculation-table"><table class="equipment-editor-table"></table></div></div>
+  <div class="dialog-body"><div class="calculation-table"><table class="equipment-editor-table"></table></div></div>
 </dialog>
 <script>
 window.STCalculationReference=(function(){
@@ -211,8 +211,6 @@ window.STCalculationReference=(function(){
     document.getElementById('calculation-reference-title').textContent=title;
     const close=document.getElementById('calculation-reference-close');
     close.setAttribute('aria-label',es?'Cerrar':'Close');close.title=es?'Cerrar':'Close';close.onclick=()=>dialog.close();
-    const note=document.getElementById('calculation-reference-note');
-    note.textContent=es?'Fórmulas de los indicadores de Basic. Cada fila define su base de tiempo y sus unidades. Los porcentajes de eficiencia se obtienen multiplicando la fracción por 100.':'Formulas for Basic indicators. Each row defines its time basis and units. Efficiency percentages equal the fractional value multiplied by 100.';
     formulaObserver?.disconnect();
     const table=dialog.querySelector('table'),wrapper=table.parentElement;
     table.replaceChildren();wrapper.querySelectorAll('.diagnosis-resizer').forEach(handle=>handle.remove());

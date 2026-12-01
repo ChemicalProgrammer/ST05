@@ -348,14 +348,13 @@ window.STMinimalMode=(function(){
     const diag=data.controlDiagnosis;
     const names=new Map((sim.equipment||[]).map(item=>[item.id,item.name||item.id]));
     const duration=diag?.durationSeconds;
-    // Surface sustained losses (1% of the horizon), repeated control events,
-    // and every observed overflow. Event counts and minutes use separate ranks.
-    function add(name,type,description,cause,solution,seconds,episodes,overflow=false){
-      const timed=seconds>0&&duration>0&&seconds>=duration*.01;
-      if(!timed&&!(episodes>=2)&&!overflow)return;
-      const detail=timed?number(seconds/60,1)+' min ('+number(100*seconds/duration,1)+'%)':
-        number(episodes,2)+t(' events on average',' eventos en promedio');
-      findings.push({name,type,description:description+' · '+detail,cause,solution,seconds:timed?seconds:0,episodes:episodes||0,overflow});
+    function add(name,type,description,cause,solution,seconds,episodes=0,overflow=false){
+      if(!Number.isFinite(seconds)||seconds<=0||!(duration>0))return;
+      if(seconds<duration*.01&&episodes<2&&!overflow)return;
+      const elapsed=seconds>=60?number(seconds/60,1)+' min':(seconds<0.1?'<0.1':number(seconds,1))+' s';
+      const percent=100*seconds/duration;
+      const detail=elapsed+' ('+(percent<0.1?'<0.1':number(percent,1))+'%)';
+      findings.push({name,type,description:description+' · '+detail,cause,solution,seconds,episodes,overflow});
     }
     for(const z of diag?.zones||[]){
       const v=z.observedValues;
@@ -365,24 +364,34 @@ window.STMinimalMode=(function(){
       const location=[up&&t('after ','después de ')+up,down&&t('before ','antes de ')+down].filter(Boolean).join(', ');
       const target=location?name+' ('+location+')':name;
       const type='CONVEYOR';
-      if(v.stopOverflow>0)add(target,type,t('Overflow during backup stops','Desbordamiento durante el paro por backup'),
-        t('The remaining space on '+name+' did not absorb incoming product during the stop.','El espacio libre en '+name+' fue insuficiente para recibir el producto durante el paro.'),
-        t('Move the backup sensor on '+name+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+name+' para ordenar el paro con más espacio libre.'),0,v.stopOverflow,true);
-      if(v.reblock>=2)add(target,type,t('Blocked again before producing one unit','Rebloqueo antes de producir una unidad'),
-        t('The backup signal cleared before discharge was sustained.','La señal de bloqueo se liberó antes de sostener la descarga.'),
-        t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+name+'.',0,v.reblock);
-      if(v.earlyEmpty>=2)add(target,type,t('Empty within five seconds of restart','Vacío en los primeros cinco segundos de flujo tras el arranque'),
-        t('The product reserve at restart ran out.','Se agotó la reserva de producto disponible al arrancar.'),
-        t('Reposition the prime sensor on '+name+' to require more accumulated product before restart.','Reubicar el sensor de arranque (prime) de '+name+' para exigir mayor acumulación antes de arrancar.'),0,v.earlyEmpty);
-      if(z.pulseConflict&&v.blocked>0)add(target,type,t('Backup blocking','Paro por señal de bloqueo'),
+      const zoneStart=findings.length;
+      if(v.stopOverflow>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
+        t('Overflow occurred during backup stops. The remaining space on '+name+' did not absorb incoming product during the stop.','Hubo desbordamiento durante el paro por backup. El espacio libre en '+name+' fue insuficiente para recibir el producto durante el paro.'),
+        t('Move the backup sensor on '+target+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+target+' para ordenar el paro con más espacio libre.'),v.blocked*60,v.stopOverflow,true);
+      if(v.reblock>=2)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
+        t('After release, blocking resumed before one unit was produced.','Tras liberarse la señal, el bloqueo se repitió antes de producir una unidad.'),
+        t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+target+'.',v.blocked*60,v.reblock);
+      if(v.earlyEmpty>=2)add(name,type,t('Total time waiting for product with conveyor empty','Tiempo total de espera de producto con el transportador vacío'),
+        t('The reserve ran out within five seconds of flow after restart.','La reserva se agotó en los primeros cinco segundos de flujo tras el arranque.'),
+        t('Reposition the prime sensor on '+target+' to require more accumulated product before restart.','Reubicar el sensor de arranque (prime) de '+target+' para exigir mayor acumulación antes de arrancar.'),v.starved*60,v.earlyEmpty);
+      if(z.pulseConflict&&v.blocked>0)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('Normal product passage lasts at least as long as the configured backup delay.','El paso normal del producto dura tanto como el retardo de bloqueo configurado o más.'),
-        t('Set the backup detection delay on '+name+' above the normal passage time','Aumentar el retardo de detección del sensor backup de '+name+' por encima del tiempo de paso normal')+' ('+number(z.normalPulseSeconds,3)+' s).',v.blocked*60);
-      if(v.full>0&&v.blocked>0&&!z.pulseConflict)add(target,type,t('Full conveyor and blocked discharge','Transportador lleno y descarga bloqueada'),
+        t('Set the backup detection delay on '+target+' above the normal passage time','Aumentar el retardo de detección del sensor backup de '+target+' por encima del tiempo de paso normal')+' ('+number(z.normalPulseSeconds,3)+' s).',v.blocked*60);
+      if(v.full>0&&v.blocked>0&&!z.pulseConflict)add(name,type,t('Total time stopped by backup','Tiempo total de paro por backup'),
         t('The conveyor reached capacity and its backup signal stopped upstream discharge.','El transportador alcanzó su capacidad y la señal backup detuvo la descarga aguas arriba.'),
-        t('Increase usable accumulation length on ','Aumentar la longitud útil de acumulación de ')+name+'.',v.blocked*60);
-      if(v.starved>0&&!(v.earlyEmpty>=2))add(target,type,t('Product starvation with conveyor empty','Espera de producto con el transportador vacío'),
+        t('Increase usable accumulation length on ','Aumentar la longitud útil de acumulación de ')+target+'.',v.blocked*60);
+      if(v.starved>0&&!(v.earlyEmpty>=2))add(name,type,t('Product starvation with conveyor empty','Espera de producto con el transportador vacío'),
         t('The downstream infeed ran out of product reserve.','La alimentación aguas abajo agotó su reserva de producto.'),
-        t('Increase the usable accumulation length on '+name+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+name+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
+        t('Increase the usable accumulation length on '+target+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+target+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
+      const byObservation=new Map();
+      for(const finding of findings.splice(zoneStart)){
+        const existing=byObservation.get(finding.description);
+        if(existing){
+          existing.cause+=' '+finding.cause;
+          existing.solution+=' '+finding.solution;
+        }else byObservation.set(finding.description,finding);
+      }
+      findings.push(...byObservation.values());
     }
     for(const m of diag?.machines||[]){
       const name=m.name||m.equipmentId;

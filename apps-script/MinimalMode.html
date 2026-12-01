@@ -276,7 +276,7 @@ window.STMinimalMode=(function(){
     });
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
-  const diagnosisWidths=[18,24,28,30];
+  const diagnosisWidths=[16,20,12,24,28];
   function setupDiagnosisColumns(wrapper,table,titles,es){
     const head=table.createTHead();
     const labels=head.insertRow();
@@ -373,7 +373,7 @@ window.STMinimalMode=(function(){
       const elapsed=seconds>=60?number(seconds/60,1)+' min':(seconds<0.1?'<0.1':number(seconds,1))+' s';
       const percent=100*seconds/duration;
       const detail=elapsed+' ('+(percent<0.1?'<0.1':number(percent,1))+'%)';
-      findings.push({name,type,description:description+' · '+detail,cause,alternatives:[{tier,solution}],seconds,episodes,overflow});
+      findings.push({name,type,description,time:detail,cause,alternatives:[{tier,solution}],seconds,episodes,overflow});
       return findings[findings.length-1];
     }
     for(const z of diag?.zones||[]){
@@ -427,13 +427,14 @@ window.STMinimalMode=(function(){
         'MEDIUM',t('Increase the usable accumulation length on '+target+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+target+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
       const byObservation=new Map();
       for(const finding of findings.splice(zoneStart)){
-        const existing=byObservation.get(finding.description);
+        const key=finding.description+' · '+finding.time;
+        const existing=byObservation.get(key);
         if(existing){
           existing.overflow ||= finding.overflow;
           existing.episodes=Math.max(existing.episodes,finding.episodes);
           existing.cause+=' '+finding.cause;
           existing.alternatives.push(...finding.alternatives);
-        }else byObservation.set(finding.description,finding);
+        }else byObservation.set(key,finding);
       }
       for(const finding of byObservation.values()){
         if(finding.overflow){
@@ -459,10 +460,10 @@ window.STMinimalMode=(function(){
       }
     }
     findings.sort((a,b)=>b.seconds-a.seconds||Number(b.overflow)-Number(a.overflow)||b.episodes-a.episodes||a.name.localeCompare(b.name));
-    const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
+    const titles=es?['Equipo','Observación','Tiempo','Causa','Solución']:['Equipment','Observation','Time','Cause','Solution'];
       const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
     return {language:es?'es':'en',headers:titles,emptyMessage:t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.'),rows:findings.map(f=>({
-      equipment:f.name,type:f.type,observation:f.description,cause:f.cause,
+      equipment:f.name,type:f.type,observation:f.description,time:f.time,cause:f.cause,
       solutions:f.alternatives.map(a=>({tier:a.tier,label:tiers[a.tier],text:a.solution}))
     }))};
   }
@@ -481,7 +482,7 @@ window.STMinimalMode=(function(){
     setupDiagnosisColumns(wrapper,table,data.headers,es);
     const body=table.createTBody();
     for(const finding of data.rows){
-      const {equipment:name,observation:description,cause,solutions}=finding;
+      const {equipment:name,observation:description,time,cause,solutions}=finding;
       const row=body.insertRow();
       const label=node('th');label.scope='row';
       const identity=node('span',null,'diagnosis-identity');
@@ -489,7 +490,7 @@ window.STMinimalMode=(function(){
       symbol.setAttribute('aria-hidden','true');
       symbol.innerHTML=window.STIcons?.equipment(finding.type)||'';
       identity.append(symbol,node('span',name));label.append(identity);row.append(label);
-      row.append(node('td',description),node('td',cause));
+      row.append(node('td',description),node('td',time),node('td',cause));
       const cell=node('td'),list=node('ul');
       list.style.margin='0';
       list.style.paddingInlineStart='1.2em';

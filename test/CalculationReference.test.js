@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {JSDOM} from 'jsdom';
+const read=name=>fs.readFileSync('apps-script/'+name,'utf8');
+const script=name=>read(name).match(/<script>([\s\S]*)<\/script>/)[1];
+
+test('calculation dialog renders every formula as MathML in both languages and closes',()=>{
+  const dom=new JSDOM('<!doctype html>'+read('CalculationReference.html'),{runScripts:'outside-only'});
+  try{
+    const w=dom.window;
+    w.eval(script('KaTeX.html'));w.eval(script('CalculationReference.html'));
+    const dialog=w.document.querySelector('dialog');
+    dialog.showModal=()=>dialog.setAttribute('open','');
+    dialog.close=()=>dialog.removeAttribute('open');
+    for(const lang of ['en','es']){
+      w.document.documentElement.lang=lang;w.STCalculationReference.open();
+      assert(dialog.open);
+      assert.equal(dialog.querySelectorAll('tbody tr').length,17);
+      assert.equal(dialog.querySelectorAll('math').length,17);
+      assert.equal(dialog.querySelectorAll('merror').length,0);
+      assert.match(dialog.textContent,lang==='es'?/Velocidad recomendada de máquina/:/recommended machine speed/);
+      w.document.getElementById('calculation-reference-close').click();
+      assert(!dialog.open);
+    }
+    const page=read('WebApp.html');
+    assert(page.indexOf('id="save-case"')<page.indexOf('id="open-calculation-reference"'));
+    assert(page.indexOf('id="open-calculation-reference"')<page.indexOf('id="toggle-gemini"'));
+  }finally{dom.window.close();}
+});
+
+test('Basic complete export retains every simulation and adds the displayed diagnosis without mutating the case',()=>{
+  const dom=new JSDOM('',{runScripts:'outside-only'});
+  try{
+    const w=dom.window;let blob;
+    w.URL.createObjectURL=value=>{blob=value;return 'blob:test';};
+    w.URL.revokeObjectURL=()=>{};
+    w.HTMLAnchorElement.prototype.click=function(){};
+    w.__ST_TEXT__=key=>key;
+    w.eval(script('Reports.html'));w.eval(script('Settings.html'));
+    const diagnosis={rows:[{equipment:'Filler',observation:'Repeated stops'}]};
+    w.STScenarioSearch={controlDiagnostics:()=>({findings:['Repeated stops']})};
+    w.STMinimalMode={isMinimal:()=>true,diagnosisTable:()=>diagnosis};
+    const record={id:'case',name:'Case',metadata:{note:'keep'},simulations:[
+      {id:'a',equipment:[{id:'f',name:'Filler'}],dynamicConfig:{seed:17},results:{summary:{outputCount:4},equipmentMetrics:{f:{failureSeconds:5}},replicationStatus:{state:'COMPLETE',rounds:1}}},
+      {id:'b',equipment:[],dynamicConfig:{seed:19},whatIf:{evaluations:[{tier:'ZERO'}]}}
+    ]};
+    const before=JSON.stringify(record);
+    w.STReports.exportCompleteCase(record);
+    const reader=new w.FileReader();
+    return new Promise((resolve,reject)=>{
+      reader.onload=()=>{
+        try{
+          const saved=JSON.parse(reader.result);
+          assert.equal(saved.simulations.length,2);
+          assert.equal(saved.simulations[0].results.summary.outputCount,4);
+          assert.deepEqual(saved.simulations[0].observations.diagnosisTable,diagnosis);
+          assert.equal(saved.simulations[0].observations.simulationId,'a');
+          assert.equal(saved.simulations[1].whatIf.evaluations[0].tier,'ZERO');
+          assert.equal(saved.simulations[1].observations,undefined);
+          assert.equal(JSON.stringify(record),before);
+          resolve();
+        }catch(error){reject(error);}finally{dom.window.close();}
+      };
+      reader.onerror=reject;reader.readAsText(blob);
+    });
+  }catch(error){dom.window.close();throw error;}
+});

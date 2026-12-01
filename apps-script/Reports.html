@@ -697,6 +697,14 @@ window.STReports=(function(){
     });
   }
   function exportCompleteCase(record){
+    if(window.STMinimalMode?.isMinimal()){
+      record=JSON.parse(JSON.stringify(record));
+      (record.simulations||[]).forEach(function(simulation){
+        if(window.STSettings?.observationResultReady(simulation)){
+          simulation.observations=STSettings.conveyorObservationExport(simulation,record);
+        }
+      });
+    }
     var name=String(record.name||record.id||'case').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().slice(0,100)||'case';
     download(JSON.stringify(record,null,2),name+'-complete.json','application/json');
   }

@@ -82,6 +82,13 @@ window.STSettings = (function() {
   }
 
   var simulationProvider,engineChanged,engineLocked,calendarChanged,renderCalendar,calculationActivity=0;
+  function setNumericalResolution(value){
+      var simulation=simulationProvider?.(),config=simulation?.dynamicConfig;
+      if(!simulation||performanceLocked()||(config?.engineId||'ST_CURRENT')!=='ST_CURRENT'){renderPerformanceSettings();return;}
+      var resolution=['BALANCED','FAST'].includes(value)?value:'PRECISE';
+      if((config?.numericalResolution||'PRECISE')!==resolution)engineChanged?.(config?.engineId||'ST_CURRENT',undefined,undefined,{numericalResolution:resolution});
+      renderEngine();
+  }
   function performanceLocked(){return !!engineLocked?.()||calculationActivity>0;}
   function statisticalReportAvailable(){
     return !!activeCase()&&!performanceLocked()&&!window.STMinimalMode?.busy?.()&&!window.STSimulation2D?.isRunning?.()
@@ -146,11 +153,17 @@ window.STSettings = (function() {
   }
   function renderConveyorDialog(dialog,data,trigger){
     const es=document.documentElement.lang==='es',tr=(en,sp)=>es?sp:en;
-    const make=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
-    const fmt=n=>Number.isFinite(n)?n.toLocaleString(es?'es-MX':'en-US',{maximumFractionDigits:2}):'—';
     const title=dialog.querySelector('h2'),body=dialog.querySelector('.dialog-body'),close=dialog.querySelector('button');
     title.textContent=tr('Simulation observations','Observaciones de la simulación');
     close.textContent=tr('Done','Listo');close.onclick=()=>dialog.close();
+    renderObservationContent(body,data);
+    dialog.dataset.owner=data.simulationId;dialog.dataset.trigger=trigger;
+    if(!dialog.open)dialog.showModal();
+  }
+  function renderObservationContent(body,data){
+    const es=document.documentElement.lang==='es',tr=(en,sp)=>es?sp:en;
+    const make=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
+    const fmt=n=>Number.isFinite(n)?n.toLocaleString(es?'es-MX':'en-US',{maximumFractionDigits:2}):'—';
     const select=make('select'),label=make('label',tr('Round ','Ronda ')),content=make('div');
     for(const [i,round] of data.rounds.entries()){
       const option=make('option',tr('Round ','Ronda ')+(round.round??i+1)+' · '+tr('Seed ','Semilla ')+round.seed);
@@ -214,8 +227,7 @@ window.STSettings = (function() {
         const detail=make('details');detail.append(make('summary',tr('Full observation record','Registro completo de observaciones')),make('pre',JSON.stringify(o,null,2)));section.append(detail);content.append(section);
       }
     }
-    select.onchange=draw;draw();dialog.dataset.owner=data.simulationId;dialog.dataset.trigger=trigger;
-    if(!dialog.open)dialog.showModal();
+    select.onchange=draw;draw();
   }
   function downloadConveyorObservations(simulation,record){
     const data=conveyorObservationExport(simulation,record);
@@ -513,13 +525,7 @@ window.STSettings = (function() {
       };
     });
     el('settings-simulation-engine').onchange=function(){var simulation=simulationProvider?.();if(!simulation||engineLocked?.()){renderEngine();return;}engineChanged?.(this.value);renderEngine();};
-    el('settings-numerical-resolution').onchange=function(){
-      var simulation=simulationProvider?.(),config=simulation?.dynamicConfig;
-      if(!simulation||performanceLocked()||(config?.engineId||'ST_CURRENT')!=='ST_CURRENT'){renderPerformanceSettings();return;}
-      var resolution=['BALANCED','FAST'].includes(this.value)?this.value:'PRECISE';
-      if((config?.numericalResolution||'PRECISE')!==resolution)engineChanged?.(config?.engineId||'ST_CURRENT',undefined,undefined,{numericalResolution:resolution});
-      renderEngine();
-    };
+    el('settings-numerical-resolution').onchange=function(){setNumericalResolution(this.value);};
     el('settings-scenario-search-speed').onchange=function(){
       var record=activeCase();if(!record||performanceLocked()){renderPerformanceSettings();return;}
       var speedProfile=['FAST','THOROUGH'].includes(this.value)?this.value:'BALANCED';
@@ -586,7 +592,7 @@ window.STSettings = (function() {
   }
   function configureGemini(config){if(!sending&&version===savedVersion){renderModels(config.model||'gemini-2.5-flash');var generation=config.generation||{};el('gemini-temperature').value=generation.temperature??'';el('gemini-response-mode').value=generation.responseMode||'DEFAULT';el('gemini-max-output').value=String(generation.maxOutputTokens||8192);el('gemini-display-mode').value=generation.displayMode||'PROGRESSIVE';if(Array.isArray(config.prompts)){promptDefinitions=config.prompts;renderPrompts(config.promptOverrides||{});}}var changedKey=hasKey!==Boolean(config.configured);hasKey=Boolean(config.configured);if(changedKey)invalidateModels();keyStatus();}
   function setKeyConfigured(value){var changed=hasKey!==Boolean(value);hasKey=Boolean(value);if(changed)invalidateModels();keyStatus();}
-  return {conveyorObservationExport,syncObservationButton:syncObservationButton,connectModels:function(fn){readModels=fn;},clearDraft:clearDraft,connectReset:function(fn){resetApp=fn;},connectSimulation:function(provider,changed,locked){simulationProvider=provider;engineChanged=changed;engineLocked=locked;},applyCaseCharts:applyCaseCharts,syncMode:syncMode,connectCase:function(provider,changed){caseProvider=provider;caseChanged=changed;},init:init,open:open,close:close,configureGemini:configureGemini,setKeyConfigured:setKeyConfigured,connect:function(fn){save=fn;},connectInterfaceMode:function(fn){applyMode=fn;},connectCalendar:function(fn){calendarChanged=fn;},connectCaseFlush:function(fn){flushCase=fn;},connectRemoval:function(fn){removeKey=fn;},flush:flush,pending:function(){return sending||version>savedVersion;},error:function(error){failure=true;var message=typeof error==='string'?error:error.message;el('settings-error').textContent=message;STErrors.capture('settings-error',error);refresh();}};
+  return {observationResultReady,renderObservationContent,setNumericalResolution,conveyorObservationExport,syncObservationButton:syncObservationButton,connectModels:function(fn){readModels=fn;},clearDraft:clearDraft,connectReset:function(fn){resetApp=fn;},connectSimulation:function(provider,changed,locked){simulationProvider=provider;engineChanged=changed;engineLocked=locked;},applyCaseCharts:applyCaseCharts,syncMode:syncMode,connectCase:function(provider,changed){caseProvider=provider;caseChanged=changed;},init:init,open:open,close:close,configureGemini:configureGemini,setKeyConfigured:setKeyConfigured,connect:function(fn){save=fn;},connectInterfaceMode:function(fn){applyMode=fn;},connectCalendar:function(fn){calendarChanged=fn;},connectCaseFlush:function(fn){flushCase=fn;},connectRemoval:function(fn){removeKey=fn;},flush:flush,pending:function(){return sending||version>savedVersion;},error:function(error){failure=true;var message=typeof error==='string'?error:error.message;el('settings-error').textContent=message;STErrors.capture('settings-error',error);refresh();}};
 })();
 </script>
 

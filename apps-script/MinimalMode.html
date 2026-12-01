@@ -258,6 +258,17 @@ window.STMinimalMode=(function(){
       control.dataset.minimalSimulationLock='true';
     });
   }
+  let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
+  function syncDiagnosis(sim,available){
+    const host=el('minimal-diagnosis-observations'),settings=window.STSettings;
+    const result=available&&settings?.observationResultReady(sim)?sim.results:null;
+    show('minimal-diagnosis',!!result);
+    const language=document.documentElement.lang;
+    if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
+    if(result)settings.renderObservationContent(host,settings.conveyorObservationExport(sim,state.activeCase));
+    else host.replaceChildren();
+    diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
+  }
   function sync(current){
     state=current;if(!initialized||state.restoringCaseView||state.restoringSimulation)return;
     var active=isMinimal()&&!!state.activeCase,sim=active?owner():null,k=active?ownerKey():null;
@@ -271,8 +282,12 @@ window.STMinimalMode=(function(){
     document.querySelectorAll('#basic-case-actions button').forEach(function(b){if(lock&&!b.disabled){b.disabled=true;b.dataset.minimalLock='true';}else if(!lock&&b.dataset.minimalLock==='true'){b.disabled=false;delete b.dataset.minimalLock;}});
     if(!active){if(!busy()){stopMonitor();if(scenarioOwner)clearScenarios();}actions.activity?.();return;}
     syncTable(lock||state.saving);syncDuration(lock||state.saving);syncRounds(lock||state.saving);
+    const resolution=el('minimal-resolution');
+    resolution.value=sim?.dynamicConfig?.numericalResolution||'PRECISE';
+    resolution.disabled=!sim||lock||state.saving||!!state.activeCase?.archived||!!window.STSimulation2D?.isRunning?.()||(sim.dynamicConfig?.engineId||'ST_CURRENT')!=='ST_CURRENT';
     var sheetExport=el('minimal-export-equipment-sheet');if(sheetExport)sheetExport.disabled=lock||state.saving||sheetExport.dataset.busy==='true';
     var running=starting||actions.locked(),r=runStopRequested?null:result(),review=reviewRequired(sim);
+    syncDiagnosis(sim,!!r&&!running);
     window.STSettings?.syncObservationButton?.('minimal-view-observations',sim,!!r&&!running);
     show('minimal-input-review',review||!!sim?.sourceImport?.simpleImportIssues?.length&&!r);
     show('minimal-run-progress',running&&!runStopRequested);
@@ -450,6 +465,10 @@ window.STMinimalMode=(function(){
     el('minimal-run').onclick=function(){return starting?stopRun():startRun();};el('minimal-search').onclick=function(){return searching?stopSearch():startSearch();};
     el('minimal-duration').onchange=applyDuration;el('minimal-duration-unit').onchange=applyDuration;
     el('minimal-rounds').onchange=applyRounds;
+    el('minimal-resolution').onchange=function(){
+      if(!this.disabled)window.STSettings.setNumericalResolution(this.value);
+      sync(state);
+    };
     el('minimal-round-view').onchange=function(){
       if(busy()||!result())return;
       roundView=this.value;syncRoundView(result(),false);renderResults(result());

@@ -263,6 +263,7 @@ window.STMinimalMode=(function(){
   function setupDiagnosisColumns(table,titles,es){
     const head=table.createTHead();
     const labels=head.insertRow();
+    labels.className='equipment-table-groups';
     const group=node('colgroup');
     table.insertBefore(group,table.tHead);
     const columns=titles.map(()=>group.appendChild(node('col')));
@@ -310,6 +311,35 @@ window.STMinimalMode=(function(){
       };
     });
     apply();
+  }
+  function enableDiagnosisSelection(body){
+    let anchor=null;
+    function select(row,event){
+      const rows=Array.from(body.rows);
+      const toggle=event.ctrlKey||event.metaKey;
+      const range=event.shiftKey&&anchor!==null;
+      const first=range?Math.min(anchor.sectionRowIndex,row.sectionRowIndex):row.sectionRowIndex;
+      const last=range?Math.max(anchor.sectionRowIndex,row.sectionRowIndex):row.sectionRowIndex;
+      for(const current of rows){
+        const within=current.sectionRowIndex>=first&&current.sectionRowIndex<=last;
+        const previous=current.getAttribute('aria-selected')==='true';
+        const selected=within?(range||!toggle||!previous):(toggle&&previous);
+        current.setAttribute('aria-selected',String(selected));
+      }
+      if(!range)anchor=row;
+    }
+    for(const row of body.rows){
+      row.tabIndex=0;
+      row.setAttribute('aria-selected','false');
+      row.onclick=event=>select(row,event);
+      row.onmousedown=event=>{if(event.shiftKey)event.preventDefault();};
+      row.onkeydown=event=>{
+        if(event.key===' '||event.key==='Enter'){
+          event.preventDefault();
+          select(row,event);
+        }
+      };
+    }
   }
   function renderLineDiagnosis(host,sim,data){
     const es=document.documentElement.lang==='es';
@@ -373,6 +403,7 @@ window.STMinimalMode=(function(){
     const wrapper=node('div');
     wrapper.style.overflowX='auto';
     const table=node('table');
+    table.className='equipment-editor-table';
     table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
     const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
     setupDiagnosisColumns(table,titles,es);
@@ -388,6 +419,7 @@ window.STMinimalMode=(function(){
       identity.append(symbol,node('span',name));label.append(identity);row.append(label);
       for(const value of [description,cause,solution])row.append(node('td',value));
     }
+    enableDiagnosisSelection(body);
     wrapper.append(table);
     host.append(wrapper);
   }

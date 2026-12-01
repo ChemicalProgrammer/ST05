@@ -262,7 +262,7 @@ window.STMinimalMode=(function(){
   const diagnosisWidths=[18,24,28,30];
   function setupDiagnosisColumns(table,titles,es){
     const head=table.createTHead();
-    const top=head.insertRow(),labels=head.insertRow();
+    const labels=head.insertRow();
     const group=node('colgroup');
     table.insertBefore(group,table.tHead);
     const columns=titles.map(()=>group.appendChild(node('col')));
@@ -277,11 +277,7 @@ window.STMinimalMode=(function(){
     }
     titles.forEach((title,i)=>{
       const cell=node('th',title);cell.scope='col';
-      if(i===0){
-        cell.rowSpan=2;top.append(cell);
-        const heading=node('th',es?'Condiciones que ocuparon más tiempo':'Conditions that lasted longest');
-        heading.colSpan=titles.length-1;heading.scope='colgroup';top.append(heading);
-      }else labels.append(cell);
+      labels.append(cell);
       if(i===titles.length-1)return;
       const handle=node('span',null,'diagnosis-resizer');
       handle.tabIndex=0;
@@ -318,78 +314,71 @@ window.STMinimalMode=(function(){
   function renderLineDiagnosis(host,sim,data){
     const es=document.documentElement.lang==='es';
     const findings=[];
-    let measured=false;
-    const conditions={
-      blockedSeconds: es
-        ? ["Descarga bloqueada","El siguiente equipo podría detenerse o recibir producto más lento.","Compara sus paros y su velocidad de entrada con los periodos de bloqueo."]
-        : ["Discharge blocked","The next machine may be stopping or taking product too slowly.","Compare its stops and intake rate with the periods of blocking."],
-      starvedSeconds: es
-        ? ["Espera de producto","El equipo anterior podría alimentar de forma intermitente.","Revisa si los paros o huecos de producto aguas arriba coinciden con la espera."]
-        : ["Waiting for product","The previous machine may be feeding intermittently.","Check whether upstream stops or gaps coincide with the wait."],
-      failureSeconds: es
-        ? ["Paro por falla propia","Las fallas podrían ser frecuentes o las reparaciones prolongadas.","Revisa la bitácora y prioriza la falla que acumula más tiempo de paro."]
-        : ["Internal downtime","Failures may be frequent or repairs may take too long.","Review the fault log and prioritize the fault with the most accumulated downtime."],
-      waitingForPrimeSeconds: es
-        ? ["Espera de acumulación para arrancar","El producto podría llegar lento o el sensor de arranque podría exigir demasiada acumulación.","Verifica cuánto producto hay al arrancar y prueba la posición o el retardo del sensor de arranque."]
-        : ["Waiting for restart accumulation","Supply may be slow or the prime threshold may require excess stock.","Check stock at restart and test the prime sensor position or delay."],
-      backupStopSeconds: es
-        ? ["Paro por señal de bloqueo","La descarga podría estar saturada o el sensor podría reaccionar a acumulaciones breves.","Revisa cuánto espacio queda al activarse la señal antes de ajustar la posición o el retardo del sensor."]
-        : ["Stopped by the backup signal","The discharge may be congested or the sensor may react to brief queues.","Check available space when the signal trips before adjusting its position or delay."],
-      microStopSeconds: es
-        ? ["Microparos","Podrían repetirse interrupciones breves en el mismo punto del ciclo.","Registra qué dispara cada microparo y corrige el motivo más frecuente."]
-        : ["Short stops","Brief interruptions may recur at the same point in the cycle.","Log the trigger and correct the most frequent interruption."],
-      full: es
-        ? ["Transportador lleno","Podría llegar más producto del que recibe el siguiente equipo.","Revisa los paros aguas abajo y compara la entrada y la salida antes de ampliar el transportador."]
-        : ["Conveyor full","Product may arrive faster than the next machine can accept it.","Check downstream stops and compare infeed and discharge rates before extending the conveyor."]
-    };
-    function record(name,key,seconds,duration,type){
-      if(!Number.isFinite(seconds)||seconds<0)return;
-      measured=true;
-      if(seconds>0)findings.push({name,key,seconds,duration,type});
+    const t=(en,sp)=>es?sp:en;
+    const diag=data.controlDiagnosis;
+    const names=new Map((sim.equipment||[]).map(item=>[item.id,item.name||item.id]));
+    const duration=diag?.durationSeconds;
+    // Surface sustained losses (1% of the horizon), repeated control events,
+    // and every observed overflow. Event counts and minutes use separate ranks.
+    function add(name,type,description,cause,solution,seconds,episodes,overflow=false){
+      const timed=seconds>0&&duration>0&&seconds>=duration*.01;
+      if(!timed&&!(episodes>=2)&&!overflow)return;
+      const detail=timed?number(seconds/60,1)+' min ('+number(100*seconds/duration,1)+'%)':
+        number(episodes,2)+t(' events on average',' eventos en promedio');
+      findings.push({name,type,description:description+' · '+detail,cause,solution,seconds:timed?seconds:0,episodes:episodes||0,overflow});
     }
-    const result=sim.results;
-    const multiple=(result.batch?.rounds??result.replicationStatus?.rounds??1)>1;
-    const states=Object.keys(conditions).filter(key=>key!=='full');
-    for(const item of sim.equipment||[]){
-      if(item.type==='CONVEYOR'||item.processData?.role==='CONVEYOR')continue;
-      for(const key of states){
-        const seconds=result.batch?.equipmentStatistics?.[item.id]?.[key]?.mean??(!multiple?result.equipmentMetrics?.[item.id]?.[key]:null);
-        record(item.name||item.id,key,seconds,result.durationSeconds,item.type);
-      }
+    for(const z of diag?.zones||[]){
+      const v=z.observedValues;
+      if(!v||!z.observedRounds||z.observedRounds!==diag.rounds)continue;
+      const name=z.name||z.equipmentId;
+      const up=names.get(z.upstreamId),down=names.get(z.downstreamId);
+      const location=[up&&t('after ','después de ')+up,down&&t('before ','antes de ')+down].filter(Boolean).join(', ');
+      const target=location?name+' ('+location+')':name;
+      const type='CONVEYOR';
+      if(v.stopOverflow>0)add(target,type,t('Overflow during backup stops','Desbordamiento durante el paro por backup'),
+        t('The remaining space on '+name+' did not absorb incoming product during the stop.','El espacio libre en '+name+' fue insuficiente para recibir el producto durante el paro.'),
+        t('Move the backup sensor on '+name+' to trigger with more free space remaining.','Reubicar el sensor de bloqueo (backup) de '+name+' para ordenar el paro con más espacio libre.'),0,v.stopOverflow,true);
+      if(v.reblock>=2)add(target,type,t('Blocked again before producing one unit','Rebloqueo antes de producir una unidad'),
+        t('The backup signal cleared before discharge was sustained.','La señal de bloqueo se liberó antes de sostener la descarga.'),
+        t('Increase the clear delay of the backup sensor on ','Aumentar el retardo de liberación del sensor backup de ')+name+'.',0,v.reblock);
+      if(v.earlyEmpty>=2)add(target,type,t('Empty within five seconds of restart','Vacío en los primeros cinco segundos de flujo tras el arranque'),
+        t('The product reserve at restart ran out.','Se agotó la reserva de producto disponible al arrancar.'),
+        t('Reposition the prime sensor on '+name+' to require more accumulated product before restart.','Reubicar el sensor de arranque (prime) de '+name+' para exigir mayor acumulación antes de arrancar.'),0,v.earlyEmpty);
+      if(z.pulseConflict&&v.blocked>0)add(target,type,t('Backup blocking','Paro por señal de bloqueo'),
+        t('Normal product passage lasts at least as long as the configured backup delay.','El paso normal del producto dura tanto como el retardo de bloqueo configurado o más.'),
+        t('Set the backup detection delay on '+name+' above the normal passage time','Aumentar el retardo de detección del sensor backup de '+name+' por encima del tiempo de paso normal')+' ('+number(z.normalPulseSeconds,3)+' s).',v.blocked*60);
+      if(v.full>0&&v.blocked>0&&!z.pulseConflict)add(target,type,t('Full conveyor and blocked discharge','Transportador lleno y descarga bloqueada'),
+        t('The conveyor reached capacity and its backup signal stopped upstream discharge.','El transportador alcanzó su capacidad y la señal backup detuvo la descarga aguas arriba.'),
+        t('Increase usable accumulation length on ','Aumentar la longitud útil de acumulación de ')+name+'.',v.blocked*60);
+      if(v.starved>0&&!(v.earlyEmpty>=2))add(target,type,t('Product starvation with conveyor empty','Espera de producto con el transportador vacío'),
+        t('The downstream infeed ran out of product reserve.','La alimentación aguas abajo agotó su reserva de producto.'),
+        t('Increase the usable accumulation length on '+name+' to hold more reserve before supply interruptions.','Ampliar la longitud útil de '+name+' para disponer de más reserva antes de las interrupciones de suministro.'),v.starved*60);
     }
-    const zones=new Map();
-    for(const row of data.rounds){
-      for(const z of row.conveyors){
-        const seconds=z.observation.full?.totalSeconds;
-        if(!Number.isFinite(seconds)||seconds<0||!(row.durationSeconds>0))continue;
-        const key=z.zoneId||z.equipmentId;
-        const zone=zones.get(key)||{name:z.name||z.equipmentId,seconds:0,duration:0,count:0};
-        zone.seconds+=seconds;zone.duration+=row.durationSeconds;zone.count++;zones.set(key,zone);
-      }
+    for(const m of diag?.machines||[]){
+      const name=m.name||m.equipmentId;
+      const type=sim.equipment?.find(item=>item.id===m.equipmentId)?.type;
+      const repair=m.reliability?.mttrRatio>1;
+      add(name,type,t('Internal downtime','Paro por falla propia'),
+        repair?t('Average repair time exceeds the target for this machine.','El tiempo medio de reparación supera la meta de este equipo.'):
+          t('Internal failures interrupted production on ','Las fallas internas interrumpieron la producción de ')+name+'.',
+        repair?t('Shorten repair time on '+name+' with staged spares and a standard repair procedure.','Reducir el tiempo de reparación de '+name+' con repuestos preparados y un procedimiento estándar de intervención.'):
+          t('Schedule preventive maintenance on '+name+' to reduce internal failures.','Programar mantenimiento preventivo en '+name+' para reducir la frecuencia de fallas internas.'),m.failureSeconds);
     }
-    for(const zone of zones.values()){
-      if(multiple&&zone.count!==(result.batch?.rounds??result.replicationStatus.rounds))continue;
-      record(zone.name,'full',zone.seconds/zone.count,zone.duration/zone.count,'CONVEYOR');
-    }
-    findings.sort((a,b)=>b.seconds-a.seconds);
+    findings.sort((a,b)=>Number(b.overflow)-Number(a.overflow)||b.seconds-a.seconds||b.episodes-a.episodes);
     host.replaceChildren();
     if(!findings.length){
-      host.append(node('p',measured?(es?'Los indicadores disponibles no registraron tiempo en estas condiciones.':'The available indicators recorded no time in these conditions.'):(es?'Faltan mediciones de duración para identificar oportunidades.':'Duration measurements are unavailable.')));
+      host.append(node('p',t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.')));
       return;
     }
     const wrapper=node('div');
     wrapper.style.overflowX='auto';
     const table=node('table');
     table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
-    const titles=es?['Equipo','Observación','Posible causa','Posible solución']:['Equipment','Observation','Possible cause','Possible solution'];
+    const titles=es?['Equipo','Observación','Causa','Solución']:['Equipment','Observation','Cause','Solution'];
     setupDiagnosisColumns(table,titles,es);
     const body=table.createTBody();
     for(const finding of findings.slice(0,5)){
-      const {name,key,seconds,duration}=finding;
-      const [description,cause,solution]=conditions[key];
-      const time=seconds>=60?number(seconds/60,1)+' min':(seconds<1?'<1':number(seconds,0))+' s';
-      const percent=duration>0?100*seconds/duration:null;
-      const share=percent===null?'':' ('+(percent<0.1?'<0.1':number(percent,1))+'% '+(es?'del tiempo simulado':'of simulated time')+')';
+      const {name,description,cause,solution}=finding;
       const row=body.insertRow();
       const label=node('th');label.scope='row';
       const identity=node('span',null,'diagnosis-identity');
@@ -397,7 +386,7 @@ window.STMinimalMode=(function(){
       symbol.setAttribute('aria-hidden','true');
       symbol.innerHTML=window.STIcons?.equipment(finding.type)||'';
       identity.append(symbol,node('span',name));label.append(identity);row.append(label);
-      for(const value of [description+' · '+time+share,cause,solution])row.append(node('td',value));
+      for(const value of [description,cause,solution])row.append(node('td',value));
     }
     wrapper.append(table);
     host.append(wrapper);

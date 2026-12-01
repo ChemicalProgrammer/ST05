@@ -122,7 +122,9 @@ window.STSettings = (function() {
       if(single.length)return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
     }
     function header(){
-      return {controlDiagnosis:window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig),schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+      const controlDiagnosis=window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig);
+      const diagnosisTable=controlDiagnosis&&window.STMinimalMode?.diagnosisTable(simulation,controlDiagnosis);
+      return {controlDiagnosis,diagnosisTable:diagnosisTable||undefined,schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
         coverage:'Machine statistics and instrumented physical zones. Machine exposure and failure counts span all observed replications.'};

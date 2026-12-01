@@ -49,7 +49,7 @@ Registrar con una base de tiempo común el estado físico del haz, la entrada de
 
 ## Aplicación en LineLab
 
-El diagnóstico de Basic incluye esta guía como referencia desplegable en español e inglés. La tabla principal solo presenta hallazgos con tiempo medido. La referencia incluye las 21 situaciones de campo aunque ninguna se presente en el caso.
+La tabla de diagnóstico de Basic muestra hallazgos con tiempo medido. Presenta primero los desbordamientos y, dentro de cada grupo, ordena por duración descendente. Esta guía reúne las 21 situaciones de campo para consulta independiente.
 
 En los episodios de backup que llegan al paro observado, el observador registra espacio libre al detectar y al ordenar el paro, y el máximo incremento neto de inventario más producto derramado después de la orden. Compara ambas reservas con esta demanda. Si la reserva era suficiente al detectar y dejó de serlo al ordenar el paro, el análisis propone probar un retardo menor. Si ya faltaba reserva al detectar, propone probar la posición. Esta comparación usa los pasos temporales de la simulación. La prueba del escenario determina el efecto real del ajuste en el modelo.
 

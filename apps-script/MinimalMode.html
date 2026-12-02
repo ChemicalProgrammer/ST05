@@ -18,7 +18,7 @@ window.STMinimalMode=(function(){
   function busy(){return isMinimal()&&(importing||starting||searching||searchSaving||!!actions?.locked?.());}
   function isSearching(){return isMinimal()&&searching;}
   function number(value,digits){return Number.isFinite(value)?value.toLocaleString(document.documentElement.lang==='es'?'es-MX':'en-US',{maximumFractionDigits:digits??2}):'—';}
-  function show(id,visible){var element=el(id);if(['minimal-run-progress','minimal-search-progress','minimal-result-cards','minimal-optimization','minimal-scenario-cards'].includes(id)&&window.STMotion?.visibility)STMotion.visibility(element,visible);else element.hidden=!visible;}
+  function show(id,visible){var element=el(id);if(['minimal-run-progress','minimal-search-progress','minimal-tier-progress','minimal-result-cards','minimal-optimization','minimal-scenario-cards'].includes(id)&&window.STMotion?.visibility)STMotion.visibility(element,visible);else element.hidden=!visible;}
   function actionLabel(button,label,icon){
     if(button.dataset.actionIcon===icon&&button.textContent===label)return;
     button.textContent=label;window.STIcons?.button(button,icon);button.dataset.actionIcon=icon;
@@ -38,7 +38,7 @@ window.STMinimalMode=(function(){
     var holder=el(id),p=Math.max(0,Math.min(100,Number(value)||0));
     holder.querySelector('progress').value=p;
     var percentage=p.toFixed(1).replace(/\.0$/,'')+'%';
-    var startedAt=id==='minimal-search-progress'?searchStartedAt:runStartedAt;
+    var startedAt=id==='minimal-run-progress'?runStartedAt:searchStartedAt;
     holder.querySelector('output').textContent=percentage+' · '+elapsedCalculationLabel(startedAt===null?0:performance.now()-startedAt);
   }
   function owner(){return actions.simulation();}
@@ -202,9 +202,10 @@ window.STMinimalMode=(function(){
     var entries=sim?.whatIf?.evaluations;
     if(Array.isArray(entries))sim.whatIf.evaluations=entries.filter(entry=>!ownedScenarioResult(entry,sim,scope));
   }
-  function exitScenarioResults(sim){
+  let tierMessage=false;
+  function exitScenarioResults(sim,card){
     if(!sim.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim)))return;
-    var grid=el('minimal-scenario-cards');
+    var grid=card||el('minimal-scenario-cards');
     if(grid?.getClientRects?.().length)return window.STMotion?.exit(grid);
   }
   function clearScenarios(){
@@ -248,11 +249,11 @@ window.STMinimalMode=(function(){
     if(jointOptimization&&!searchTiers.length){progress('minimal-search-progress',searchProgress);el('minimal-search-tier').textContent=local('Combined CAPEX','CAPEX combinado');return;}
     var current=Number(searchCard?._minimalSearchProgress?.())||0;
     searchProgress=Math.max(searchProgress,Math.min(99.9,(searchCompleted+Math.min(current,99.9)/100)/searchTotal*100));
-    progress('minimal-search-progress',searchProgress);
+    progress('minimal-tier-progress',searchProgress);
     var tier=cardTier(searchCard,owner()?.id)||searchTiers[Math.min(searchCompleted,searchTiers.length-1)];
     var label=tier==='HIGH'?tr('High CAPEX'):tier==='MEDIUM'?tr('Medium CAPEX'):tr('Zero CAPEX');
     var position=searchTiers.indexOf(tier)+1;
-    el('minimal-search-tier').textContent=searchTotal>1?label+' ('+position+'/'+searchTotal+')':label;
+    el('minimal-tier-progress-label').textContent=searchTotal>1?label+' ('+position+'/'+searchTotal+')':label;
   }
   // The existing simulation management controls are shared with Standard
   // and Advance. Protect the source while a Basic simulation/search is active.
@@ -638,19 +639,23 @@ window.STMinimalMode=(function(){
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
     if(traceDialog?.open&&(traceOwner!==sim||!r))traceDialog.close();
     if(jointOptimization)saved=!!sim?.whatIf?.jointOptimization;
+    const tierActive=searching&&searchTiers.length>0,combinedActive=searching&&!tierActive;
     searchButton.hidden=false;
-    searchButton.disabled=searching?stopRequested:!canSearch||lock||running||state.saving||!!state.activeCase?.archived;
-    var priorSearchLabel=searchButton.textContent;actionLabel(searchButton,tr(searching?(stopRequested?'Stopping…':'Stop'):saved?'Restart search':'Find optimizations'),searching?'stop':saved?'refresh':'search');
+    searchButton.disabled=combinedActive?stopRequested:!canSearch||lock||running||state.saving||!!state.activeCase?.archived;
+    var priorSearchLabel=searchButton.textContent;actionLabel(searchButton,tr(combinedActive?(stopRequested?'Stopping…':'Stop'):saved?'Restart search':'Find optimizations'),combinedActive?'stop':saved?'refresh':'search');
     if(priorSearchLabel!==searchButton.textContent)window.STMotion?.reveal(searchButton);
-    searchButton.title=tr(searching?'Stop search':saved?'Restart search':'Find optimizations');
-    show('minimal-search-progress',!stopRequested&&searching);
+    searchButton.title=tr(combinedActive?'Stop search':saved?'Restart search':'Find optimizations');
+    show('minimal-search-progress',!stopRequested&&combinedActive);
+    show('minimal-tier-progress',!stopRequested&&tierActive);
     if(searching&&!stopRequested)updateSearchProgress();
-    var message=searchMessage||(!canSearch&&r?'Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+(readiness.differencePath?' · '+readiness.differencePath:'')+')':''):'');
+    var message=(!tierMessage&&searchMessage)||(!canSearch&&r?'Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+(readiness.differencePath?' · '+readiness.differencePath:'')+')':''):'');
     el('minimal-search-message').textContent=tr(message);show('minimal-search-message',!!message&&!searching&&!runStopRequested);
-    if(jointOptimization)renderPortfolio(sim,canSearch?r:null);
+    el('minimal-tier-message').textContent=tierMessage?tr(searchMessage):'';
+    show('minimal-tier-message',tierMessage&&!!searchMessage&&!searching);
+    if(jointOptimization)renderPortfolio(sim,canSearch&&!combinedActive?r:null);
     show('minimal-tier-optimization',!!r&&!running);
     el('minimal-tier-title').textContent=local('Optimization by CAPEX level','Optimización por nivel CAPEX');
-    const tierRun=el('minimal-tier-run'),tierActive=searching&&searchTiers.length>0;
+    const tierRun=el('minimal-tier-run');
     tierRun.disabled=tierActive?stopRequested:!canSearch||lock||running||state.saving||!!state.activeCase?.archived;
     actionLabel(tierRun,tierActive?tr('Stop'):local('Search all three levels','Buscar los tres niveles'),tierActive?'stop':'search');
     const tierGrid=el('minimal-scenario-cards');
@@ -677,7 +682,7 @@ window.STMinimalMode=(function(){
     runStopTask=Promise.resolve().then(async function(){
       await actions.stopRun();
       if(owner()!==sim||ownerKey()!==key)return;
-      discardScenarioResults(sim);actions.markReset();await actions.save();
+      discardScenarioResults(sim);if(sim.whatIf)delete sim.whatIf.jointOptimization;actions.markReset();await actions.save();
     }).catch(function(error){actions.error(error);});
     sync(state);return runStopTask;
   }
@@ -690,13 +695,12 @@ window.STMinimalMode=(function(){
     guidedRun={key:ownerKey(),previous:sim.results};
     starting=true;runStopRequested=false;runStopTask=null;runStartedAt=performance.now();runProgress=0;searchMessage='';resultKey='';resetRoundView();
     try{
-      var exit=exitScenarioResults(sim);
-      if(exit)await exit;
+      await Promise.all([exitScenarioResults(sim),sim.whatIf?.jointOptimization&&window.STMotion?.exit(el('minimal-joint-actions'))]);
       if(runStopRequested||owner()!==sim)return;
       if(sim.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim))){
         discardScenarioResults(sim);actions.markReset();
       }
-      if(jointOptimization&&sim.whatIf)delete sim.whatIf.jointOptimization;
+      if(sim.whatIf?.jointOptimization){delete sim.whatIf.jointOptimization;actions.markReset();}
       clearScenarios();
       el('run-calculation-mode').value='FAST';expandForAction('minimal-simulation');sync(state);
       await actions.run();
@@ -989,8 +993,12 @@ window.STMinimalMode=(function(){
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
     traceOwner=sim;traceLines=[];if(traceDialog?.open)traceDialog.querySelector('tbody').replaceChildren();
     traceStep(local('Starting combined optimization','Inicio de la optimización combinada'));
-    searching=true;stopRequested=false;searchStartedAt=performance.now();searchProgress=0;searchMessage='';sync(state);
+    searching=true;stopRequested=false;searchStartedAt=performance.now();searchProgress=0;searchMessage='';tierMessage=false;
     try{
+      if(sim.whatIf?.jointOptimization)await window.STMotion?.exit(el('minimal-joint-actions'));
+      if(cancelled())return;
+      if(!draft&&sim.whatIf?.jointOptimization){delete sim.whatIf.jointOptimization;actions.markReset();}
+      sync(state);
       await new Promise(resolve=>setTimeout(resolve,0));
       const plan=STScenarioSearch.originalPlan(sim);
       if(!plan.ready)throw Error(tr('Optimization is unavailable for this configuration.')+' '+plan.reason);
@@ -1108,13 +1116,14 @@ window.STMinimalMode=(function(){
     if(jointOptimization&&!searchTiers.length){stopRequested=true;sync(state);return;}
     stopRequested=true;searchCard?._cancelMinimalSearch?.({discard:true});
     discardScenarioResults(owner(),searchTiers);searchProgress=0;searchCompleted=0;searchMessage='';
-    progress('minimal-search-progress',0);clearScenarios();show('minimal-search-progress',false);sync(state);
+    progress('minimal-tier-progress',0);show('minimal-tier-progress',false);sync(state);
   }
   async function startSearch(onlyCard,allTiers=false){
     if(jointOptimization&&!onlyCard&&!allTiers)return runPortfolio();
     if(state.activeCase?.archived)return;
     if(busy()||state.saving||!result()||!owner())return;
     if(actions.capturePlantLimits?.()===false)return;
+    tierMessage=true;
     var sim=owner(),r=result(),key=ownerKey(),signature=sourceSignature(sim),readiness=window.STScenarios?.readiness?.(sim);
     if(!readiness?.ready){searchMessage='Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+')':'');sync(state);return;}
     var cards;
@@ -1145,12 +1154,11 @@ window.STMinimalMode=(function(){
       // Reset the complete requested queue before starting its first category.
       // The single-card refresh only resets that card.
       if(work.some(card=>typeof card._prepareMinimalRestart!=='function'))throw Error('CAPEX reset is unavailable.');
-      if(!onlyCard){
-        var exit=exitScenarioResults(sim);
-        if(exit)await exit;
+      {
+        await exitScenarioResults(sim,onlyCard);
         if(stopRequested)throw Error('Search stopped.');
         if(owner()!==sim||ownerKey()!==key||sourceSignature(sim)!==signature)throw Error('Source inputs changed.');
-        discardScenarioResults(sim);
+        discardScenarioResults(sim,searchTiers);
         evaluated=true;
       }
       for(var index=0;index<work.length;index++){
@@ -1173,7 +1181,7 @@ window.STMinimalMode=(function(){
         else failures.push(label+': '+(outcome?.reason||outcome?.status||'Evaluation did not complete.'));
         searchCard=null;
         searchProgress=searchCompleted/searchTotal*100;
-        progress('minimal-search-progress',searchProgress);
+        progress('minimal-tier-progress',searchProgress);
         sync(state);
         if(stopRequested)break;
       }
@@ -1181,7 +1189,7 @@ window.STMinimalMode=(function(){
     }catch(error){if(!stopRequested){searchMessage=error.message||'Evaluation failed';actions.error(error);}}
     finally{
       var discarded=stopRequested,sameOwner=owner()===sim&&ownerKey()===key&&sourceSignature(sim)===signature;
-      if(discarded&&sameOwner){discardScenarioResults(sim,searchTiers);searchProgress=0;searchCompleted=0;searchMessage='';clearScenarios();progress('minimal-search-progress',0);actions.markReset();}
+      if(discarded&&sameOwner){discardScenarioResults(sim,searchTiers);searchProgress=0;searchCompleted=0;searchMessage='';clearScenarios();progress('minimal-tier-progress',0);actions.markReset();}
       searchSaving=(discarded||evaluated)&&sameOwner;searchTiers=[];
       searching=false;searchStartedAt=null;searchCard=null;stopRequested=false;sync(state);
     }

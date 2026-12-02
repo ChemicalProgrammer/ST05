@@ -6708,6 +6708,29 @@ function scenarioSearchSettingsSignature(raw) {
   const settings=scenarioSearchSettings(raw);
   return JSON.stringify([settings.automaticBasic?'SCENARIO_SEARCH_ZERO_OFAT_V6':'SCENARIO_SEARCH_SPEED_V1',settings]);
 }
+const SCENARIO_RESOLUTION_BUDGETS=Object.freeze({
+  FAST:{maxCandidates:24,explorationSeconds:300,maxExplorationMs:120000,neighborPasses:1,optionalFinalists:1,refinementReserve:8,continuousFactors:1},
+  BALANCED:{maxCandidates:48,explorationSeconds:900,maxExplorationMs:300000,neighborPasses:1,optionalFinalists:2,refinementReserve:14,continuousFactors:2},
+  PRECISE:{maxCandidates:96,explorationSeconds:1800,maxExplorationMs:600000,neighborPasses:2,optionalFinalists:3,refinementReserve:22,continuousFactors:3}
+});
+
+// Bounded search windows retain the original calendar whenever it contains
+// scheduled events. Rare, material failure modes extend confirmation exposure.
+function combinedScenarioSearchPlan(run,equipment=[],resolution='FAST'){
+  const numericalResolution=Object.hasOwn(SCENARIO_RESOLUTION_BUDGETS,resolution)?resolution:'FAST';
+  const budget=SCENARIO_RESOLUTION_BUDGETS[numericalResolution];
+  const profile=scenarioSearchProfile('MEDIUM',{automaticBasic:true,numericalResolution},{run,equipment});
+  const horizon=basicScenarioConfirmationHorizon(run,equipment),sourceSeconds=Number(run.durationSeconds)||3600;
+  const scheduled=horizon.reason==='SCHEDULED_CONDITIONS';
+  const clean={...run,durationMode:'FIXED',scenarioControlEvidenceVersion:1};
+  for(const key of ['shiftSeconds','shiftHours','shiftCount','effectiveRuntimeTargetSeconds'])delete clean[key];
+  const pilotSeconds=scheduled?sourceSeconds:Math.min(sourceSeconds,horizon.seconds);
+  return {policy:'BOUNDED_CAPEX_SEARCH_V1',...budget,numericalResolution,maxFinalists:4,confirmationHorizon:horizon,
+    explorationRun:{...clean,durationSeconds:scheduled?sourceSeconds:Math.min(sourceSeconds,profile.explorationSeconds),rounds:3,numericalResolution,scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1'},
+    pilotRun:{...clean,durationSeconds:pilotSeconds,rounds:3,seed:(Number(run.seed)+500009)%2147483647,numericalResolution,scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1'},
+    confirmationRun:{...clean,durationSeconds:pilotSeconds,seed:(Number(run.seed)+1000003)%2147483647,numericalResolution:'PRECISE',scenarioFidelity:'PHYSICAL_PRECISE_V1'}};
+}
+
 function scenarioSearchProfile(level,settings,context) {
   const profile=SCENARIO_SEARCH_PROFILES[level]||SCENARIO_SEARCH_PROFILES.MEDIUM;
   // Execution budgets are independent of factor depth and statistical acceptance.
@@ -6717,7 +6740,7 @@ function scenarioSearchProfile(level,settings,context) {
     case 'THOROUGH':selected={...profile,explorationSeconds:Math.min(1800,profile.explorationSeconds*2),confirmationSeconds:3600,maxCandidates:profile.maxCandidates*2,passes:profile.passes+1,fullHorizonFinalists:Math.min(4,profile.fullHorizonFinalists+1)};break;
     default:selected=profile;
   }
-  if(settings?.automaticBasic===true)selected={...selected,explorationSeconds:900,confirmationSeconds:1800,maxCandidates:48,maxWithoutImprovement:48,passes:1,maxFactors:3,finalists:3,fullHorizonFinalists:2,hardCandidateLimit:true,automaticBasic:true,basicTimeLimitMs:600000};
+  if(settings?.automaticBasic===true){const budget=SCENARIO_RESOLUTION_BUDGETS[settings.numericalResolution]||SCENARIO_RESOLUTION_BUDGETS.FAST;selected={...selected,...budget,confirmationSeconds:1800,maxWithoutImprovement:budget.maxCandidates,passes:budget.neighborPasses,maxFactors:3,finalists:3,fullHorizonFinalists:2,hardCandidateLimit:true,automaticBasic:true,basicTimeLimitMs:budget.maxExplorationMs};}
   const run=context?.run,equipment=context?.equipment;
   if(!run||run.reliabilityEnabled===false||!Array.isArray(equipment))return selected;
   const categories=run.reliabilityCategories||{};
@@ -6850,7 +6873,7 @@ function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings,equipm
     if(confirmation==='validation'||confirmation==='diagnosis'){
       copy.durationSeconds=confirmation==='validation'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(900);
       copy.scenarioFidelity='PHYSICAL_PRECISE_V1';copy.numericalResolution='PRECISE';
-    }else copy.durationSeconds=confirmation==='ranking'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(confirmation==='doe'||confirmation==='refinement'?1800:900);
+    }else copy.durationSeconds=confirmation==='ranking'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(confirmation==='doe'||confirmation==='refinement'?Math.min(3600,2*profile.explorationSeconds):profile.explorationSeconds);
     return copy;
   }
 
@@ -8331,7 +8354,7 @@ window.SimulatorEngine = {
   analyzeLinePerformance: analyzeLinePerformance,diagnoseLineEfficiency:diagnoseLineEfficiency
 };
 window.STScenarioDOE = {design:createScenarioDOE,analyze:analyzeScenarioDOE,anova:analyzeScenarioANOVA};
-window.STScenarioSearch = {robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
+window.STScenarioSearch = {combinedPlan:combinedScenarioSearchPlan,robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
 window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:true,capacitySites:new Set((scenarioControlDiagnostics(simulation.results,simulation.equipment,simulation.dynamicConfig)?.recommendations||[]).filter(r=>r.kind==='CAPACITY').map(r=>r.equipmentId))}),mediumPlan:simulation=>planScenarios(simulation,{mediumOnly:true}),expandPackages:expandScenarioPackages,equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,scopeAllows:scenarioScopeAllows,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics};
 })(window);
 </script>

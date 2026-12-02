@@ -2,7 +2,7 @@
 
 ## Política actual — 2 de diciembre de 2026
 
-`MATCHED_CAPEX_V15` / `PARETO_CAPEX_RSM_V2` sustituye el aislamiento estricto de V12–V14. Las secciones históricas posteriores describen la evolución anterior; prevalece esta sección.
+`MATCHED_CAPEX_V16` / `PARETO_CAPEX_RSM_V3` sustituye el aislamiento estricto de V12–V14. Las secciones históricas posteriores describen la evolución anterior; prevalece esta sección.
 
 | Búsqueda | Variables admitidas |
 |---|---|
@@ -17,10 +17,29 @@ Cada cambio conserva `originTier`. `scenarioCategoryAllows` clasifica la interve
 2. **Cribado y DOE:** factoriales completos pequeños con semillas compartidas. Medio prueba longitud × controles, incluso controles que no mostraron pérdida aislada antes de ampliar. Alto prueba sustitución × controles vecinos y después afina los controles con la intervención fija. Las alternativas inviables quedan registradas.
 3. **Curvatura y RSM selectiva:** contrasta el punto central con la media factorial mediante diferencias por semilla. Solo ante curvatura material observada añade puntos axiales, ajusta un modelo cuadrático local y simula su propuesta dentro de los límites estudiados. Una predicción nunca se publica como OEE medido. No ajustar RSM a paquetes binarios ni a especificaciones de sustitución.
 4. **Sensibilidad:** perturba controles continuos un 5 % de su intervalo ensayado. Es exploración local, no tolerancia medida de instalación. Registra OEE nominal y peor respuesta del entorno; en empates prácticos de 0.01 pp prefiere mayor estabilidad, después menor intervención. Los ensayos respetan el presupuesto de candidatos y admiten cancelación.
-5. **Confirmación:** independientes conservan ranking, réplica independiente PRECISE y verificación de la corrida original. La combinada fija el número de réplicas con pilotos separados; compara todos los finalistas con semillas nuevas compartidas, horizonte original y PRECISE. Ajusta la confianza por Bonferroni entre finalistas y comprueba además la corrida original. Ningún nivel admite mayor desbordamiento como mejora confirmada. Variación entre semillas y sensibilidad local se registran por separado.
+5. **Confirmación:** independientes conservan ranking, réplica independiente PRECISE y verificación de la corrida original. La combinada fija el número de réplicas con pilotos separados; compara un máximo de cuatro finalistas con semillas nuevas compartidas, una ventana representativa y PRECISE. Solo los finalistas confirmados pasan a la duración y configuración originales. Ajusta la confianza por Bonferroni entre finalistas y comprueba además la corrida original. Ningún nivel admite mayor desbordamiento como mejora confirmada. Variación entre semillas y sensibilidad local se registran por separado.
 6. **Nueva observación:** se vuelve a ordenar la pérdida en el equipo de referencia de la configuración final y se guardan las recomendaciones restantes; una segunda campaña completa requiere reiniciar la búsqueda.
 
-Los finalistas independientes se vuelven a medir: sus porcentajes históricos no se comparan con corridas de otra fidelidad o semilla. Si una intervención cara no demuestra ventaja clara, la combinada prefiere el subconjunto de menor CAPEX. Los resultados V14 no se reutilizan como confirmación V15. Los estudios nuevos incluyen Pareto, curvatura, superficie, sensibilidad y observación final dentro de la evidencia exportable, sin añadir controles a las tarjetas.
+Los finalistas independientes se vuelven a medir: sus porcentajes históricos no se comparan con corridas de otra fidelidad o semilla. Si una intervención cara no demuestra ventaja clara, la combinada prefiere el subconjunto de menor CAPEX. Los resultados anteriores no se reutilizan como confirmación V16. Los estudios nuevos incluyen Pareto, curvatura, superficie, sensibilidad y observación final dentro de la evidencia exportable, sin añadir controles a las tarjetas.
+
+
+## Presupuesto y duración por resolución
+
+La misma resolución controla la exploración independiente y combinada. Los límites son de candidatos, no de filas del desglose.
+
+| Resolución | Máximo de candidatos exploratorios | Ventana inicial | Presupuesto temporal exploratorio |
+|---|---:|---:|---:|
+| Fast | 24 | 5 minutos | 2 minutos de cómputo |
+| Balanced | 48 | 15 minutos | 5 minutos de cómputo |
+| Precise | 96 | 30 minutos | 10 minutos de cómputo |
+
+Las fallas modeladas pueden ampliar la exposición inicial; nunca se supera la duración fuente. Los eventos programados conservan el calendario completo. El presupuesto temporal de la combinada se comprueba entre lotes: permite terminar el lote actual y continúa con la confirmación del mejor conjunto encontrado. No es una promesa de tiempo total, pues confirmación y verificación se presupuestan aparte y siguen siendo cancelables.
+
+La combinada reserva candidatos para refinamiento, prueba primero las referencias independientes y un factorial pequeño, elimina configuraciones equivalentes aunque cambie el orden o agrupación de sus campos y reutiliza mediciones de una misma configuración de ejecución. Las referencias no convierten a todos sus vecinos en finalistas obligatorios. Se retienen hasta tres referencias independientes más el mejor candidato adicional; el máximo es cuatro.
+
+Los pilotos usan la resolución seleccionada y una ventana representativa de hasta una hora en el caso habitual. La confirmación usa PRECISE con semillas nuevas y el mismo horizonte del piloto; fallas raras materiales o eventos programados amplían esa ventana. La duración fuente completa solo se ejecuta para finalistas que pasan la confirmación y el criterio de desbordamiento. Se eliminan las corridas originales adicionales por cada prefijo de acciones: el OEE total es medido y los aportes individuales no medidos aparecen sin valor, sin presentar efectos como aditivos.
+
+El progreso tiene intervalos fijos por etapa: exploración 0–55 %, pilotos 55–65 %, confirmación 65–85 % y verificación original 85–99 %. Se actualiza con el lote, las réplicas completadas y el avance interno. El desglose actualiza la fila del lote activo; no agrega una fila por cada actualización de progreso.
 
 ## Historial de políticas anteriores
 

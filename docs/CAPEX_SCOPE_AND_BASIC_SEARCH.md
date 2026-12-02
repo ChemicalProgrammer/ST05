@@ -1,5 +1,30 @@
 # Alcance CAPEX y búsqueda automática de Basic
 
+## Política actual — 2 de diciembre de 2026
+
+`MATCHED_CAPEX_V15` / `PARETO_CAPEX_RSM_V2` sustituye el aislamiento estricto de V12–V14. Las secciones históricas posteriores describen la evolución anterior; prevalece esta sección.
+
+| Búsqueda | Variables admitidas |
+|---|---|
+| Zero | Posiciones Prime/Back-up, retardos de bloqueo/liberación y velocidad de conveyors existentes. No cambia confiabilidad, máquinas, rampas ni longitud. |
+| Medio | Ampliaciones y su geometría, junto con los controles Zero de esos conveyors. Se conservan brazos solo Zero para comprobar si la inversión aporta algo adicional. |
+| Alto | Paquetes completos de sustitución de máquinas y controles Zero de conveyors adyacentes. Las especificaciones hipotéticas siguen siendo `analysisOnly`; no se interpolan especificaciones de proveedor. |
+| Combinada | Subconjuntos de todos los niveles; conserva intactas las configuraciones independientes y prueba añadir, sustituir y retirar acciones. Una solución solo Zero puede ganar. |
+
+Cada cambio conserva `originTier`. `scenarioCategoryAllows` clasifica la intervención; `scenarioScopeAllows` valida los controles de apoyo admitidos por una búsqueda. La validación de paquetes completos, límites físicos y valores de partida también se ejecuta en el servidor.
+
+1. **Pareto de referencia:** usa falla, microparo, falta de alimentación y bloqueo del equipo de referencia. No añade los subestados Prime/Back-up ni los tiempos propagados de otros equipos. El 85 % ordena los primeros experimentos; conserva las causas restantes. Los agregados actuales no demuestran cadenas causales con coincidencia temporal; el reporte lo declara explícitamente.
+2. **Cribado y DOE:** factoriales completos pequeños con semillas compartidas. Medio prueba longitud × controles, incluso controles que no mostraron pérdida aislada antes de ampliar. Alto prueba sustitución × controles vecinos y después afina los controles con la intervención fija. Las alternativas inviables quedan registradas.
+3. **Curvatura y RSM selectiva:** contrasta el punto central con la media factorial mediante diferencias por semilla. Solo ante curvatura material observada añade puntos axiales, ajusta un modelo cuadrático local y simula su propuesta dentro de los límites estudiados. Una predicción nunca se publica como OEE medido. No ajustar RSM a paquetes binarios ni a especificaciones de sustitución.
+4. **Sensibilidad:** perturba controles continuos un 5 % de su intervalo ensayado. Es exploración local, no tolerancia medida de instalación. Registra OEE nominal y peor respuesta del entorno; en empates prácticos de 0.01 pp prefiere mayor estabilidad, después menor intervención. Los ensayos respetan el presupuesto de candidatos y admiten cancelación.
+5. **Confirmación:** independientes conservan ranking, réplica independiente PRECISE y verificación de la corrida original. La combinada fija el número de réplicas con pilotos separados; compara todos los finalistas con semillas nuevas compartidas, horizonte original y PRECISE. Ajusta la confianza por Bonferroni entre finalistas y comprueba además la corrida original. Ningún nivel admite mayor desbordamiento como mejora confirmada. Variación entre semillas y sensibilidad local se registran por separado.
+6. **Nueva observación:** se vuelve a ordenar la pérdida en el equipo de referencia de la configuración final y se guardan las recomendaciones restantes; una segunda campaña completa requiere reiniciar la búsqueda.
+
+Los finalistas independientes se vuelven a medir: sus porcentajes históricos no se comparan con corridas de otra fidelidad o semilla. Si una intervención cara no demuestra ventaja clara, la combinada prefiere el subconjunto de menor CAPEX. Los resultados V14 no se reutilizan como confirmación V15. Los estudios nuevos incluyen Pareto, curvatura, superficie, sensibilidad y observación final dentro de la evidencia exportable, sin añadir controles a las tarjetas.
+
+## Historial de políticas anteriores
+
+
 Política vigente: `MATCHED_CAPEX_V12`. Aplica a Basic (`MINIMAL` internamente), Standard (`BASIC`) y Advance.
 
 ## Categorías independientes

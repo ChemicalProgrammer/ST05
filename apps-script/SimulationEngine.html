@@ -5489,8 +5489,8 @@ function scenarioSourceReadiness(simulation) {
 const SCENARIO_POLICY = Object.freeze({microstopLimitMinutes:4,maxChanges:64,maxAccumulationSites:3,maxReplacementTargets:3});
 const SCENARIO_DEFINITIONS = Object.freeze({
   ZERO:{scope:'Optimize existing sensors, conveyor speeds and downtime without capital investment.',reliability:'Operational or maintenance improvements; exploratory downtime targets require feasibility review.',costBasis:'Independent intervention scope; no changes from other CAPEX categories are included.'},
-  MEDIUM:{scope:'Optimize or add accumulation capacity at up to three conveyor sites before or after critical machines.',reliability:'Buffers absorb the propagation of stops; installed machine MTBF/MTTR and operating speeds remain unchanged.',costBasis:'Accumulation capacity and its coupled geometry only; no changes from other CAPEX categories are included.'},
-  HIGH:{scope:'Replace complete machines where the line diagnosis identifies a potential constraint.',reliability:'Evaluate complete replacement performance packages; hypothetical engineering specifications are not supplier guarantees.',costBasis:'Complete equipment replacement only; no changes from other CAPEX categories are included.'}
+  MEDIUM:{scope:'Optimize or add accumulation capacity at up to three conveyor sites before or after critical machines.',reliability:'Buffers absorb the propagation of stops; installed machine MTBF/MTTR and operating speeds remain unchanged.',costBasis:'Accumulation capacity with supporting Zero CAPEX sensor positions, delays and conveyor speeds.'},
+  HIGH:{scope:'Replace complete machines where the line diagnosis identifies a potential constraint.',reliability:'Evaluate complete replacement performance packages; hypothetical engineering specifications are not supplier guarantees.',costBasis:'Complete equipment replacement with supporting Zero CAPEX flow controls.'}
 });
 const SCENARIO_INTERVENTIONS = Object.freeze({
   OPERATIONAL:{tier:'ZERO',costClass:'NONE',label:'Existing resources / work practices'},
@@ -5531,6 +5531,13 @@ function scenarioCategoryAllows(change,tier,{allowAnalysisOnly=false}={}){
   if(change.path==='processData.geometry.lactMm')return tier==='MEDIUM'&&(!change.interventionType||change.interventionType==='ACCUMULATION');
   if(change.interventionType==='ACCUMULATION')return tier==='MEDIUM'&&['processData.geometry.lpPrimeMm','processData.accumulation.backupSensorPositionMm'].includes(change.path);
   return tier==='ZERO'&&!change.external&&(!change.interventionType||['OPERATIONAL','MAINTENANCE'].includes(change.interventionType));
+}
+// CAPEX is the highest intervention in a study. Preserve the origin of each
+// action; supporting operational settings never become purchased equipment.
+function scenarioScopeAllows(change,tier,options={}){
+  if(scenarioCategoryAllows(change,tier,options))return true;
+  const controls=['blockedTimeDelaySeconds','clearTimeDelaySeconds','backupSensorPositionMm','primeSensorPositionMm','lpPrimeMm','conveyorSpeedMmPerSecond','conveyorSpeedFactorPercent'];
+  return ['MEDIUM','HIGH'].includes(tier)&&controls.includes(change?.path?.split('.').at(-1))&&scenarioCategoryAllows(change,'ZERO',options);
 }
 // Explicit exploratory levels are diagnostics, never implementation targets.
 function reliabilitySensitivityCandidates(simulation,{mtbfMultiplier=2,mttrMultiplier=.5}={}){
@@ -5841,16 +5848,14 @@ function scenarioPlantValue(equipment,path,value){
 function applyScenarioChanges(simulation,changes,{tier,previewOnly=false}={}){
   if(!Array.isArray(changes)||!changes.length||changes.length>SCENARIO_POLICY.maxChanges)throw new Error('SCENARIO_INVALID_CHANGES');
   const declaredTiers=new Set(changes.map(c=>c?.originTier).filter(Boolean));
-  if(tier)declaredTiers.add(tier);
-  if(declaredTiers.size>1)throw new Error('SCENARIO_CATEGORY_MISMATCH');
-  const declaredTier=[...declaredTiers][0];
-  if(declaredTier&&changes.some(c=>!scenarioCategoryAllows(c,declaredTier,{allowAnalysisOnly:true})))throw new Error('SCENARIO_CATEGORY_MISMATCH');
+  const declaredTier=tier||(['HIGH','MEDIUM','ZERO'].find(t=>declaredTiers.has(t)));
+  if(declaredTier&&changes.some(c=>!scenarioScopeAllows(c,declaredTier,{allowAnalysisOnly:true})))throw new Error('SCENARIO_CATEGORY_MISMATCH');
   const accumulationSites=new Set(changes.filter(c=>c?.path==='processData.geometry.lactMm'&&c.after!==c.before).map(c=>c.equipmentId));
   if(accumulationSites.size>SCENARIO_POLICY.maxAccumulationSites)throw new Error('SCENARIO_ACCUMULATION_SITE_LIMIT');
   // A buffer's relocated sensor belongs to the same new physical section. It
   // cannot be used to import unrelated Zero controls into a Medium proposal.
   if(changes.some(c=>c?.interventionType==='ACCUMULATION'&&!accumulationSites.has(c.equipmentId)))throw new Error('SCENARIO_ACCUMULATION_GEOMETRY_REQUIRED');
-  if(accumulationSites.size&&changes.some(c=>!accumulationSites.has(c.equipmentId)||!['processData.geometry.lactMm','processData.geometry.lpPrimeMm','processData.accumulation.backupSensorPositionMm'].includes(c.path)))throw new Error('SCENARIO_CATEGORY_MISMATCH');
+  if(accumulationSites.size&&changes.some(c=>c.interventionType==='ACCUMULATION'&&(!accumulationSites.has(c.equipmentId)||!['processData.geometry.lactMm','processData.geometry.lpPrimeMm','processData.accumulation.backupSensorPositionMm'].includes(c.path))))throw new Error('SCENARIO_CATEGORY_MISMATCH');
   for(const id of new Set(changes.filter(c=>c?.interventionType==='REPLACEMENT').map(c=>c.equipmentId))){
     const packages=new Set(changes.filter(c=>c.equipmentId===id&&c.interventionType==='REPLACEMENT').map(c=>c.targetId||c.packageId).filter(Boolean));
     if(packages.size>1)throw new Error('SCENARIO_REPLACEMENT_PACKAGE_CONFLICT');
@@ -6554,6 +6559,134 @@ function scenarioFSurvival(f,df1,df2) {
 
 
 
+const optimizationField = c => c.equipmentId+':'+c.path;
+const optimizationContinuous = f => Number.isFinite(f.before)&&Number.isFinite(f.low)&&Number.isFinite(f.high)&&f.high>f.low&&!f.packageChanges&&!f.external&&!f.analysisOnly&&!f.path.startsWith('noiseProfile.reliability.')&&f.path!=='nominalRatePerSecond';
+
+// These are mutually exclusive states of ONE reference machine. Backup and
+// Prime counters are sub-states, and propagated downtime is never added again.
+// Aggregate reports cannot identify timestamp-level root causes; preserve that
+// limitation instead of presenting equipment exposure as additive line loss.
+function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
+  const reference=diagnosis?.equipment?.find(e=>e.equipmentId===diagnosis.referenceId);
+  const states=[['FAILURE','failureSeconds'],['MICROSTOP','microStopSeconds'],['STARVATION','starvedSeconds'],['BLOCKING','blockedSeconds']]
+    .map(([kind,field])=>({kind,seconds:reference?.[field]})).filter(r=>Number.isFinite(r.seconds)&&r.seconds>0).sort((a,b)=>b.seconds-a.seconds);
+  const total=states.reduce((n,r)=>n+r.seconds,0);let cumulative=0;
+  for(const state of states){state.primary=cumulative<coverage;state.share=state.seconds/total;cumulative+=state.share;state.cumulativeShare=cumulative;}
+  const machines=diagnosis?.equipment||[],index=machines.findIndex(e=>e.equipmentId===diagnosis.referenceId);
+  const zoneById=new Map((controls?.zones||[]).map(z=>[z.equipmentId,z]));
+  const recommendations=(controls?.recommendations||[]).map(r=>{
+    const z=zoneById.get(r.equipmentId),i=machines.findIndex(m=>m.equipmentId===(z?.downstreamId||r.equipmentId));
+    const related=states.filter(s=>s.kind==='FAILURE'||s.kind==='MICROSTOP'?r.equipmentId===diagnosis.referenceId:s.kind==='STARVATION'?i<=index:i>=index);
+    return {...r,lossPriority:related.reduce((n,s)=>n+(s.primary?s.seconds:0),0),lossStates:related.map(s=>s.kind)};
+  }).sort((a,b)=>b.lossPriority-a.lossPriority);
+  return {policy:'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:total,states,recommendations,
+    attribution:'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
+    interpretation:'85% allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
+}
+
+function scenarioContinuousChanges(factors,levels,fixed=[]){
+  const changes=fixed.map(c=>({...c}));
+  factors.forEach((f,i)=>{
+    const after=Number(((f.low+f.high)/2+levels[i]*(f.high-f.low)/2).toPrecision(12));
+    if(after!==f.before){const {low,high,...change}=f;changes.push({...change,after});}
+  });
+  // Geometry is an atomic physical package only when a new section is present.
+  // Operational controls keep their own Zero origin and have no package links.
+  return changes.map(c=>{
+    if(c.interventionType!=='ACCUMULATION')return c;
+    const length=changes.some(x=>x.equipmentId===c.equipmentId&&x.path==='processData.geometry.lactMm');
+    if(!length){const {packageId,packagePaths,interventionType,...control}=c;return {...control,originTier:'ZERO'};}
+    return {...c,packagePaths:changes.filter(x=>x.equipmentId===c.equipmentId&&x.packageId===c.packageId).map(x=>x.path)};
+  });
+}
+
+function scenarioResponseSurfacePlan(design,fixed=[]){
+  const factors=(design?.factors||[]).filter(optimizationContinuous);
+  if(!factors.length||factors.length>3||factors.length!==design.factors.length)return {ready:false,reason:'CONTINUOUS_FACTORS_REQUIRED'};
+  const n=factors.length;
+  const points=[{kind:'CENTER',levels:Array(n).fill(0)}];
+  for(let i=0;i<n;i++)for(const sign of [-1,1]){const levels=Array(n).fill(0);levels[i]=sign;points.push({kind:'AXIAL',levels});}
+  return {ready:true,policy:'FACE_CENTERED_RESPONSE_SURFACE_V1',factors,fixed,points:points.map(p=>({...p,changes:scenarioContinuousChanges(factors,p.levels,fixed)}))};
+}
+
+function scenarioCurvatureEvidence(corners,center,{confidenceLevel=.95,practicalOeePp=.01}={}){
+  const rows=center?.roundMetrics||[],observations=corners||[];
+  if(!rows.length||!observations.length)return {available:false,reason:'MATCHED_CENTER_REQUIRED'};
+  const differences=[];
+  for(const row of rows){
+    const values=observations.map(o=>o.roundMetrics?.find(r=>r.seed===row.seed)?.oee);
+    if(!Number.isFinite(row.oee)||values.some(v=>!Number.isFinite(v)))return {available:false,reason:'UNMATCHED_CENTER_SEEDS'};
+    differences.push(row.oee-values.reduce((a,b)=>a+b,0)/values.length);
+  }
+  const summary=scenarioMeanSummary(differences,{confidenceLevel});
+  if(!summary)return {available:false,reason:'MATCHED_REPLICATIONS_REQUIRED'};
+  const evidence=summary.inferenceAvailable&&(summary.lower>0||summary.upper<0);
+  return {available:true,contrast:'CENTER_MINUS_FACTORIAL_MEAN_OEE_PP',...summary,
+    warrantsRsm:Math.abs(summary.mean)>=practicalOeePp&&(evidence||summary.standardDeviation===0),
+    interpretation:'Paired center contrast detects aggregate curvature; opposing quadratic effects can cancel. Zero variance is descriptive only.'};
+}
+
+function optimizationSolve(matrix,vector){
+  const n=vector.length,a=matrix.map((r,i)=>r.concat(vector[i]));
+  for(let col=0;col<n;col++){
+    let pivot=col;for(let i=col+1;i<n;i++)if(Math.abs(a[i][col])>Math.abs(a[pivot][col]))pivot=i;
+    if(Math.abs(a[pivot][col])<1e-10)return null;
+    [a[col],a[pivot]]=[a[pivot],a[col]];
+    const divisor=a[col][col];for(let j=col;j<=n;j++)a[col][j]/=divisor;
+    for(let i=0;i<n;i++)if(i!==col){const multiple=a[i][col];for(let j=col;j<=n;j++)a[i][j]-=multiple*a[col][j];}
+  }
+  return a.map(r=>r[n]);
+}
+const optimizationTerms=x=>[1,...x,...x.map(v=>v*v),...x.flatMap((v,i)=>x.slice(i+1).map(w=>v*w))];
+function fitScenarioResponseSurface(plan,observations){
+  const rows=observations.filter(r=>r.feasible!==false&&r.levels?.length===plan.factors.length&&Number.isFinite(r.oee));
+  const count=optimizationTerms(Array(plan.factors.length).fill(0)).length;
+  if(rows.length<count)return {available:false,reason:'INSUFFICIENT_SURFACE_POINTS'};
+  const xs=rows.map(r=>optimizationTerms(r.levels)),matrix=Array.from({length:count},(_,i)=>Array.from({length:count},(_,j)=>xs.reduce((s,x)=>s+x[i]*x[j],0)));
+  const coefficients=optimizationSolve(matrix,Array.from({length:count},(_,i)=>xs.reduce((s,x,j)=>s+x[i]*rows[j].oee,0)));
+  if(!coefficients||coefficients.some(c=>!Number.isFinite(c)))return {available:false,reason:'SINGULAR_SURFACE'};
+  const predict=x=>optimizationTerms(x).reduce((sum,v,i)=>sum+v*coefficients[i],0);
+  // Bounded grid plus local coordinate refinement avoids extrapolation or
+  // assuming the fitted quadratic is concave. Every proposal is simulated.
+  let best={levels:Array(plan.factors.length).fill(0),predictedOee:-Infinity};
+  function visit(levels){if(levels.length===plan.factors.length){const y=predict(levels);if(y>best.predictedOee)best={levels,predictedOee:y};return;}for(const v of [-1,-.5,0,.5,1])visit([...levels,v]);}visit([]);
+  for(const step of [.1,.02,.004])for(let pass=0;pass<8;pass++){
+    let improved=false;for(let i=0;i<plan.factors.length;i++)for(const sign of [-1,1]){const x=best.levels.slice();x[i]=Math.max(-1,Math.min(1,x[i]+step*sign));const y=predict(x);if(y>best.predictedOee+1e-10){best={levels:x,predictedOee:y};improved=true;}}if(!improved)break;
+  }
+  const residualRmse=Math.sqrt(rows.reduce((s,r)=>s+(r.oee-predict(r.levels))**2,0)/rows.length);
+  return {available:true,coefficients,residualRmse,observations:rows.length,...best,changes:scenarioContinuousChanges(plan.factors,best.levels,plan.fixed),interpretation:'Local quadratic estimate inside tested bounds. Predicted OEE is not a simulation result or a global optimum.'};
+}
+
+function scenarioSensitivityPlan(changes,factors,{fraction=.05,limit=6}={}){
+  const trials=[];
+  for(const f of factors.filter(optimizationContinuous)){
+    const c=changes.find(c=>optimizationField(c)===optimizationField(f));if(!c)continue;
+    for(const sign of [-1,1]){
+      const after=Math.max(f.low,Math.min(f.high,c.after+sign*fraction*(f.high-f.low)));
+      if(after===c.after)continue;
+      trials.push({equipmentId:c.equipmentId,path:c.path,after,changes:changes.map(x=>optimizationField(x)===optimizationField(c)?{...x,after}:x)});
+    }
+  }
+  return {policy:'LOCAL_TOLERANCE_SENSITIVITY_V1',fraction,trials:trials.slice(0,limit),interpretation:'Local perturbations of 5% of the tested range, not measured installation tolerances.'};
+}
+
+// Practical ties favor a broader tested operating neighborhood, then fewer
+// purchased interventions. Tolerance is in OEE percentage points, not percent.
+function selectRobustScenarioCandidate(items,baseline,{toleranceOeePp=.01}={}){
+  const valid=items.filter(row=>Number.isFinite(row.result?.oee)&&Number.isFinite(row.result?.throughput)&&Number.isFinite(row.result?.overflowUnits)&&row.result.overflowUnits<=baseline.overflowUnits+1e-6&&row.result.oee>=baseline.oee-1e-9);
+  const top=valid.slice().sort((a,b)=>b.result.oee-a.result.oee||b.result.throughput-a.result.throughput)[0];
+  if(!top)return null;
+  const tied=valid.filter(r=>top.result.oee-r.result.oee<=toleranceOeePp);
+  const cost=row=>row.changes.some(c=>c.interventionType==='REPLACEMENT')?2:row.changes.some(c=>c.interventionType==='ACCUMULATION')?1:0;
+  tied.sort((a,b)=>{
+    if(Number.isFinite(a.sensitivityWorstOee)&&Number.isFinite(b.sensitivityWorstOee)&&Math.abs(a.sensitivityWorstOee-b.sensitivityWorstOee)>toleranceOeePp)return b.sensitivityWorstOee-a.sensitivityWorstOee;
+    return cost(a)-cost(b)||a.changes.length-b.changes.length||b.result.oee-a.result.oee;
+  });
+  return tied[0];
+}
+
+
+
 const SCENARIO_SEARCH_PROFILES = Object.freeze({
   LIGHT: {explorationSeconds:300,confirmationSeconds:1800,maxCandidates:48,maxSearchMs:120000,maxWithoutImprovement:16,maxFactors:0,passes:1,finalists:4,fullHorizonFinalists:2},
   MEDIUM: {explorationSeconds:600,confirmationSeconds:1800,maxCandidates:128,maxSearchMs:300000,maxWithoutImprovement:32,maxFactors:3,passes:2,finalists:6,fullHorizonFinalists:2},
@@ -6658,7 +6791,10 @@ function designScenarioPackages(packages) {
     if(packageChanges.some(change=>Array.isArray(change.packagePaths)&&change.packagePaths.some(path=>!packageChanges.some(companion=>companion.equipmentId===change.equipmentId&&companion.path===path))))throw Error('DOE_INCOMPLETE_PACKAGE');
     return {equipmentId:packageChanges[0].equipmentId,path:'scenarioPackage.'+packageId,before:0,low:0,high:1,unit:'package',packageId,label:item.label||item.name||packageId,packageChanges};
   });
-  if(new Set(factors.flatMap(factor=>factor.packageChanges.map(change=>change.originTier).filter(Boolean))).size>1)throw Error('SCENARIO_CATEGORY_MISMATCH');
+  // One investment scope may include its Zero flow controls. Cross-investment
+  // portfolios are assembled separately by the combined search.
+  const tiers=new Set(factors.flatMap(f=>f.packageChanges.map(c=>c.originTier)));
+  if(tiers.has('MEDIUM')&&tiers.has('HIGH'))throw Error('SCENARIO_CATEGORY_MISMATCH');
   return {type:'FULL_FACTORIAL_TWO_LEVEL',policy:'ATOMIC_INTERVENTION_PACKAGES_V1',factors,
     designPoints:Array.from({length:2**factors.length},(_,index)=>({index,levels:factors.map((_,i)=>(index>>i)&1?1:-1),changes:factors.flatMap((factor,i)=>(index>>i)&1?JSON.parse(JSON.stringify(factor.packageChanges)):[])})),
     interpretation:'Each factor toggles a complete intervention package. Effects belong to the package and do not identify separate effects of its coupled parameters.'};
@@ -6987,7 +7123,7 @@ function scenarioControlDiagnostics(result,equipment=[],config={}){
     const rampSeconds=metric(e.id,'startRampSeconds'),primeSeconds=metric(e.id,'waitingForPrimeSeconds');
     return {equipmentId:e.id,name:e.name,outputCount:output,startRampCount:ramps,startRampSeconds:rampSeconds,
       stopTransitionCount:metric(e.id,'stopTransitionCount'),repairRestartCount:metric(e.id,'repairRestartCount'),
-      failureCount:failures,failureSeconds:metric(e.id,'failureSeconds'),waitingForPrimeSeconds:primeSeconds,
+      failureCount:failures,failureSeconds:metric(e.id,'failureSeconds'),microStopSeconds:metric(e.id,'microStopSeconds'),starvedSeconds:metric(e.id,'starvedSeconds'),waitingForPrimeSeconds:primeSeconds,
       backupStopSeconds:metric(e.id,'backupStopSeconds'),blockedSeconds:metric(e.id,'blockedSeconds'),
       rampPercent:Number.isFinite(rampSeconds)?100*rampSeconds/duration:null,primeWaitPercent:Number.isFinite(primeSeconds)?100*primeSeconds/duration:null,
       rampsPerOutput:ratio(ramps,output),rampsPerMinute:ratio(ramps,minutes),rampFailureRatio:ratio(ramps,failures),
@@ -8042,6 +8178,7 @@ function buildScenarioStudy(simulation, evaluation) {
         replicationPlan: { status: metadata.replications ? 'REPORTED' : 'NOT_PROVIDED', reported: scenarioStudyPick(metadata.replications, ['minimum', 'maximum', 'confidenceLevel', 'relativePrecision', 'absolutePrecision']),
           actual: confirmationPlan ? { role: 'CONFIRMATION_NOT_DOE', source: 'evaluation.confirmationPlan', plan: confirmationPlan } : null }
       },
+      optimization: scenarioStudyPick(evaluation?.phaseAudit,['pareto','responseSurface','sensitivity','finalPareto']),
       ofat: {policy:scenarioStudyText(evaluation?.phaseAudit?.ofat?.policy),run:scenarioStudyPick(evaluation?.phaseAudit?.ofat?.run,['durationSeconds','rounds','seed','scenarioFidelity','numericalResolution']),plannedProbes:evaluation?.phaseAudit?.ofat?.plannedProbes??null,eligibleProbes:evaluation?.phaseAudit?.ofat?.eligibleProbes??null,omittedProbes:evaluation?.phaseAudit?.ofat?.omittedProbes??null,selectedFactors:scenarioStudyCopy(evaluation?.phaseAudit?.ofat?.selectedFactors||[]),interpretation:'One parameter per matched physical experiment; reliability and length frozen.'},
       controlDiagnosis: {policy:scenarioStudyText(evaluation?.phaseAudit?.controlDiagnosis?.policy),run:scenarioStudyPick(evaluation?.phaseAudit?.controlDiagnosis?.run,['durationSeconds','rounds','seed','scenarioFidelity','numericalResolution']),source:scenarioStudyCopy(evaluation?.phaseAudit?.controlDiagnosis?.sourceDiagnostic||null),baseline:scenarioStudyMetrics(evaluation?.phaseAudit?.controlDiagnosis?.baseline),failureFree:scenarioStudyMetrics(evaluation?.phaseAudit?.controlDiagnosis?.failureFree),failureRemovalGain:scenarioStudyPick(evaluation?.phaseAudit?.controlDiagnosis?.failureRemovalGain,['throughput','oeePp']),controlRanking:scenarioStudyCopy(evaluation?.phaseAudit?.controlDiagnosis?.controlRanking||[]),persistence:scenarioStudyCopy(evaluation?.phaseAudit?.controlDiagnosis?.persistence||null),motorRouting:scenarioStudyCopy(evaluation?.phaseAudit?.motorRouting||null),interpretation:'Matched diagnostic experiments; no plant root cause or PLC change is established.'},
       originalVerification: {required:evaluation?.originalVerificationRequired===true,status:scenarioStudyText(originalVerification?.status)||'NOT_EVALUATED',passed:originalVerification?.passed===true,reason:scenarioStudyText(originalVerification?.reason),run:scenarioStudyPick(originalVerification?.run,['durationSeconds','rounds','seed','engineId','numericalResolution','comparisonBasis']),baseline:scenarioStudyMetrics(originalVerification?.baseline),candidate:scenarioStudyMetrics(originalVerification?.candidate),delta:scenarioStudyPick(originalVerification?.delta,['oeePercentagePoints','throughputPerMinute']),interpretation:'Matched original-run comparison is descriptive; the separate independent-window experiment supplies the statistical evidence.'},
@@ -8194,7 +8331,7 @@ window.SimulatorEngine = {
   analyzeLinePerformance: analyzeLinePerformance,diagnoseLineEfficiency:diagnoseLineEfficiency
 };
 window.STScenarioDOE = {design:createScenarioDOE,analyze:analyzeScenarioDOE,anova:analyzeScenarioANOVA};
-window.STScenarioSearch = {zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
-window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:true,capacitySites:new Set((scenarioControlDiagnostics(simulation.results,simulation.equipment,simulation.dynamicConfig)?.recommendations||[]).filter(r=>r.kind==='CAPACITY').map(r=>r.equipmentId))}),mediumPlan:simulation=>planScenarios(simulation,{mediumOnly:true}),expandPackages:expandScenarioPackages,equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics};
+window.STScenarioSearch = {robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
+window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:true,capacitySites:new Set((scenarioControlDiagnostics(simulation.results,simulation.equipment,simulation.dynamicConfig)?.recommendations||[]).filter(r=>r.kind==='CAPACITY').map(r=>r.equipmentId))}),mediumPlan:simulation=>planScenarios(simulation,{mediumOnly:true}),expandPackages:expandScenarioPackages,equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,scopeAllows:scenarioScopeAllows,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics};
 })(window);
 </script>

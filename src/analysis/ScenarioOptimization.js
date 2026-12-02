@@ -1,0 +1,127 @@
+import {scenarioMeanSummary} from './ScenarioStatistics.js';
+
+const optimizationField = c => c.equipmentId+':'+c.path;
+const optimizationContinuous = f => Number.isFinite(f.before)&&Number.isFinite(f.low)&&Number.isFinite(f.high)&&f.high>f.low&&!f.packageChanges&&!f.external&&!f.analysisOnly&&!f.path.startsWith('noiseProfile.reliability.')&&f.path!=='nominalRatePerSecond';
+
+// These are mutually exclusive states of ONE reference machine. Backup and
+// Prime counters are sub-states, and propagated downtime is never added again.
+// Aggregate reports cannot identify timestamp-level root causes; preserve that
+// limitation instead of presenting equipment exposure as additive line loss.
+export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
+  const reference=diagnosis?.equipment?.find(e=>e.equipmentId===diagnosis.referenceId);
+  const states=[['FAILURE','failureSeconds'],['MICROSTOP','microStopSeconds'],['STARVATION','starvedSeconds'],['BLOCKING','blockedSeconds']]
+    .map(([kind,field])=>({kind,seconds:reference?.[field]})).filter(r=>Number.isFinite(r.seconds)&&r.seconds>0).sort((a,b)=>b.seconds-a.seconds);
+  const total=states.reduce((n,r)=>n+r.seconds,0);let cumulative=0;
+  for(const state of states){state.primary=cumulative<coverage;state.share=state.seconds/total;cumulative+=state.share;state.cumulativeShare=cumulative;}
+  const machines=diagnosis?.equipment||[],index=machines.findIndex(e=>e.equipmentId===diagnosis.referenceId);
+  const zoneById=new Map((controls?.zones||[]).map(z=>[z.equipmentId,z]));
+  const recommendations=(controls?.recommendations||[]).map(r=>{
+    const z=zoneById.get(r.equipmentId),i=machines.findIndex(m=>m.equipmentId===(z?.downstreamId||r.equipmentId));
+    const related=states.filter(s=>s.kind==='FAILURE'||s.kind==='MICROSTOP'?r.equipmentId===diagnosis.referenceId:s.kind==='STARVATION'?i<=index:i>=index);
+    return {...r,lossPriority:related.reduce((n,s)=>n+(s.primary?s.seconds:0),0),lossStates:related.map(s=>s.kind)};
+  }).sort((a,b)=>b.lossPriority-a.lossPriority);
+  return {policy:'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:total,states,recommendations,
+    attribution:'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
+    interpretation:'85% allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
+}
+
+export function scenarioContinuousChanges(factors,levels,fixed=[]){
+  const changes=fixed.map(c=>({...c}));
+  factors.forEach((f,i)=>{
+    const after=Number(((f.low+f.high)/2+levels[i]*(f.high-f.low)/2).toPrecision(12));
+    if(after!==f.before){const {low,high,...change}=f;changes.push({...change,after});}
+  });
+  // Geometry is an atomic physical package only when a new section is present.
+  // Operational controls keep their own Zero origin and have no package links.
+  return changes.map(c=>{
+    if(c.interventionType!=='ACCUMULATION')return c;
+    const length=changes.some(x=>x.equipmentId===c.equipmentId&&x.path==='processData.geometry.lactMm');
+    if(!length){const {packageId,packagePaths,interventionType,...control}=c;return {...control,originTier:'ZERO'};}
+    return {...c,packagePaths:changes.filter(x=>x.equipmentId===c.equipmentId&&x.packageId===c.packageId).map(x=>x.path)};
+  });
+}
+
+export function scenarioResponseSurfacePlan(design,fixed=[]){
+  const factors=(design?.factors||[]).filter(optimizationContinuous);
+  if(!factors.length||factors.length>3||factors.length!==design.factors.length)return {ready:false,reason:'CONTINUOUS_FACTORS_REQUIRED'};
+  const n=factors.length;
+  const points=[{kind:'CENTER',levels:Array(n).fill(0)}];
+  for(let i=0;i<n;i++)for(const sign of [-1,1]){const levels=Array(n).fill(0);levels[i]=sign;points.push({kind:'AXIAL',levels});}
+  return {ready:true,policy:'FACE_CENTERED_RESPONSE_SURFACE_V1',factors,fixed,points:points.map(p=>({...p,changes:scenarioContinuousChanges(factors,p.levels,fixed)}))};
+}
+
+export function scenarioCurvatureEvidence(corners,center,{confidenceLevel=.95,practicalOeePp=.01}={}){
+  const rows=center?.roundMetrics||[],observations=corners||[];
+  if(!rows.length||!observations.length)return {available:false,reason:'MATCHED_CENTER_REQUIRED'};
+  const differences=[];
+  for(const row of rows){
+    const values=observations.map(o=>o.roundMetrics?.find(r=>r.seed===row.seed)?.oee);
+    if(!Number.isFinite(row.oee)||values.some(v=>!Number.isFinite(v)))return {available:false,reason:'UNMATCHED_CENTER_SEEDS'};
+    differences.push(row.oee-values.reduce((a,b)=>a+b,0)/values.length);
+  }
+  const summary=scenarioMeanSummary(differences,{confidenceLevel});
+  if(!summary)return {available:false,reason:'MATCHED_REPLICATIONS_REQUIRED'};
+  const evidence=summary.inferenceAvailable&&(summary.lower>0||summary.upper<0);
+  return {available:true,contrast:'CENTER_MINUS_FACTORIAL_MEAN_OEE_PP',...summary,
+    warrantsRsm:Math.abs(summary.mean)>=practicalOeePp&&(evidence||summary.standardDeviation===0),
+    interpretation:'Paired center contrast detects aggregate curvature; opposing quadratic effects can cancel. Zero variance is descriptive only.'};
+}
+
+function optimizationSolve(matrix,vector){
+  const n=vector.length,a=matrix.map((r,i)=>r.concat(vector[i]));
+  for(let col=0;col<n;col++){
+    let pivot=col;for(let i=col+1;i<n;i++)if(Math.abs(a[i][col])>Math.abs(a[pivot][col]))pivot=i;
+    if(Math.abs(a[pivot][col])<1e-10)return null;
+    [a[col],a[pivot]]=[a[pivot],a[col]];
+    const divisor=a[col][col];for(let j=col;j<=n;j++)a[col][j]/=divisor;
+    for(let i=0;i<n;i++)if(i!==col){const multiple=a[i][col];for(let j=col;j<=n;j++)a[i][j]-=multiple*a[col][j];}
+  }
+  return a.map(r=>r[n]);
+}
+const optimizationTerms=x=>[1,...x,...x.map(v=>v*v),...x.flatMap((v,i)=>x.slice(i+1).map(w=>v*w))];
+export function fitScenarioResponseSurface(plan,observations){
+  const rows=observations.filter(r=>r.feasible!==false&&r.levels?.length===plan.factors.length&&Number.isFinite(r.oee));
+  const count=optimizationTerms(Array(plan.factors.length).fill(0)).length;
+  if(rows.length<count)return {available:false,reason:'INSUFFICIENT_SURFACE_POINTS'};
+  const xs=rows.map(r=>optimizationTerms(r.levels)),matrix=Array.from({length:count},(_,i)=>Array.from({length:count},(_,j)=>xs.reduce((s,x)=>s+x[i]*x[j],0)));
+  const coefficients=optimizationSolve(matrix,Array.from({length:count},(_,i)=>xs.reduce((s,x,j)=>s+x[i]*rows[j].oee,0)));
+  if(!coefficients||coefficients.some(c=>!Number.isFinite(c)))return {available:false,reason:'SINGULAR_SURFACE'};
+  const predict=x=>optimizationTerms(x).reduce((sum,v,i)=>sum+v*coefficients[i],0);
+  // Bounded grid plus local coordinate refinement avoids extrapolation or
+  // assuming the fitted quadratic is concave. Every proposal is simulated.
+  let best={levels:Array(plan.factors.length).fill(0),predictedOee:-Infinity};
+  function visit(levels){if(levels.length===plan.factors.length){const y=predict(levels);if(y>best.predictedOee)best={levels,predictedOee:y};return;}for(const v of [-1,-.5,0,.5,1])visit([...levels,v]);}visit([]);
+  for(const step of [.1,.02,.004])for(let pass=0;pass<8;pass++){
+    let improved=false;for(let i=0;i<plan.factors.length;i++)for(const sign of [-1,1]){const x=best.levels.slice();x[i]=Math.max(-1,Math.min(1,x[i]+step*sign));const y=predict(x);if(y>best.predictedOee+1e-10){best={levels:x,predictedOee:y};improved=true;}}if(!improved)break;
+  }
+  const residualRmse=Math.sqrt(rows.reduce((s,r)=>s+(r.oee-predict(r.levels))**2,0)/rows.length);
+  return {available:true,coefficients,residualRmse,observations:rows.length,...best,changes:scenarioContinuousChanges(plan.factors,best.levels,plan.fixed),interpretation:'Local quadratic estimate inside tested bounds. Predicted OEE is not a simulation result or a global optimum.'};
+}
+
+export function scenarioSensitivityPlan(changes,factors,{fraction=.05,limit=6}={}){
+  const trials=[];
+  for(const f of factors.filter(optimizationContinuous)){
+    const c=changes.find(c=>optimizationField(c)===optimizationField(f));if(!c)continue;
+    for(const sign of [-1,1]){
+      const after=Math.max(f.low,Math.min(f.high,c.after+sign*fraction*(f.high-f.low)));
+      if(after===c.after)continue;
+      trials.push({equipmentId:c.equipmentId,path:c.path,after,changes:changes.map(x=>optimizationField(x)===optimizationField(c)?{...x,after}:x)});
+    }
+  }
+  return {policy:'LOCAL_TOLERANCE_SENSITIVITY_V1',fraction,trials:trials.slice(0,limit),interpretation:'Local perturbations of 5% of the tested range, not measured installation tolerances.'};
+}
+
+// Practical ties favor a broader tested operating neighborhood, then fewer
+// purchased interventions. Tolerance is in OEE percentage points, not percent.
+export function selectRobustScenarioCandidate(items,baseline,{toleranceOeePp=.01}={}){
+  const valid=items.filter(row=>Number.isFinite(row.result?.oee)&&Number.isFinite(row.result?.throughput)&&Number.isFinite(row.result?.overflowUnits)&&row.result.overflowUnits<=baseline.overflowUnits+1e-6&&row.result.oee>=baseline.oee-1e-9);
+  const top=valid.slice().sort((a,b)=>b.result.oee-a.result.oee||b.result.throughput-a.result.throughput)[0];
+  if(!top)return null;
+  const tied=valid.filter(r=>top.result.oee-r.result.oee<=toleranceOeePp);
+  const cost=row=>row.changes.some(c=>c.interventionType==='REPLACEMENT')?2:row.changes.some(c=>c.interventionType==='ACCUMULATION')?1:0;
+  tied.sort((a,b)=>{
+    if(Number.isFinite(a.sensitivityWorstOee)&&Number.isFinite(b.sensitivityWorstOee)&&Math.abs(a.sensitivityWorstOee-b.sensitivityWorstOee)>toleranceOeePp)return b.sensitivityWorstOee-a.sensitivityWorstOee;
+    return cost(a)-cost(b)||a.changes.length-b.changes.length||b.result.oee-a.result.oee;
+  });
+  return tied[0];
+}

@@ -1,4 +1,17 @@
 <style>
+/* Shared screen-table presentation. The equipment editor adds its grouped headers and sticky identity cells. */
+@media screen {
+  table {border-spacing:0;font-size:var(--font-secondary);}
+  table :is(td,th) {box-sizing:border-box;padding:var(--space-1) var(--space-2);vertical-align:middle;border-inline-end:var(--border-width) solid var(--line);border-bottom:var(--border-width) solid var(--line);}
+  table thead th {text-align:center;font-weight:var(--weight-semibold);background:color-mix(in srgb,var(--secondary) 38%,var(--surface));color:color-mix(in srgb,var(--secondary) 48%,var(--ink));border-color:var(--secondary);}
+  .app-table-frame {position:relative;border:1px solid var(--line);border-radius:var(--radius-sm,6px);overflow:hidden;}
+  .app-table-frame > table {width:100%;min-width:0;table-layout:fixed;}
+  .app-table-frame :is(th,td){white-space:normal;overflow-wrap:anywhere;}
+  .app-table-frame input[type=number]{min-width:0;max-width:100%;box-sizing:border-box;}
+  .app-table-frame tbody tr:hover > td{background:var(--secondary-soft);}
+  td.app-resize-edge, th.app-resize-edge {cursor:col-resize;}
+}
+
   .field-grid, .equipment-grid { display: grid; gap: var(--size-12); grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .field-grid { margin: var(--size-20) 0; max-width: var(--size-760); }
   #case-editor-form .field-grid { grid-template-columns:1fr; }

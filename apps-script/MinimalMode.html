@@ -637,7 +637,7 @@ window.STMinimalMode=(function(){
     var readiness=sourceReadiness(sim,r);
     var canSearch=!!r&&!review&&readiness?.ready===true&&sim.dynamicConfig?.engineId!=='DES_SIMPY_EXPERIMENTAL';
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
-    if(traceDialog?.open&&(traceOwner!==sim||!r))traceDialog.close();
+    if(traceDialog?.open&&(traceDialog.dataset.owner!==ownerKey()||!r||!isMinimal()))traceDialog.close();
     if(jointOptimization)saved=!!sim?.whatIf?.jointOptimization;
     const tierActive=searching&&searchTiers.length>0,combinedActive=searching&&!tierActive;
     searchButton.hidden=false;
@@ -722,24 +722,37 @@ window.STMinimalMode=(function(){
     const p=sim?.whatIf?.jointOptimization;
     return p&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
   }
-  let traceOwner=null, traceLines=[], traceDialog=null;
+  let traceOwner=null, traceResult=null, traceLines=[], traceDialog=null;
   function appendTraceRow(body,entry,index){
     const row=body.insertRow();
-    for(const field of [index,...entry])row.insertCell().textContent=field==null||field===''?'—':String(field);
+    for(const field of [index,...entry]){
+      const cell=row.insertCell();cell.style.cssText='white-space:normal;overflow-wrap:anywhere;vertical-align:top';
+      cell.textContent=field==null||field===''?'—':String(field);
+    }
   }
   function traceStep(step,action,result,reason){
     const entry=[step,action,result,reason];traceLines.push(entry);
     if(traceDialog?.open)appendTraceRow(traceDialog.querySelector('tbody'),entry,traceLines.length);
   }
   function showSearchTrace(){
-    if(traceOwner!==owner()||!isMinimal()||!traceLines.length)return;
+    if(!isMinimal()||!result())return false;
+    const record=portfolio(owner());
+    let rows=traceOwner===ownerKey()&&traceResult===result()&&traceLines.length?traceLines:record?.trace;
+    if(!rows?.length&&record)rows=[[local('Saved result','Resultado guardado'),describeTraceGroups(owner(),record.groups.filter(g=>g.enabled)), 'OEE '+number(record.oee,3)+'%',local('The step history was not saved for this search.','Esta búsqueda se guardó sin historial de pasos.')]];
+    if(!rows?.length)return false;
     if(!traceDialog){
-      traceDialog=node('dialog');traceDialog.style.cssText='width:min(76rem,94vw);max-height:82vh;overflow:auto';
+      traceDialog=node('dialog');traceDialog.style.cssText='width:min(82rem,94vw);max-width:94vw;max-height:88vh;padding:0;overflow:hidden;box-sizing:border-box';
       traceDialog.setAttribute('aria-labelledby','minimal-search-trace-title');
       const title=node('h2');title.id='minimal-search-trace-title';
       const close=node('button');close.type='button';close.onclick=()=>traceDialog.close();
       const wrapper=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table');table.createTBody();
-      wrapper.append(table);traceDialog.append(title,close,wrapper);document.body.append(traceDialog);
+      const heading=node('header',null,'dialog-heading'),footer=node('footer',null,'dialog-actions'),scroll=node('div');
+      heading.append(title);footer.append(close);
+      scroll.tabIndex=0;scroll.style.cssText='overflow:auto;min-height:0;padding:.75rem;overscroll-behavior:contain';
+      wrapper.style.cssText='position:relative;overflow:visible;min-width:46rem;max-height:none';
+      table.style.cssText='width:100%;table-layout:fixed';
+      wrapper.append(table);scroll.append(wrapper);traceDialog.append(heading,scroll,footer);document.body.append(traceDialog);
+      traceDialog.addEventListener('close',()=>traceDialog.style.removeProperty('display'));
     }
     traceDialog.querySelector('h2').textContent=local('Combined search details','Detalle de la búsqueda combinada');
     traceDialog.querySelector('button').textContent=local('Close','Cerrar');
@@ -751,8 +764,12 @@ window.STMinimalMode=(function(){
       setupDiagnosisColumns(table.parentNode,table,labels,es,traceWidths);table.lang=document.documentElement.lang;
     }
     const body=traceDialog.querySelector('tbody');body.replaceChildren();
-    traceLines.forEach((entry,i)=>appendTraceRow(body,entry,i+1));
-    if(!traceDialog.open)traceDialog.showModal();
+    rows.forEach((entry,i)=>appendTraceRow(body,entry,i+1));
+    traceDialog.dataset.owner=ownerKey();
+    traceDialog.style.display='grid';traceDialog.style.gridTemplateRows='auto minmax(0,1fr) auto';
+    table.tHead.style.cssText='position:sticky;top:0;z-index:2';
+    if(!traceDialog.open){traceDialog.showModal();traceDialog.querySelector('button').focus();}
+    return true;
   }
   function rejectionReason(code){
     const reasons={
@@ -991,13 +1008,13 @@ window.STMinimalMode=(function(){
     if(busy()||state.saving||state.activeCase?.archived||!result()||actions.capturePlantLimits?.()===false)return;
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
-    traceOwner=sim;traceLines=[];if(traceDialog?.open)traceDialog.querySelector('tbody').replaceChildren();
+    const incumbent=portfolio(sim)?.groups.filter(g=>g.enabled);
+    traceOwner=key;traceResult=r;traceLines=[];if(traceDialog?.open)traceDialog.querySelector('tbody').replaceChildren();
     traceStep(local('Starting combined optimization','Inicio de la optimización combinada'));
     searching=true;stopRequested=false;searchStartedAt=performance.now();searchProgress=0;searchMessage='';tierMessage=false;
     try{
       if(sim.whatIf?.jointOptimization)await window.STMotion?.exit(el('minimal-joint-actions'));
       if(cancelled())return;
-      if(!draft&&sim.whatIf?.jointOptimization){delete sim.whatIf.jointOptimization;actions.markReset();}
       sync(state);
       await new Promise(resolve=>setTimeout(resolve,0));
       const plan=STScenarioSearch.originalPlan(sim);
@@ -1080,7 +1097,39 @@ window.STMinimalMode=(function(){
           }
         }
       }
-      rank.sort((a,b)=>b.oee-a.oee||a.groups.length-b.groups.length);
+      if(!draft){
+        if(incumbent?.length){
+          await trial(incumbent);
+          const previous=rank.find(row=>configurationKey(row.groups)===configurationKey(incumbent));
+          if(previous)required.add(previous);
+        }
+        // Keep each reference intact as a finalist while testing package-level additions
+        // and substitutions. Replace conflicting packages atomically.
+        const seeds=[...required], extras=[...new Set([...benchmarks.flat(),...active])];
+        const fieldKey=c=>JSON.stringify([c.equipmentId,c.path]);
+        for(const seed of seeds){
+          let leader=seed;
+          for(let pass=0;pass<2;pass++){
+            const neighbors=new Set();
+            for(const extra of extras){
+              const fields=new Set(extra.changes.map(fieldKey));
+              const groups=leader.groups.filter(g=>!g.changes.some(c=>fields.has(fieldKey(c))));
+              groups.push(extra);
+              const key=configurationKey(groups);
+              if(key===configurationKey(leader.groups))continue;
+              neighbors.add(key);
+              if(!seen.has(key))total++;
+              await trial(groups);
+            }
+            const next=rank.filter(row=>neighbors.has(configurationKey(row.groups))).sort(compare)[0];
+            if(!next)break;
+            required.add(next);
+            if(next.oee<=leader.oee)break;
+            leader=next;
+          }
+        }
+      }
+      rank.sort(compare);
       let best={oee:draft&&active.length?-Infinity:plan.baseline.oee,groups:[]};
       const finalists=rank.slice(0,4);
       const full=!draft&&rank.find(row=>configurationKey(row.groups)===configurationKey(active));
@@ -1106,7 +1155,7 @@ window.STMinimalMode=(function(){
       traceStep(local('Selected','Selección final'),describe(best.groups)||local('Baseline','Base'),'OEE '+number(best.oee,3)+'%');
       const selected=best.groups.slice();
       const groups=draft?draft.map(g=>g.enabled?selected.shift():g):best.groups;
-      sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={signature,input:r.inputSignature,base:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups};pendingPortfolio=null;
+      sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={signature,input:r.inputSignature,base:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups,trace:traceLines.map(row=>row.map(value=>value??null))};pendingPortfolio=null;
       actions.markReset();searchSaving=true;await actions.save();
     }catch(error){if(!cancelled())searchMessage=error.message||tr('Evaluation failed');traceStep(local('End of search','Fin de la búsqueda'),null,local('Interrupted','Interrumpida'),searchMessage||local('Search stopped','Búsqueda detenida'));}
     finally{searching=false;searchSaving=false;stopRequested=false;searchStartedAt=null;sync(state);}
@@ -1204,6 +1253,11 @@ window.STMinimalMode=(function(){
       }catch(error){actions.error(error);}
       finally{searchSaving=false;sync(state);}
     }
+    // A full independent sweep may discover settings unavailable during the
+    // automatic combined search. Reconcile once, leaving single-tier refreshes scoped.
+    if(allTiers&&!discarded&&searchCompleted===tiers.length&&!failures.length&&ownerKey()===key&&
+       sourceSignature(owner())===signature&&isMinimal()&&separateSearchConfigurations(owner(),signature).length)
+      await runPortfolio();
   }
   function openImport(){
     if(importing||!isMinimal()||!state.bootstrap)return;
@@ -1213,8 +1267,8 @@ window.STMinimalMode=(function(){
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
     document.addEventListener('keydown',event=>{
-      if(event.ctrlKey&&event.shiftKey&&event.code==='KeyD'&&isMinimal()&&traceOwner===owner()&&traceLines.length){event.preventDefault();showSearchTrace();}
-    });
+      if(event.ctrlKey&&event.shiftKey&&(event.code==='KeyD'||event.key?.toLowerCase()==='d')&&showSearchTrace())event.preventDefault();
+    },true);
     el('minimal-tier-run').onclick=()=>searching?stopSearch():startSearch(null,true);
     el('minimal-run').onclick=function(){return starting?stopRun():startRun();};el('minimal-search').onclick=function(){return searching?stopSearch():startSearch();};
     el('minimal-duration').onchange=applyDuration;el('minimal-duration-unit').onchange=applyDuration;

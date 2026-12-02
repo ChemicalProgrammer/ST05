@@ -125,3 +125,56 @@ export function selectRobustScenarioCandidate(items,baseline,{toleranceOeePp=.01
   });
   return tied[0];
 }
+
+export const SCENARIO_WORKFLOW_STEPS=Object.freeze([
+  {id:'PARETO',en:'Prioritize losses (Pareto)',es:'Priorizar pérdidas (Pareto)'},
+  {id:'FACTORS',en:'Translate observations into factors',es:'Traducir observaciones a factores'},
+  {id:'SCREENING',en:'Screen candidates and interactions',es:'Cribar candidatos e interacciones'},
+  {id:'EFFECTS',en:'Analyze effects and curvature',es:'Analizar efectos y curvatura'},
+  {id:'RSM',en:'Refine the response surface',es:'Afinar con superficie de respuesta'},
+  {id:'ROBUSTNESS',en:'Evaluate robustness and sensitivity',es:'Evaluar robustez y sensibilidad'},
+  {id:'CONFIRMATION',en:'Confirm and observe again',es:'Confirmar y volver a observar'}
+]);
+export function createScenarioWorkflow(now=0){
+  return {version:1,state:'RUNNING',startedAt:now,currentId:null,batch:null,steps:SCENARIO_WORKFLOW_STEPS.map((step,i)=>({...step,number:i+1,state:'PENDING',elapsedMs:0,detail:''}))};
+}
+export function advanceScenarioWorkflow(workflow,id,now,detail='',state='RUNNING'){
+  const step=workflow.steps.find(s=>s.id===id);if(!step)throw Error('UNKNOWN_SCENARIO_WORKFLOW_STEP');
+  const previous=workflow.steps.find(s=>s.id===workflow.currentId);
+  if(previous&&previous!==step&&previous.state==='RUNNING'){previous.elapsedMs+=Math.max(0,now-previous.activeSince);previous.state='COMPLETED';delete previous.activeSince;}
+  if(step.state!=='RUNNING'&&state==='RUNNING')step.activeSince=now;
+  if(step.state==='RUNNING'&&state!=='RUNNING'){step.elapsedMs+=Math.max(0,now-step.activeSince);delete step.activeSince;}
+  step.state=state;step.detail=detail;workflow.currentId=state==='RUNNING'?id:null;
+  return step;
+}
+export function finishScenarioWorkflow(workflow,state,now){
+  const current=workflow.steps.find(s=>s.id===workflow.currentId);
+  if(current?.state==='RUNNING'){current.elapsedMs+=Math.max(0,now-current.activeSince);current.state=state==='COMPLETED'?'COMPLETED':state;delete current.activeSince;}
+  workflow.steps.filter(s=>s.state==='PENDING').forEach(s=>s.state=state==='COMPLETED'?'SKIPPED':'NOT_RUN');
+  workflow.state=state;workflow.currentId=null;workflow.finishedAt=now;
+  return workflow;
+}
+
+// Keep independent references intact and protect different factor sets from a
+// misleading short-window winner. Only a small pool reaches the longer pilot.
+export function selectCombinedPilotCandidates(rank,required=[],limit=4){
+  const ordered=rank.slice().sort((a,b)=>(b.metrics?.oee??b.oee)-(a.metrics?.oee??a.oee)||a.groups.length-b.groups.length),chosen=[...new Set(required)];
+  const key=row=>new Set(row.groups.flatMap(g=>g.changes.map(c=>c.equipmentId+':'+c.path)));
+  const distance=(a,b)=>{const x=key(a),y=key(b);return 1-[...x].filter(k=>y.has(k)).length/Math.max(1,new Set([...x,...y]).size);};
+  const add=row=>{if(row&&!chosen.includes(row)&&chosen.length<limit)chosen.push(row);};
+  add(ordered[0]);
+  while(chosen.length<limit){
+    const remaining=ordered.filter(r=>!chosen.includes(r));if(!remaining.length)break;
+    const diverse=remaining.find(r=>chosen.every(c=>distance(r,c)>=.5));add(diverse||remaining[0]);
+  }
+  return chosen;
+}
+export function scenarioCandidateRejection(base,candidate,check,original=false){
+  if(!candidate||!Number.isFinite(candidate.oee)||!Number.isFinite(candidate.throughput))return 'MISSING_CANDIDATE_METRICS';
+  if(!Number.isFinite(base?.overflowUnits)||!Number.isFinite(candidate.overflowUnits))return 'MISSING_OVERFLOW_EVIDENCE';
+  if(candidate.overflowUnits>base.overflowUnits+1e-6)return 'OVERFLOW_REGRESSION';
+  if(candidate.oee<base.oee-1e-9)return 'OEE_REGRESSION';
+  if(original&&candidate.oee<=base.oee)return 'NO_ORIGINAL_OEE_GAIN';
+  if(original&&candidate.throughput<base.throughput-1e-9)return 'THROUGHPUT_REGRESSION';
+  return check?.passed===false?check.reason||'IMPROVEMENT_NOT_CONFIRMED':null;
+}

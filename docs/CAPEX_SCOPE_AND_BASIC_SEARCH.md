@@ -2,7 +2,7 @@
 
 ## Política actual — 2 de diciembre de 2026
 
-`MATCHED_CAPEX_V16` / `PARETO_CAPEX_RSM_V3` sustituye el aislamiento estricto de V12–V14. Las secciones históricas posteriores describen la evolución anterior; prevalece esta sección.
+`MATCHED_CAPEX_V16` / `PARETO_CAPEX_RSM_V4` sustituye el aislamiento estricto de V12–V14. Las secciones históricas posteriores describen la evolución anterior; prevalece esta sección.
 
 | Búsqueda | Variables admitidas |
 |---|---|
@@ -116,3 +116,12 @@ Basic actualiza las métricas de una estimación prometedora durante la explorac
 - Hasta 14 hipótesis de Zero sobre Prime, Backup, retardos y velocidad pasan al motor físico (presupuesto de candidatos respetado). Se priorizan indicadores de pulsos largos y arranques repetidos, y se exploran niveles adicionales acotados en los sitios críticos. Los candidatos conservan las restricciones de la geometría instalada y advertencias de overflow. No se altera la lógica física de sensores, las rampas ni la velocidad medida de la simulación original.
 - La confiabilidad todavía puede usar el motor agregado. Hasta cuatro paquetes de confiabilidad seleccionados, incluyendo niveles menos agresivos cuando existan, se evalúan contra la misma base física antes de escoger factores. Si existen controles físicos válidos, todo el DOE mixto usa esa misma resolución, duración y semillas; hasta tres paquetes y ocho puntos factoriales, sin cambios fijos inadvertidos. El ranking no mezcla incrementos de motores distintos y protege hipótesis de control aisladas al seleccionar finalistas. Si no hay hipótesis de control, conserva la búsqueda rápida anterior. Medium/High mantienen exploración agregada y comprobación física.
 - Confirmación independiente PRECISE y verificación en el horizonte/semillas originales se conservan. El límite cooperativo de cinco minutos sigue aplicándose a la búsqueda y confirmación; la verificación original puede durar más. El detalle de resultados incluye el diagnóstico físico y el historial guarda observaciones y motor de cada etapa. La firma V5 invalida como confirmaciones actuales las búsquedas anteriores, sin invalidar la simulación numérica base. La metodología no certifica factibilidad de mantenimiento, parada real, reserva de overflow o inversión.
+
+
+## Resultados sin confirmar y seguimiento de etapas
+
+La búsqueda combinada lleva hasta cuatro conjuntos distintos a un piloto común más largo antes de seleccionar los finalistas de confirmación. Así, Fast no descarta todas las alternativas por el OEE de una única ventana corta. Se conservan las referencias independientes y los límites de candidatos y finalistas existentes.
+
+Cada resultado registra `status`, `bestTested`, las mediciones de los pilotos, cada rechazo de confirmación y la verificación original. Si no existe mejora confirmada, la tabla conserva las variables del mejor candidato evaluado con su ventana, base comparable y motivo de rechazo. El OEE de ese candidato se etiqueta como no confirmado; no se copia al OEE original ni se habilita clonar una optimización no confirmada. Una lista vacía se reserva para la ausencia de candidatos viables.
+
+Ctrl+Shift+D muestra las siete etapas acordadas: Pareto, factores, cribado, efectos/curvatura, RSM, robustez/sensibilidad y confirmación/nueva observación. Cada etapa conserva estado, duración y detalle; la activa se destaca y muestra el lote y las réplicas en curso. RSM se marca omitida con motivo cuando no procede. Al cancelar se distinguen las etapas canceladas de las no ejecutadas. La tabla de eventos conserva la etapa de cada registro y puede reabrirse durante la ejecución o después de guardarla. Las barras externas muestran únicamente avance y tiempo, sin descripciones previas.

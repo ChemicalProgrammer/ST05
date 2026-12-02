@@ -604,3 +604,8 @@ Validación: 4/4 casos focalizados del nuevo test ToolbarAndProgress en arnés J
 
 
 Case gallery cards, the welcome card and result/featured KPI cards share `--card-accent-width` (4 px) from DesignTokens. The welcome card retains its secondary accent color. Switching Case Gallery between grid and list uses `STMotion.reflow` with stable case IDs, a 220 ms bounded slide/fade and reduced-motion support; search, filters, pagination and the stored layout preference remain unchanged. Archived cases are retained in Drive; Active cases, Ready and Draft exclude them, and Archived cases displays them with a reversible Unarchive action. Archive and unarchive do not change the last-edit timestamp.
+
+
+## Seguimiento de la búsqueda combinada
+
+Las barras de optimización de Basic no anteponen títulos ni descripciones al elemento de progreso; conservan el porcentaje y tiempo como salida. El diálogo Ctrl+Shift+D concentra el seguimiento: tabla de siete etapas numeradas, estado, tiempo, detalle y lote activo. La fila actual usa `--accent-soft` y `aria-current="step"`; los textos usan los tamaños y espacios compartidos. Los candidatos evaluados sin confirmación se muestran como propuestas de revisión y mantienen deshabilitada la clonación.

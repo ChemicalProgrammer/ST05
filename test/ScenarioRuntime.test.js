@@ -27,7 +27,7 @@ test('search windows respect shorter sources, material rare failures and schedul
  assert.equal(combinedScenarioSearchPlan({...original,eventsEnabled:false,commands:[{}]},[],'FAST').explorationRun.durationSeconds,300);
 });
 
-async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false}={}){
+async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false}={}){
  const runtime={window:{}};vm.runInNewContext(script('SimulationEngine'),runtime);
  const api=runtime.window.STScenarioSearch,DOE=runtime.window.STScenarioDOE;
  const source=fs.readFileSync('apps-script/MinimalMode.html','utf8'),runSource=source.slice(source.indexOf('  async function runPortfolio('),source.indexOf('  function stopSearch('));
@@ -35,14 +35,14 @@ async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,
  const references=[[groups[0],groups[3]],[groups[1],groups[4]],[groups[2],groups[5],groups[8]]];
  const r={},sim={id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
  const label={textContent:''};
- const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0),oee=50+(regressConfirmation&&run.seed===(23+1000003)?-units:units);return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
+ const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
  const search={...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'})};
  const explorer={evaluate:async(model,_changes,cancelled,_offset,run,onProgress)=>{
   calls.push({groups:model.groups||[],run:{...run}});
-  for(const f of [0,.2,.5,1]){now+=secondsPerBatch*250;onProgress(f,Math.floor(f*run.rounds),run.rounds);snapshots.push({label:label.textContent,f});if(cancelStage&&label.textContent.includes(cancelStage))stopping=true;if(cancelled())throw Error('BATCH_CANCELLED');}
+  for(const f of [0,.2,.5,1]){now+=secondsPerBatch*250;onProgress(f,Math.floor(f*run.rounds),run.rounds);snapshots.push({label:explorer.combinedWorkflow?.workflow.batch?.detail||'',f});if(cancelStage&&explorer.combinedWorkflow?.workflow.batch?.detail?.includes(cancelStage))stopping=true;if(cancelled())throw Error('BATCH_CANCELLED');}
   return metrics(model.groups||[],run);
  }};
- const context={STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer,window:{STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer},STScenarios:{diagnose:()=>({referenceId:'reference',equipment:[]})},state:{saving:false},performance:{now:()=>now},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>!stopping,local:a=>a,tr:a=>a,el:id=>id==='minimal-scenario-resolution'?{value:resolution}:label,progress:(_id,p)=>snapshots.push({progress:p}),sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>groups,separateSearchConfigurations:()=>references,jointModel:(_s,gs)=>({groups:gs}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{saves++;},capturePlantLimits:()=>true}};
+ const context={STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer,window:{STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer},STScenarios:{diagnose:()=>({referenceId:'reference',equipment:[]})},state:{saving:false},performance:{now:()=>now},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>!stopping,local:a=>a,tr:a=>a,el:id=>id==='minimal-scenario-resolution'?{value:resolution}:label,progress:(_id,p)=>snapshots.push({progress:p}),sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>noCandidates?[]:groups,separateSearchConfigurations:()=>noReferences?[]:references,jointModel:(_s,gs)=>({groups:gs}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{saves++;},capturePlantLimits:()=>true}};
  const execute=new Function(...Object.keys(context),`let searching=false,stopRequested=false,searchSaving=false,searchStartedAt=null,searchProgress=0,searchMessage='',tierMessage=false,traceOwner,traceResult,traceLines=[],traceDialog=null,pendingPortfolio;${runSource};return runPortfolio;`)(...Object.values(context));
  await execute();return {sim,calls,snapshots,traces,references,saves};
 }
@@ -65,9 +65,23 @@ test('exploration deadline retains references and continues to confirmation inst
 });
 
 test('failed short-window confirmation never spends full-horizon verification',async()=>{
- const h=await combinedFixture({regressConfirmation:true});assert(h.sim.whatIf.jointOptimization);assert.equal(h.sim.whatIf.jointOptimization.oee,50);assert.equal(h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds).length,0);
+ const h=await combinedFixture({regressConfirmation:true});assert(h.sim.whatIf.jointOptimization);assert.equal(h.sim.whatIf.jointOptimization.oee,50);assert.equal(h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds).length,0);assert(h.sim.whatIf.jointOptimization.bestTested.groups.length);assert(h.sim.whatIf.jointOptimization.bestTested.rejectionReason);
 });
 
 test('cancellation during a finalist pilot prevents later batches and saving a result',async()=>{
  const h=await combinedFixture({cancelStage:'Finalist pilots'});assert.equal(h.saves,0);assert.equal(h.sim.whatIf.jointOptimization,undefined);assert(!h.calls.some(c=>c.run.seed===original.seed+1000003));
+});
+
+
+test('a short-window leader does not eliminate a different factor that wins the longer pilot',async()=>{
+ const h=await combinedFixture({noReferences:true,delayedWinner:true}),out=h.sim.whatIf.jointOptimization;assert(out,JSON.stringify(h.traces));assert.equal(out.oee,55);assert.equal(out.groups[0].changes[0].equipmentId,'site3');assert.equal(out.status,'CONFIRMED_IMPROVEMENT');assert(out.methodology.pilotRanking.length>=2);assert(out.workflow.steps.every(s=>s.state==='COMPLETED'||s.state==='SKIPPED'));
+});
+
+test('a failed original-run verification preserves the tested variables and precise rejection stage',async()=>{
+ const h=await combinedFixture({regressOriginal:true}),out=h.sim.whatIf.jointOptimization;assert(out);assert.equal(out.groups.length,0);assert.equal(out.status,'NO_CONFIRMED_IMPROVEMENT');assert.equal(out.bestTested.stage,'ORIGINAL');assert.equal(out.bestTested.rejectionReason,'OEE_REGRESSION');assert(out.bestTested.groups.length);
+});
+
+
+test('no eligible factors produces an explicit empty outcome and skips simulations and later stages',async()=>{
+ const h=await combinedFixture({noReferences:true,noCandidates:true}),out=h.sim.whatIf.jointOptimization;assert(out);assert.equal(out.status,'NO_FEASIBLE_CANDIDATES');assert.equal(h.calls.length,0);assert.equal(out.bestTested,null);assert(out.workflow.steps.slice(2).every(step=>step.state==='SKIPPED'));
 });

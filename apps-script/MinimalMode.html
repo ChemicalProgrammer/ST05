@@ -849,7 +849,6 @@ window.STMinimalMode=(function(){
     el('minimal-portfolio-recalculate')?.remove();
     el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
-    host.append(node('strong',local('Base OEE','OEE base')+' '+number(p.base)+'% → '+local('Last simulated OEE','Último OEE simulado')+' '+number(p.oee)+'%'));
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
     if(!p.groups.length){host.append(node('p',local('No tested combination improved OEE.','Ninguna combinación probada mejoró el OEE.')));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table'),body=table.createTBody();
@@ -884,7 +883,7 @@ window.STMinimalMode=(function(){
     };
     const foot=table.createTFoot().insertRow(),totalLabel=node('th'),totalValue=node('td');
     totalLabel.scope='row';totalLabel.colSpan=labels.length-1;
-    totalValue.style.textAlign='center';totalValue.setAttribute('aria-live','polite');
+    totalValue.style.textAlign='right';totalValue.setAttribute('aria-live','polite');
     foot.append(totalLabel,totalValue);
     const gainCells=[];
     function updateTotal(){
@@ -907,13 +906,17 @@ window.STMinimalMode=(function(){
           grouped().textContent=tr({ZERO:'Zero CAPEX',MEDIUM:'Medium CAPEX',HIGH:'High CAPEX'}[group.tier]);
         }
         const value=x=>x==null?'—':number(x*scale,5)+' '+unit;
-        [info.equipment,tr(info.parameter),value(c.before??c.effective),p.groups[draft.indexOf(group)].enabled?value(c.after):'—'].forEach(text=>row.insertCell().textContent=text);
+        row.insertCell().textContent=info.equipment;
+        row.insertCell().textContent=tr(info.parameter);
+        for(const amount of [c.before??c.effective,p.groups[draft.indexOf(group)].enabled?c.after:null]){
+          const cell=row.insertCell();cell.style.textAlign='right';cell.textContent=value(amount);
+        }
         for(const k of ['min','max']){
           const input=node('input');input.type='number';input.step='any';input.disabled=locked;input.style.width='100%';
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
           input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};row.insertCell().append(input);
         }
-        if(!index){const cell=grouped();cell.style.textAlign='center';gainCells.push([group,cell]);}
+        if(!index){const cell=grouped();cell.style.textAlign='right';gainCells.push([group,cell]);}
       });
     });
     button.onclick=()=>{if([...table.querySelectorAll('input')].every(input=>input.reportValidity()))runPortfolio(draft);};

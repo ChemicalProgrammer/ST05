@@ -703,6 +703,66 @@
     <?!= include_('MinimalMode'); ?>
     <?!= include_('DesignReference'); ?>
     <?!= include_('BrandConveyorMotion'); ?>
+    <script>
+    // Delegate column resizing so tables rendered later use the same interaction.
+    // Tables with their own keyboard-accessible grips keep handling their own columns.
+    (function(){
+      let drag=null,hover=null;
+      function edge(event){
+        const cell=event.target.closest?.('td,th');
+        if(!cell||event.target.closest('input,select,textarea,button,a,[contenteditable=true]'))return;
+        const table=cell.closest('table');
+        if(table.matches('.equipment-editor-table')||table.querySelector('[role=separator]'))return;
+        const box=cell.getBoundingClientRect(),bounds=table.getBoundingClientRect();
+        const x=Math.abs(event.clientX-box.right)<=5?box.right:Math.abs(event.clientX-box.left)<=5?box.left:null;
+        if(x!==null&&x>bounds.left+5&&x<bounds.right-5)return {cell,table,x,bounds};
+      }
+      function highlight(cell){
+        if(hover===cell)return;
+        hover?.classList.remove('app-resize-edge');hover=cell;hover?.classList.add('app-resize-edge');
+      }
+      document.addEventListener('pointermove',event=>{
+        if(!drag){highlight(edge(event)?.cell);return;}
+        if(drag.id!==event.pointerId)return;
+        const {cols,i,width,left,right}=drag;
+        const delta=Math.max(-left+Math.min(26,left),Math.min(right-Math.min(26,right),event.clientX-drag.x));
+        cols[i].style.width=100*(left+delta)/width+'%';
+        cols[i+1].style.width=100*(right-delta)/width+'%';
+      });
+      document.addEventListener('pointerdown',event=>{
+        if(drag||event.button!==0)return;
+        const hit=edge(event);if(!hit)return;
+        const {table,cell,bounds}=hit;
+        // Read actual grid lines, including rows with merged group headings.
+        const edges=[bounds.left,bounds.right];
+        for(const row of table.rows)for(const item of row.cells){
+          const rect=item.getBoundingClientRect();
+          if(rect.width>0&&rect.right>bounds.left+2&&rect.right<bounds.right-2)edges.push(rect.right);
+        }
+        const lines=edges.sort((a,b)=>a-b).filter((x,i,a)=>!i||x-a[i-1]>2);
+        const i=lines.findIndex(x=>Math.abs(x-hit.x)<3)-1;if(i<0||i+2>=lines.length)return;
+        let cols=[...table.querySelectorAll(':scope > colgroup > col')];
+        if(cols.length!==lines.length-1&&table.querySelector(':scope > colgroup'))return;
+        if(!cols.length){
+          const group=document.createElement('colgroup');cols=lines.slice(1).map(()=>group.appendChild(document.createElement('col')));
+          table.insertBefore(group,table.tHead||table.tBodies[0]||table.tFoot||null);
+        }
+        const width=bounds.width;
+        cols.forEach((col,j)=>col.style.width=100*(lines[j+1]-lines[j])/width+'%');
+        table.style.tableLayout='fixed';
+        if(getComputedStyle(table.parentElement).display!=='contents'){
+          const parentWidth=table.parentElement.clientWidth;
+          table.style.width=parentWidth&&Math.abs(width-parentWidth)<=3?'100%':width+'px';
+        }
+        drag={id:event.pointerId,cell,cols,i,width,x:event.clientX,left:lines[i+1]-lines[i],right:lines[i+2]-lines[i+1]};
+        cell.setPointerCapture(event.pointerId);event.preventDefault();
+      });
+      function end(event){if(drag?.id===event.pointerId){drag=null;highlight(null);}}
+      document.addEventListener('lostpointercapture',end);
+      document.addEventListener('pointercancel',end);
+      document.addEventListener('pointerup',end);
+    })();
+    </script>
     <?!= includeClient_(); ?>
   </body>
 </html>

@@ -245,7 +245,7 @@ window.STMinimalMode=(function(){
   function monitor(){if(timer===null)timer=setInterval(function(){sync(state);if(!busy())stopMonitor();},180);}
   function updateSearchProgress(){
     if(!searching)return;
-    if(jointOptimization){progress('minimal-search-progress',searchProgress);el('minimal-search-tier').textContent=local('Combined CAPEX','CAPEX combinado');return;}
+    if(jointOptimization&&!searchTiers.length){progress('minimal-search-progress',searchProgress);el('minimal-search-tier').textContent=local('Combined CAPEX','CAPEX combinado');return;}
     var current=Number(searchCard?._minimalSearchProgress?.())||0;
     searchProgress=Math.max(searchProgress,Math.min(99.9,(searchCompleted+Math.min(current,99.9)/100)/searchTotal*100));
     progress('minimal-search-progress',searchProgress);
@@ -647,7 +647,15 @@ window.STMinimalMode=(function(){
     if(searching&&!stopRequested)updateSearchProgress();
     var message=searchMessage||(!canSearch&&r?'Optimization is unavailable for this configuration.'+(readiness?.reason?' ('+readiness.reason+(readiness.differencePath?' · '+readiness.differencePath:'')+')':''):'');
     el('minimal-search-message').textContent=tr(message);show('minimal-search-message',!!message&&!searching&&!runStopRequested);
-    if(jointOptimization)renderPortfolio(sim,canSearch?r:null);else renderScenarios(sim,r);
+    if(jointOptimization)renderPortfolio(sim,canSearch?r:null);
+    show('minimal-tier-optimization',!!r&&!running);
+    el('minimal-tier-title').textContent=local('Optimization by CAPEX level','Optimización por nivel CAPEX');
+    const tierRun=el('minimal-tier-run'),tierActive=searching&&searchTiers.length>0;
+    tierRun.disabled=tierActive?stopRequested:!canSearch||lock||running||state.saving||!!state.activeCase?.archived;
+    actionLabel(tierRun,tierActive?tr('Stop'):local('Search all three levels','Buscar los tres niveles'),tierActive?'stop':'search');
+    const tierGrid=el('minimal-scenario-cards');
+    tierGrid.inert=!!state.activeCase?.archived||state.saving||searchSaving||(searching&&!tierActive);
+    renderScenarios(sim,r);
     syncGuidance(sim,r,running,canSearch,saved);
     if(lock)monitor();actions.activity?.();
   }
@@ -1036,13 +1044,14 @@ window.STMinimalMode=(function(){
   }
   function stopSearch(){
     if(!searching||stopRequested)return;
-    if(jointOptimization){stopRequested=true;sync(state);return;}
+    if(jointOptimization&&!searchTiers.length){stopRequested=true;sync(state);return;}
     stopRequested=true;searchCard?._cancelMinimalSearch?.({discard:true});
     discardScenarioResults(owner(),searchTiers);searchProgress=0;searchCompleted=0;searchMessage='';
     progress('minimal-search-progress',0);clearScenarios();show('minimal-search-progress',false);sync(state);
   }
-  async function startSearch(onlyCard){
-    if(jointOptimization)return runPortfolio();
+  async function startSearch(onlyCard,allTiers=false){
+    if(jointOptimization&&!onlyCard&&!allTiers)return runPortfolio();
+    if(state.activeCase?.archived)return;
     if(busy()||state.saving||!result()||!owner())return;
     if(actions.capturePlantLimits?.()===false)return;
     var sim=owner(),r=result(),key=ownerKey(),signature=sourceSignature(sim),readiness=window.STScenarios?.readiness?.(sim);
@@ -1063,7 +1072,7 @@ window.STMinimalMode=(function(){
       searchMessage=document.documentElement.lang==='es'?'Actualiza la aplicación y recarga las tarjetas CAPEX.':'Update the application and reload the CAPEX cards.';sync(state);return;
     }
     searchTiers=work.map(card=>cardTier(card,sim.id));
-    searching=true;searchStartedAt=performance.now();stopRequested=false;searchProgress=0;searchCompleted=0;searchTotal=work.length;searchMessage='';expandForAction('minimal-optimization');sync(state);
+    searching=true;searchStartedAt=performance.now();stopRequested=false;searchProgress=0;searchCompleted=0;searchTotal=work.length;searchMessage='';expandForAction('minimal-tier-optimization');sync(state);
     var failures=[],evaluated=false;
     try{
       // Give the browser a paint before resetting cards or preparing simulation batches.
@@ -1137,6 +1146,7 @@ window.STMinimalMode=(function(){
     document.addEventListener('keydown',event=>{
       if(event.ctrlKey&&event.shiftKey&&event.code==='KeyD'&&isMinimal()&&traceOwner===owner()&&traceLines.length){event.preventDefault();showSearchTrace();}
     });
+    el('minimal-tier-run').onclick=()=>searching?stopSearch():startSearch(null,true);
     el('minimal-run').onclick=function(){return starting?stopRun():startRun();};el('minimal-search').onclick=function(){return searching?stopSearch():startSearch();};
     el('minimal-duration').onchange=applyDuration;el('minimal-duration-unit').onchange=applyDuration;
     el('minimal-rounds').onchange=applyRounds;

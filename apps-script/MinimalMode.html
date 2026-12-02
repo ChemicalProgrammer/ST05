@@ -188,7 +188,7 @@ window.STMinimalMode=(function(){
       if(help){element.title=tr(help);element.setAttribute('aria-description',element.title);element.tabIndex=0;}
       element.append(node('span',tr(label)),metricValue(value,tr(unit.trim()),digits));host.append(element);
     }
-    card(primary,'Theoretical equipment OEE',theory,'%',2,'Theoretical efficiency = 100 × product of MTBF / (MTBF + MTTR).');
+    card(primary,local('Theoretical equipment OEE (without conveyors)','OEE teórico de los equipos (sin transportadores)'),theory,'%',2,'Theoretical efficiency = 100 × product of MTBF / (MTBF + MTTR).');
     card(primary,'Simulated OEE (including conveyors)',v.oee,'%',2,'Simulated OEE = 100 × actual line output / ideal output at the reference rate for the same simulated period (maximum 100%).');
     card(primary,'Line Average Speed',v.throughput,v.unit.rate,2);
     card(primary,'Production',v.output,v.unit.count==='bottles'?'units':v.unit.count,roundView==='average'?2:0);
@@ -627,8 +627,6 @@ window.STMinimalMode=(function(){
     var readiness=sourceReadiness(sim,r);
     var canSearch=!!r&&!review&&readiness?.ready===true&&sim.dynamicConfig?.engineId!=='DES_SIMPY_EXPERIMENTAL';
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
-    const details=el('minimal-search-details');
-    if(details){details.hidden=traceOwner!==sim||!traceLines.length||!r;details.textContent=local('Search details','Detalle de búsqueda');details.title='Ctrl + Shift + D';}
     if(traceDialog?.open&&(traceOwner!==sim||!r))traceDialog.close();
     if(jointOptimization)saved=!!sim?.whatIf?.jointOptimization;
     searchButton.hidden=false;
@@ -851,9 +849,9 @@ window.STMinimalMode=(function(){
     el('minimal-portfolio-recalculate')?.remove();
     el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
-    host.append(node('strong',local('Base OEE','OEE base')+' '+number(p.base)+'% → '+local('Scenario OEE','OEE del escenario')+' '+number(p.oee)+'%'));
+    host.append(node('strong',local('Base OEE','OEE base')+' '+number(p.base)+'% → '+local('Last simulated OEE','Último OEE simulado')+' '+number(p.oee)+'%'));
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
-    if(!p.groups.length){host.append(node('p',local('No tested combination improved OEE.','Ninguna combinación probada mejoró el OEE.')));return;}
+    if(!p.groups.length){host.append(node('p',local('No tested combination improved OEE.','Ninguna combinación probada mejoró el OEE.')));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table'),body=table.createTBody();
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Variable','Variable'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
@@ -884,14 +882,28 @@ window.STMinimalMode=(function(){
       }catch(error){actions.error(error);}
       finally{cloningPortfolio=false;updateClone();}
     };
-    const dirty=()=>{updateClone();pendingPortfolio={record:p,groups:draft};button.title=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
+    const foot=table.createTFoot().insertRow(),totalLabel=node('th'),totalValue=node('td');
+    totalLabel.scope='row';totalLabel.colSpan=labels.length-1;
+    totalValue.style.textAlign='center';totalValue.setAttribute('aria-live','polite');
+    foot.append(totalLabel,totalValue);
+    const gainCells=[];
+    function updateTotal(){
+      const selected=draft.filter(g=>g.enabled);
+      const estimated=selected.length>0&&draft.some((g,i)=>g.enabled!==p.groups[i].enabled||
+        g.enabled&&g.changes.some((c,j)=>c.min!==p.groups[i].changes[j].min||c.max!==p.groups[i].changes[j].max));
+      const total=!selected.length?p.base:!estimated?p.oee:selected.every(g=>Number.isFinite(g.gain))?p.base+selected.reduce((sum,g)=>sum+g.gain,0):null;
+      totalLabel.textContent=estimated?local('Total · estimated OEE','Total · OEE estimado'):local('Total · simulated OEE','Total · OEE simulado');
+      totalValue.textContent=Number.isFinite(total)?number(total,2)+'%':'—';
+      for(const [group,cell] of gainCells)cell.textContent=group.enabled&&Number.isFinite(group.gain)?(group.gain>0?'+':'')+number(group.gain,3):'—';
+    }
+    const dirty=()=>{updateTotal();updateClone();pendingPortfolio={record:p,groups:draft};button.title=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
     draft.forEach(group=>{
       group.changes.forEach((c,index)=>{
         const row=body.insertRow(),info=STWhatIf.changeInfo(c,sim.equipment),[scale,unit]=scaledChange(c);
         function grouped(){const cell=row.insertCell();cell.rowSpan=group.changes.length;return cell;}
         if(!index){
           const check=node('input');check.type='checkbox';check.checked=group.enabled;check.disabled=locked;
-          check.setAttribute('aria-label',labels[0]+' · '+info.equipment);check.onchange=()=>{group.enabled=check.checked;dirty();};grouped().append(check);
+          check.setAttribute('aria-label',labels[0]+' · '+info.equipment);check.onchange=()=>{group.enabled=check.checked;dirty();};const includeCell=grouped();includeCell.style.textAlign='center';check.style.margin='0';includeCell.append(check);
           grouped().textContent=tr({ZERO:'Zero CAPEX',MEDIUM:'Medium CAPEX',HIGH:'High CAPEX'}[group.tier]);
         }
         const value=x=>x==null?'—':number(x*scale,5)+' '+unit;
@@ -901,11 +913,12 @@ window.STMinimalMode=(function(){
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
           input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};row.insertCell().append(input);
         }
-        if(!index)grouped().textContent=group.enabled?number(group.gain,3):'—';
+        if(!index){const cell=grouped();cell.style.textAlign='center';gainCells.push([group,cell]);}
       });
     });
     button.onclick=()=>{if([...table.querySelectorAll('input')].every(input=>input.reportValidity()))runPortfolio(draft);};
-    el('minimal-search').after(button,clone);
+    updateTotal();
+    if(p.groups.length)el('minimal-search').after(button,clone);
     wrap.append(table);host.append(wrap);
   }
   async function runPortfolio(draft){
@@ -1112,8 +1125,6 @@ window.STMinimalMode=(function(){
     document.addEventListener('keydown',event=>{
       if(event.ctrlKey&&event.shiftKey&&event.code==='KeyD'&&isMinimal()&&traceOwner===owner()&&traceLines.length){event.preventDefault();showSearchTrace();}
     });
-    const traceButton=node('button');traceButton.type='button';traceButton.id='minimal-search-details';traceButton.className='secondary';traceButton.onclick=showSearchTrace;
-    el('minimal-search').before(traceButton);
     el('minimal-run').onclick=function(){return starting?stopRun():startRun();};el('minimal-search').onclick=function(){return searching?stopSearch():startSearch();};
     el('minimal-duration').onchange=applyDuration;el('minimal-duration-unit').onchange=applyDuration;
     el('minimal-rounds').onchange=applyRounds;

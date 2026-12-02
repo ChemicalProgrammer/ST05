@@ -35,6 +35,8 @@ Prefiere `gap` en grillas y contenedores flexibles. Usa márgenes lógicos para 
 
 ## Componente reutilizable: Subsección (Subsection)
 
+Los indicadores «Step complete» y «Step pending» comparten un lienzo SVG de 24 unidades, tamaño de 1.6em y grosor de 1.8 para contorno y símbolo. El completado usa círculo con check verde y relleno verde claro; el pendiente conserva su triángulo amarillo. El contorno se dibuja en el SVG para escalar junto con el símbolo, sin un borde CSS adicional.
+
 **Nombre oficial: «Subsección».** En solicitudes y revisiones de interfaz, «Subsección» se refiere al bloque reutilizable, habitualmente plegable, compuesto por el recuadro, encabezado, control de expandir/colapsar, barra de herramientas y contenido. **No** significa una pestaña ni una sección principal de navegación.
 
 | Parte | Selector / componente | Función |

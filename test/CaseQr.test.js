@@ -34,7 +34,7 @@ test('QR categories preserve full results separately, summarize Everything, and 
   const {dom,w,api}=setup();try{
     const record=sample(),before=JSON.stringify(record);w.STScenarioExplorer={evaluations:sim=>sim.whatIf.evaluations};
     const options=api.payloads(record),get=id=>plain(options.find(o=>o.id===id).data.data);
-    assert.equal(options.length,8);assert.equal(JSON.stringify(record),before);
+    assert.equal(options.length,9);assert.equal(JSON.stringify(record),before);
     const config=get('configuration');assert.equal(config.simulations.length,2);assert(config.metadata.formatCatalog);assert.equal(config.metadata.realData,undefined);
     for(const sim of config.simulations){assert.equal(sim.results,undefined);assert.equal(sim.whatIf.evaluations,undefined);assert.equal(sim.observations,undefined);}
     assert.equal(get('results').summary.outputCount,100);assert(get('results').replay);
@@ -49,12 +49,13 @@ test('real QR images recover Unicode JSON and multipart compressed JSON without 
   const {dom,w,api}=setup();try{
     const small={name:'Josué',text:'Configuración 🧪 日本語'};
     const a=await api.encode(small);assert.equal(a.frames.length,1);assert.deepEqual(plain(await api.decode([scan(w,a.frames[0])])),small);
-    const large={data:randomBytes(9000).toString('base64'),repeat:'conveyor '.repeat(3000)};
+    const large={data:randomBytes(4200).toString('base64'),repeat:'conveyor '.repeat(3000)};
     const b=await api.encode(large);assert.equal(b.encoding,'gzip-base64');assert(b.frames.length>1);
     const frames=b.frames.map(frame=>{assert(Buffer.byteLength(frame)<=2100);return scan(w,frame);});
     assert.deepEqual(plain(await api.decode([...frames].reverse().concat(frames[0]))),large);
     await assert.rejects(api.decode(frames.slice(1)),/Faltan/);
-    const other=await api.encode({data:randomBytes(6000).toString('hex')});
+    await assert.rejects(api.encode({data:randomBytes(12000).toString('base64')}),/límite 5/);
+    const other=await api.encode({data:randomBytes(3500).toString('hex')});
     await assert.rejects(api.decode([frames[0],other.frames[0]]),/distintas/);
     const packet=JSON.parse(frames[0].slice(6));packet.data=(packet.data[0]==='A'?'B':'A')+packet.data.slice(1);
     await assert.rejects(api.decode(['LLQR1:'+JSON.stringify(packet),...frames.slice(1)]),/integridad/);
@@ -70,13 +71,13 @@ test('fallback without compression preserves data and all frames remain valid QR
 
 test('dialog opens only with the full shortcut, supports sections, navigation, closure, and reset after blur',async()=>{
   const {dom,w,api}=setup();try{
-    let requests=0;const record=sample();record.simulations[1].results.replay.samples=[{data:randomBytes(5000).toString('hex')}];
+    let requests=0;const record=sample();record.simulations[1].results.replay.samples=[{data:randomBytes(3500).toString('hex')}];
     api.connect(async()=>{requests++;return record;});
     const key=(code,extra={})=>w.document.dispatchEvent(new w.KeyboardEvent('keydown',{code,ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true,...extra}));
     key('KeyR');key('KeyQ',{ctrlKey:false});key('KeyR');assert.equal(requests,0);
     key('KeyQ');w.dispatchEvent(new w.Event('blur'));key('KeyR');assert.equal(requests,0);
     key('KeyQ');key('KeyR');await new Promise(r=>setTimeout(r,40));
-    const d=w.document.getElementById('case-qr-dialog');assert(d.open);assert.equal(requests,1);assert(d.querySelector('svg'));assert.equal(d.querySelectorAll('option').length,8);
+    const d=w.document.getElementById('case-qr-dialog');assert(d.open);assert.equal(requests,1);assert(d.querySelector('svg'));assert.equal(d.querySelectorAll('option').length,9);
     const select=d.querySelector('select');select.value='results';select.dispatchEvent(new w.Event('change'));
     for(let i=0;i<200&&!d.querySelector('svg');i++)await new Promise(r=>setTimeout(r,10));assert(d.querySelector('svg'));
     const previous=d.querySelector('[aria-label="QR anterior"]'),next=d.querySelector('[aria-label="QR siguiente"]');assert(previous.disabled);assert(!next.disabled);

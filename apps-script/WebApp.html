@@ -724,6 +724,7 @@
       document.addEventListener('pointermove',event=>{
         if(!drag){highlight(edge(event)?.cell);return;}
         if(drag.id!==event.pointerId)return;
+        if(!(event.buttons&1)){end(event);return;}
         const {cols,i,width,left,right}=drag;
         const delta=Math.max(-left+Math.min(26,left),Math.min(right-Math.min(26,right),event.clientX-drag.x));
         cols[i].style.width=100*(left+delta)/width+'%';
@@ -755,9 +756,15 @@
           table.style.width=parentWidth&&Math.abs(width-parentWidth)<=3?'100%':width+'px';
         }
         drag={id:event.pointerId,cell,cols,i,width,x:event.clientX,left:lines[i+1]-lines[i],right:lines[i+2]-lines[i+1]};
-        cell.setPointerCapture(event.pointerId);event.preventDefault();
+        try{cell.setPointerCapture(event.pointerId);}catch(_){end(event);return;}
+        event.preventDefault();
       });
-      function end(event){if(drag?.id===event.pointerId){drag=null;highlight(null);}}
+      function end(event){
+        if(!drag||(event.type!=='blur'&&drag.id!==event.pointerId))return;
+        const {cell,id}=drag;drag=null;highlight(null);
+        if(cell.hasPointerCapture?.(id))cell.releasePointerCapture(id);
+      }
+      window.addEventListener('blur',end);
       document.addEventListener('lostpointercapture',end);
       document.addEventListener('pointercancel',end);
       document.addEventListener('pointerup',end);

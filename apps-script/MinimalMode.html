@@ -269,7 +269,9 @@ window.STMinimalMode=(function(){
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
   const diagnosisWidths=[16,20,12,24,28];
+  const optimizationWidths=[7,10,14,19,10,10,9,9,12],traceWidths=[5,15,33,18,29];
   function setupDiagnosisColumns(wrapper,table,titles,es,widths=diagnosisWidths){
+    const minimum=widths===optimizationWidths||widths===traceWidths?4:10;
     const head=table.createTHead();
     const labels=head.insertRow();
     labels.className='equipment-table-groups';
@@ -283,8 +285,8 @@ window.STMinimalMode=(function(){
       handles.forEach((handle,i)=>{
         boundary+=widths[i];
         handle.style.left=boundary+'%';
-        handle.setAttribute('aria-valuemin','10');
-        handle.setAttribute('aria-valuemax',String(Math.round(widths[i]+widths[i+1]-10)));
+        handle.setAttribute('aria-valuemin',String(Math.ceil(minimum)));
+        handle.setAttribute('aria-valuemax',String(Math.round(widths[i]+widths[i+1]-minimum)));
         handle.setAttribute('aria-valuenow',String(Math.round(widths[i])));
       });
     }
@@ -299,7 +301,7 @@ window.STMinimalMode=(function(){
       handle.setAttribute('aria-label',(es?'Ajustar ancho de ':'Resize ')+title);
       wrapper.append(handle);handles.push(handle);
       function move(left,total){
-        widths[i]=Math.max(10,Math.min(total-10,left));
+        widths[i]=Math.max(minimum,Math.min(total-minimum,left));
         widths[i+1]=total-widths[i];
         apply();
       }
@@ -717,16 +719,18 @@ window.STMinimalMode=(function(){
       traceDialog.setAttribute('aria-labelledby','minimal-search-trace-title');
       const title=node('h2');title.id='minimal-search-trace-title';
       const close=node('button');close.type='button';close.onclick=()=>traceDialog.close();
-      const table=node('table',null,'scenario-parameter-table');table.style.cssText='width:100%;white-space:normal;overflow-wrap:anywhere';
-      table.createTHead().insertRow();table.createTBody();
-      traceDialog.append(title,close,table);document.body.append(traceDialog);
+      const wrapper=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table');table.createTBody();
+      wrapper.append(table);traceDialog.append(title,close,wrapper);document.body.append(traceDialog);
     }
     traceDialog.querySelector('h2').textContent=local('Combined search details','Detalle de la búsqueda combinada');
     traceDialog.querySelector('button').textContent=local('Close','Cerrar');
-    const header=traceDialog.querySelector('thead tr');
-    header.replaceChildren(...['#',local('Step','Paso'),local('Equipment and adjustments','Equipos y ajustes'),local('Result','Resultado'),local('Reason or criterion','Motivo o criterio')].map(label=>{
-      const cell=node('th',label);cell.scope='col';return cell;
-    }));
+    const es=document.documentElement.lang==='es',table=traceDialog.querySelector('table');
+    const labels=['#',local('Step','Paso'),local('Equipment and adjustments','Equipos y ajustes'),local('Result','Resultado'),local('Reason or criterion','Motivo o criterio')];
+    if(!table.tHead||table.lang!==document.documentElement.lang){
+      table.tHead?.remove();table.querySelector('colgroup')?.remove();
+      table.parentNode.querySelectorAll('.diagnosis-resizer').forEach(handle=>handle.remove());
+      setupDiagnosisColumns(table.parentNode,table,labels,es,traceWidths);table.lang=document.documentElement.lang;
+    }
     const body=traceDialog.querySelector('tbody');body.replaceChildren();
     traceLines.forEach((entry,i)=>appendTraceRow(body,entry,i+1));
     if(!traceDialog.open)traceDialog.showModal();
@@ -848,9 +852,9 @@ window.STMinimalMode=(function(){
     host.append(node('strong',local('Base OEE','OEE base')+' '+number(p.base)+'% → '+local('Scenario OEE','OEE del escenario')+' '+number(p.oee)+'%'));
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
     if(!p.groups.length){host.append(node('p',local('No tested combination improved OEE.','Ninguna combinación probada mejoró el OEE.')));return;}
-    const wrap=node('div',null,'scenario-table-wrap'),table=node('table',null,'scenario-parameter-table'),head=table.createTHead().insertRow(),body=table.createTBody();
+    const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table'),body=table.createTBody();
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Variable','Variable'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
-    labels.forEach(label=>head.append(node('th',label)));
+    setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(p.groups));
     const button=node('button',local('Recalculate OEE','Recalcular OEE')),status=node('p');button.type='button';button.disabled=locked;
     const clone=node('button',local('Clone with selected adjustments','Clonar con los ajustes seleccionados'));
@@ -890,7 +894,7 @@ window.STMinimalMode=(function(){
         const value=x=>x==null?'—':number(x*scale,5)+' '+unit;
         [info.equipment,tr(info.parameter),value(c.before??c.effective),p.groups[draft.indexOf(group)].enabled?value(c.after):'—'].forEach(text=>row.insertCell().textContent=text);
         for(const k of ['min','max']){
-          const input=node('input');input.type='number';input.step='any';input.disabled=locked;input.style.width='7em';
+          const input=node('input');input.type='number';input.step='any';input.disabled=locked;input.style.width='100%';
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
           input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};row.insertCell().append(input);
         }

@@ -1,5 +1,9 @@
 # Recursos de la aplicación
 
+El diálogo QR se abre únicamente manteniendo Ctrl + Shift y pulsando Q y después R (en menos de dos segundos, sin soltar los modificadores), con un caso abierto. `CaseQr.html` separa configuración del caso, resultados completos, observaciones y escenarios compatibles de la simulación activa (combinado, Zero, Medium y High CAPEX); «Todo» incluye la configuración y evidencia activa con resultados resumidos, sin replay ni filas por ronda. No modifica el caso ni consulta servicios externos de QR.
+
+Los JSON pequeños se codifican directamente; los grandes usan gzip si el navegador lo permite, Base64 y partes `LLQR1:` numeradas con SHA-256. Para recuperar un contenido comprimido, pega el texto escaneado de cada QR, una parte por línea, en «Recuperar JSON» dentro del diálogo. No se importan cambios al caso automáticamente. Cada QR usa corrección M y un margen blanco de cuatro módulos; se puede descargar como SVG. `QrEncoder.html` contiene qrcode-generator 1.4.4 de Kazuhiko Arase (MIT), con su aviso de licencia, para generar los QR localmente. Al actualizar Apps Script, añade ambos archivos y actualiza `WebApp.html` y `ClientCases.html`.
+
 `TextResources.gs` reúne etiquetas, mensajes y ayudas de interfaz con claves descriptivas. Cambia los valores conservando las claves y los espacios de los fragmentos de mensajes. `DesignTokens.html` define los recursos visuales.
 
 Los módulos usan `__ST_TEXT__('clave')` para cadenas JavaScript, `__ST_HTML_TEXT__('clave')` para texto en HTML dinámico y `<?= __ST_TEXT__('clave') ?>` en las vistas. Los textos se resuelven durante la generación o al cargar los módulos en Apps Script, sin solicitudes adicionales del navegador. Después de editar recursos, regenera los archivos con `npm run build:apps-script`.

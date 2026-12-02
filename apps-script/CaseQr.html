@@ -1,0 +1,144 @@
+<style>
+#case-qr-dialog{width:min(760px,94vw);max-height:90vh}
+#case-qr-dialog .dialog-body{display:grid;gap:16px;overflow:auto}
+#case-qr-preview{display:grid;justify-items:center;gap:12px}
+#case-qr-preview svg{width:min(100%,420px);height:auto;background:white}
+#case-qr-page{font-variant-numeric:tabular-nums}
+#case-qr-restore{width:100%;min-height:100px}
+</style>
+<script>
+window.STCaseQr=(function(){
+  'use strict';
+  const MAX_BYTES=32*1024*1024,FRAME_BYTES=2100,CHUNK=1750;
+  const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
+  const tr=(en,es)=>document.documentElement.lang==='es'?es:en;
+  const pick=(value,keys)=>Object.fromEntries(keys.filter(key=>value?.[key]!==undefined).map(key=>[key,clone(value[key])]));
+  function summary(result){
+    if(!result)return null;
+    const out=pick(result,['engineId','engineVersion','inputSignature','seed','durationSeconds','completedAt','unitOfFlow','summary','equipmentMetrics','accumulationZoneMetrics','replicationStatus','detailCoverage','plantCalendar','shifts','products']);
+    out.detailCoverage={...out.detailCoverage,exportDetail:'SUMMARY',replayIncluded:false};
+    if(result.batch)out.batch=pick(result.batch,['rounds','baseSeed','durationSeconds','statistics','equipmentStatistics','representativeRound']);
+    return out;
+  }
+  function configuration(record){
+    const out=clone(record);
+    function clean(value){
+      if(!value||typeof value!=='object')return;
+      if(value.whatIf)value.whatIf=pick(value.whatIf,['searchDepth','reliabilitySettings']);
+      ['results','run','observations','simulation2d','geminiHistory','geminiMessages','geminiConversation','geminiChatHistory','realData','realComparisons','simulationComparisons','exportReports','expectedRevision'].forEach(key=>delete value[key]);
+    }
+    clean(out);clean(out.metadata);(out.simulations||[]).forEach(clean);
+    return out;
+  }
+  function payloads(record){
+    const sim=(record.simulations||[]).find(s=>s.id===record.activeSimulationId)||record.simulations?.[0];
+    if(!sim)throw Error(tr('Open a case with a simulation first.','Abre primero un caso con una simulación.'));
+    // Use the same compatibility filter as the normal scenario export.
+    const evaluations=window.STScenarioExplorer?.evaluations(sim)||[];
+    const scenarios=scope=>evaluations.filter(entry=>(entry.searchScope||entry.tier)===scope);
+    const base={schema:'linelab-qr-v1',case:{id:record.id,name:record.name},simulation:{id:sim.id,name:sim.name},generatedAt:new Date().toISOString()};
+    const wrap=(kind,data)=>({...base,kind,data});
+    const config=configuration(record),results=summary(sim.results),observations=sim.observations||null;
+    const all={configuration:config,results,observations,scenarios:{combined:scenarios('ALL'),zero:scenarios('ZERO'),medium:scenarios('MEDIUM'),high:scenarios('HIGH')}};
+    return [
+      {id:'configuration',label:tr('Case configuration','Configuración del caso'),data:wrap('configuration',config)},
+      {id:'results',label:tr('Simulation results (complete)','Resultados de simulación (completos)'),data:sim.results?wrap('results',clone(sim.results)):null},
+      {id:'observations',label:tr('Observations','Observaciones'),data:observations?wrap('observations',observations):null},
+      ...[['ALL',tr('Combined CAPEX','CAPEX combinado')],['ZERO','Zero CAPEX'],['MEDIUM',tr('Medium CAPEX','CAPEX medio')],['HIGH',tr('High CAPEX','CAPEX alto')]].map(([scope,label])=>({id:scope,label,data:scenarios(scope).length?wrap('scenarios-'+scope.toLowerCase(),scenarios(scope)):null})),
+      {id:'all',label:tr('Everything (summarized results)','Todo (resultados resumidos)'),data:wrap('all',all)}
+    ];
+  }
+  function b64(bytes){let text='';for(let i=0;i<bytes.length;i+=8192)text+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(text);}
+  function unb64(text){return Uint8Array.from(atob(text),c=>c.charCodeAt(0));}
+  async function hash(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');}
+  async function transform(bytes,type){
+    const stream=new Blob([bytes]).stream().pipeThrough(type==='encode'?new CompressionStream('gzip'):new DecompressionStream('gzip'));
+    const reader=stream.getReader(),parts=[];let size=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>MAX_BYTES)throw Error('QR data exceeds 32 MB.');parts.push(value);}}finally{await reader.cancel();}
+    const out=new Uint8Array(size);let offset=0;parts.forEach(part=>{out.set(part,offset);offset+=part.length;});return out;
+  }
+  async function encode(data){
+    const json=JSON.stringify(data),raw=new TextEncoder().encode(json);
+    if(raw.length>MAX_BYTES)throw Error(tr('Content exceeds 32 MB.','El contenido supera 32 MB.'));
+    if(raw.length<=FRAME_BYTES)return {frames:[json],bytes:raw.length,encoding:'JSON'};
+    let bytes=raw,encoding='json-base64';
+    if(typeof CompressionStream!=='undefined'){const packed=await transform(raw,'encode');if(packed.length<raw.length){bytes=packed;encoding='gzip-base64';}}
+    const text=b64(bytes),id=await hash(bytes),total=Math.ceil(text.length/CHUNK),frames=[];
+    for(let index=0;index<total;index++)frames.push('LLQR1:'+JSON.stringify({id,part:index+1,total,encoding,data:text.slice(index*CHUNK,(index+1)*CHUNK)}));
+    return {frames,bytes:raw.length,encoding};
+  }
+  async function decode(frames){
+    if(!frames.length)throw Error(tr('Paste the scanned content.','Pega el contenido escaneado.'));
+    if(frames.length===1&&!frames[0].startsWith('LLQR1:'))return JSON.parse(frames[0]);
+    const packets=new Map();let first;
+    frames.forEach(frame=>{
+      if(!frame.startsWith('LLQR1:'))throw Error('Invalid QR format.');
+      const p=JSON.parse(frame.slice(6));
+      if(!/^[a-f0-9]{64}$/.test(p.id)||!Number.isInteger(p.total)||p.total<1||p.total>30000||!Number.isInteger(p.part)||p.part<1||p.part>p.total||typeof p.data!=='string'||p.data.length>CHUNK||!['gzip-base64','json-base64'].includes(p.encoding))throw Error('Invalid QR part.');
+      if(first&&(first.id!==p.id||first.total!==p.total||first.encoding!==p.encoding))throw Error(tr('QR codes belong to different exports.','Los QR pertenecen a exportaciones distintas.'));
+      if(packets.has(p.part)&&packets.get(p.part)!==p.data)throw Error('Conflicting QR part.');
+      first=p;packets.set(p.part,p.data);
+    });
+    if(packets.size!==first.total)throw Error(tr('Missing QR parts: ','Faltan partes QR: ')+(first.total-packets.size));
+    let bytes=unb64(Array.from({length:first.total},(_,i)=>packets.get(i+1)).join(''));
+    if(bytes.length>MAX_BYTES||await hash(bytes)!==first.id)throw Error(tr('QR integrity check failed.','Falló la verificación de integridad del QR.'));
+    if(first.encoding==='gzip-base64'){
+      if(typeof DecompressionStream==='undefined')throw Error(tr('This browser cannot decompress QR data.','Este navegador no puede descomprimir los datos QR.'));
+      bytes=await transform(bytes,'decode');
+    }
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  }
+  function svg(text){const qr=qrcode(0,'M');qr.addData(text,'Byte');qr.make();return qr.createSvgTag({cellSize:4,margin:16,scalable:true});}
+  function download(value,name,type){const url=URL.createObjectURL(new Blob([value],{type})),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  let provider,dialog,revision=0,opening=false;
+  function connect(fn){provider=fn;}
+  async function open(){
+    if(!provider||dialog?.open||opening)return;
+    opening=true;
+    try{
+      const record=await provider();if(!record)return;
+      const choices=payloads(record);dialog?.remove();
+      dialog=document.createElement('dialog');dialog.id='case-qr-dialog';dialog.setAttribute('aria-labelledby','case-qr-title');
+      const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
+      const heading=node('header',null,'dialog-heading'),title=node('h2','LineLab · QR');title.id='case-qr-title';heading.append(title);
+      const close=node('button',tr('Close','Cerrar'),'secondary');close.type='button';close.onclick=()=>dialog.close();heading.append(close);
+      const body=node('div',null,'dialog-body'),label=node('label',tr('Content','Contenido')),select=node('select');select.id='case-qr-content';label.htmlFor=select.id;
+      choices.forEach(choice=>{const option=node('option',choice.label+(choice.data?'':tr(' — no data',' — sin datos')));option.value=choice.id;select.append(option);});
+      const context=node('p',record.name+' · '+choices[0].data.simulation.name),status=node('p');status.setAttribute('role','status');
+      const hint=node('p',tr('Results, observations and scenarios refer to the active simulation. Configuration includes all simulations. Larger content uses compression and, when needed, numbered QR codes. Paste the scanned text below to recover the JSON; include every part, one per line.','Resultados, observaciones y escenarios corresponden a la simulación activa. La configuración incluye todas las simulaciones. Los contenidos grandes usan compresión y, cuando es necesario, QR numerados. Pega el texto escaneado abajo para recuperar el JSON; incluye todas las partes, una por línea.'));
+      const preview=node('div');preview.id='case-qr-preview';
+      const tools=node('div',null,'button-row'),prev=node('button','‹','secondary'),next=node('button','›','secondary'),page=node('span');page.id='case-qr-page';prev.setAttribute('aria-label',tr('Previous QR','QR anterior'));next.setAttribute('aria-label',tr('Next QR','QR siguiente'));
+      const save=node('button',tr('Download QR (SVG)','Descargar QR (SVG)'),'secondary'),json=node('button',tr('Download JSON','Descargar JSON'),'secondary');tools.append(prev,page,next,save,json);
+      const restore=node('details'),restoreTitle=node('summary',tr('Recover JSON from scanned QR codes','Recuperar JSON de los QR escaneados')),input=node('textarea');input.id='case-qr-restore';input.setAttribute('aria-label',tr('Scanned QR content, one part per line','Contenido QR escaneado, una parte por línea'));
+      const recover=node('button',tr('Recover and download JSON','Recuperar y descargar JSON'),'secondary'),restoreStatus=node('p');restoreStatus.setAttribute('role','status');restore.append(restoreTitle,input,recover,restoreStatus);
+      body.append(context,label,select,hint,status,preview,tools,restore);dialog.append(heading,body);document.body.append(dialog);
+      let encoded=null,index=0,current=null;
+      function render(){preview.innerHTML=svg(encoded.frames[index]);page.textContent=(index+1)+' / '+encoded.frames.length;prev.disabled=index===0;next.disabled=index===encoded.frames.length-1;}
+      async function update(){
+        const token=++revision;encoded=null;current=choices.find(c=>c.id===select.value);preview.replaceChildren();page.textContent='';[prev,next,save,json].forEach(b=>b.disabled=true);
+        if(!current.data){status.textContent=tr('No available data for this section.','No hay datos disponibles para esta sección.');return;}
+        status.textContent=tr('Preparing QR…','Preparando QR…');
+        try{const result=await encode(current.data);if(token!==revision||!dialog.open)return;encoded=result;index=0;render();save.disabled=json.disabled=false;status.textContent=(encoded.bytes/1024).toFixed(1)+' KB JSON · '+encoded.frames.length+' QR · '+encoded.encoding;}
+        catch(error){if(token===revision)status.textContent=error.message;}
+      }
+      select.onchange=update;prev.onclick=()=>{index--;render();};next.onclick=()=>{index++;render();};
+      save.onclick=()=>download(svg(encoded.frames[index]),'LineLab-'+current.id+'-'+(index+1)+'-of-'+encoded.frames.length+'.svg','image/svg+xml');
+      json.onclick=()=>download(JSON.stringify(current.data,null,2),'LineLab-'+current.id+'.json','application/json');
+      recover.onclick=async()=>{recover.disabled=true;try{const text=input.value.trim(),frames=text.startsWith('LLQR1:')?text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[text],data=await decode(frames);download(JSON.stringify(data,null,2),'LineLab-recovered.json','application/json');restoreStatus.textContent=tr('JSON recovered.','JSON recuperado.');}catch(error){restoreStatus.textContent=error.message;}finally{recover.disabled=false;}};
+      dialog.addEventListener('close',()=>{revision++;});dialog.showModal();await update();
+    }catch(error){window.STDialog?.open({message:error.message});}finally{opening=false;}
+  }
+  // Hold Ctrl+Shift, then Q and R (or press both letter keys together).
+  let armedAt=0;
+  document.addEventListener('keydown',event=>{
+    if(event.repeat||event.isComposing||event.altKey||event.metaKey)return;
+    if(!event.ctrlKey||!event.shiftKey){armedAt=0;return;}
+    if(event.code==='KeyQ'){event.preventDefault();armedAt=Date.now();return;}
+    if(event.code==='KeyR'&&armedAt&&Date.now()-armedAt<2000){event.preventDefault();armedAt=0;void open();}
+    else if(!['ControlLeft','ControlRight','ShiftLeft','ShiftRight'].includes(event.code))armedAt=0;
+  },true);
+  document.addEventListener('keyup',event=>{if(!event.ctrlKey||!event.shiftKey)armedAt=0;});
+  window.addEventListener('blur',()=>{armedAt=0;});
+  return {connect,encode,decode,payloads,summary};
+})();
+</script>

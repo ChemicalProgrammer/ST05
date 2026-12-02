@@ -9,7 +9,7 @@
 <script>
 window.STCaseQr=(function(){
   'use strict';
-  const MAX_BYTES=32*1024*1024,FRAME_BYTES=2100,CHUNK=1750;
+  const MAX_BYTES=32*1024*1024,FRAME_BYTES=2100,CHUNK=1750,MAX_FRAMES=5;
   const clone=value=>value==null?value:JSON.parse(JSON.stringify(value));
   const tr=(en,es)=>document.documentElement.lang==='es'?es:en;
   const pick=(value,keys)=>Object.fromEntries(keys.filter(key=>value?.[key]!==undefined).map(key=>[key,clone(value[key])]));
@@ -40,7 +40,26 @@ window.STCaseQr=(function(){
     const wrap=(kind,data)=>({...base,kind,data});
     const config=configuration(record),results=summary(sim.results),observations=sim.observations||null;
     const all={configuration:config,results,observations,scenarios:{combined:scenarios('ALL'),zero:scenarios('ZERO'),medium:scenarios('MEDIUM'),high:scenarios('HIGH')}};
+    const stats=sim.results?.batch?.statistics,totals=sim.results?.summary;
+    const duration=sim.results?.durationSeconds;
+    const output=stats?.outputCount?.mean??totals?.outputCount;
+    const compact={durationSeconds:duration,rounds:sim.results?.batch?.rounds,
+      oeePercent:stats?.lineOeePercent?.mean??totals?.lineOeePercent,output,
+      averageSpeedPerMinute:stats?.throughputPerMinute?.mean??(duration>0&&Number.isFinite(output)?output*60/duration:undefined),
+      unit:sim.results?.unitOfFlow};
+    const joint=sim.whatIf?.jointOptimization;
+    if(joint&&sim.results?.inputSignature&&joint.input===sim.results.inputSignature&&(!window.STScenarios?.signature||joint.signature===window.STScenarios.signature(sim))){
+      compact.combined={baseOee:joint.base,oee:joint.oee,actions:joint.groups?.filter(g=>g.enabled).length};
+    }
+    compact.independent=['ZERO','MEDIUM','HIGH'].flatMap(tier=>{
+      const e=scenarios(tier).slice().sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')))[0];
+      if(!e)return [];
+      const pair=[e.originalVerification,e.independentCheck,e.observedScenario,e].find(item=>Number.isFinite(item?.candidate?.oee));
+      return [{tier,status:e.status,baseOee:pair?.baseline?.oee,oee:pair?.candidate?.oee,
+        basis:pair===e?'candidate':pair&&pair===e.originalVerification?'original run':pair&&pair===e.independentCheck?'independent confirmation':pair?'screening':undefined}];
+    });
     return [
+      {id:'overview',label:tr('Quick summary (OEE and CAPEX)','Resumen breve (OEE y CAPEX)'),data:wrap('overview',compact)},
       {id:'configuration',label:tr('Case configuration','Configuración del caso'),data:wrap('configuration',config)},
       {id:'results',label:tr('Simulation results (complete)','Resultados de simulación (completos)'),data:sim.results?wrap('results',clone(sim.results)):null},
       {id:'observations',label:tr('Observations','Observaciones'),data:observations?wrap('observations',observations):null},
@@ -63,7 +82,9 @@ window.STCaseQr=(function(){
     if(raw.length<=FRAME_BYTES)return {frames:[json],bytes:raw.length,encoding:'JSON'};
     let bytes=raw,encoding='json-base64';
     if(typeof CompressionStream!=='undefined'){const packed=await transform(raw,'encode');if(packed.length<raw.length){bytes=packed;encoding='gzip-base64';}}
-    const text=b64(bytes),id=await hash(bytes),total=Math.ceil(text.length/CHUNK),frames=[];
+    const total=Math.ceil(4*Math.ceil(bytes.length/3)/CHUNK);
+    if(total>MAX_FRAMES)throw Error(tr('This section needs ','Esta sección requiere ')+total+tr(' QR codes (limit 5). Select Quick summary or download its JSON.',' códigos QR (límite 5). Elige Resumen breve o descarga el JSON de esta sección.'));
+    const text=b64(bytes),id=await hash(bytes),frames=[];
     for(let index=0;index<total;index++)frames.push('LLQR1:'+JSON.stringify({id,part:index+1,total,encoding,data:text.slice(index*CHUNK,(index+1)*CHUNK)}));
     return {frames,bytes:raw.length,encoding};
   }
@@ -105,7 +126,7 @@ window.STCaseQr=(function(){
       const body=node('div',null,'dialog-body'),label=node('label',tr('Content','Contenido')),select=node('select');select.id='case-qr-content';label.htmlFor=select.id;
       choices.forEach(choice=>{const option=node('option',choice.label+(choice.data?'':tr(' — no data',' — sin datos')));option.value=choice.id;select.append(option);});
       const context=node('p',record.name+' · '+choices[0].data.simulation.name),status=node('p');status.setAttribute('role','status');
-      const hint=node('p',tr('Results, observations and scenarios refer to the active simulation. Configuration includes all simulations. Larger content uses compression and, when needed, numbered QR codes. Paste the scanned text below to recover the JSON; include every part, one per line.','Resultados, observaciones y escenarios corresponden a la simulación activa. La configuración incluye todas las simulaciones. Los contenidos grandes usan compresión y, cuando es necesario, QR numerados. Pega el texto escaneado abajo para recuperar el JSON; incluye todas las partes, una por línea.'));
+      const hint=node('p',tr('Results, observations and scenarios refer to the active simulation. Configuration includes all simulations. Each export supports up to five QR codes. Larger sections are available as JSON. Paste the scanned text below to recover the JSON; include every part, one per line.','Resultados, observaciones y escenarios corresponden a la simulación activa. La configuración incluye todas las simulaciones. Cada exportación admite hasta cinco códigos QR. Las secciones mayores se pueden descargar en JSON. Pega el texto escaneado abajo para recuperar el JSON; incluye todas las partes, una por línea.'));
       const preview=node('div');preview.id='case-qr-preview';
       const tools=node('div',null,'button-row'),prev=node('button','‹','secondary'),next=node('button','›','secondary'),page=node('span');page.id='case-qr-page';prev.setAttribute('aria-label',tr('Previous QR','QR anterior'));next.setAttribute('aria-label',tr('Next QR','QR siguiente'));
       const save=node('button',tr('Download QR (SVG)','Descargar QR (SVG)'),'secondary'),json=node('button',tr('Download JSON','Descargar JSON'),'secondary');tools.append(prev,page,next,save,json);
@@ -117,7 +138,7 @@ window.STCaseQr=(function(){
       async function update(){
         const token=++revision;encoded=null;current=choices.find(c=>c.id===select.value);preview.replaceChildren();page.textContent='';[prev,next,save,json].forEach(b=>b.disabled=true);
         if(!current.data){status.textContent=tr('No available data for this section.','No hay datos disponibles para esta sección.');return;}
-        status.textContent=tr('Preparing QR…','Preparando QR…');
+        json.disabled=false;status.textContent=tr('Preparing QR…','Preparando QR…');
         try{const result=await encode(current.data);if(token!==revision||!dialog.open)return;encoded=result;index=0;render();save.disabled=json.disabled=false;status.textContent=(encoded.bytes/1024).toFixed(1)+' KB JSON · '+encoded.frames.length+' QR · '+encoded.encoding;}
         catch(error){if(token===revision)status.textContent=error.message;}
       }

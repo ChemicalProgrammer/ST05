@@ -920,7 +920,8 @@ window.STMinimalMode=(function(){
           const variant=tests[0].slice();variant[i]=boundedGroup(sim,g,f);tests.push(variant);
         }
       }else{
-        // Cross every shortlisted action with both other tiers, including same-tier interactions.
+        // Always test the entire shortlist, independently of gains at intermediate steps.
+        if(active.length>2)tests.push(active);
         for(const [i,g] of active.entries()){
           tests.push([g]);
           for(const other of active.slice(i+1))tests.push([g,other]);
@@ -932,7 +933,7 @@ window.STMinimalMode=(function(){
       const metric=(model,run,update)=>STScenarioExplorer.evaluate(
         {...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,run,update,true,plan.inputUnit,'HIGH');
       for(const g of active)traceStep(local('Selected for testing','Incluida en las pruebas'),describe([g]),local('Observed time','Tiempo observado')+' '+(Number.isFinite(g.observedSeconds)?number(g.observedSeconds/60,2)+' min':'—'));
-      const rank=[],seen=new Set(),singles=new Map();let done=0,total=tests.length+5+active.length+(draft?0:active.length*(active.length-1)/2);
+      const rank=[],seen=new Set(),singles=new Map();let done=0,total=tests.length+5+(!draft&&active.length>4?1:0)+active.length+(draft?0:active.length*(active.length-1)/2);
       function progressTrial(f){searchProgress=Math.max(searchProgress,Math.min(99,100*(done+(Number(f)||0))/total));progress('minimal-search-progress',searchProgress);}
       const baseScreen=!draft&&active.length?(await metric(sim,screen,progressTrial)).oee:null;
       traceStep(local('Screening','Exploración'),local('Baseline','Base'),screen.durationSeconds+' s · '+screen.rounds+' × '+screen.numericalResolution+' · '+local('seed','semilla')+' '+screen.seed+(baseScreen==null?'':' · OEE '+number(baseScreen,3)+'%'));
@@ -944,12 +945,12 @@ window.STMinimalMode=(function(){
         let model;
         try{model=jointModel(sim,groups);}catch(error){
           if(!String(error.message).startsWith('SCENARIO_'))throw error;
-          traceStep(local('Physical validation','Validación física'),describe(groups),local('Infeasible','No viable'),rejectionReason(error.message));
+          traceStep(!draft&&groups.length===active.length?local('Full combination','Combinación completa'):local('Physical validation','Validación física'),describe(groups),local('Infeasible','No viable'),rejectionReason(error.message));
         }
         if(model){
           const m=await metric(model,screen,progressTrial);rank.push({groups,oee:m.oee});
           if(groups.length===1)singles.set(groups[0],m.oee);
-          traceStep(local('Trial','Ensayo'),describe(groups),'OEE '+number(m.oee,3)+'%');
+          traceStep(!draft&&groups.length===active.length?local('Full combination','Combinación completa'):local('Trial','Ensayo'),describe(groups),'OEE '+number(m.oee,3)+'%');
         }
         done++;progressTrial(0);
       }
@@ -972,9 +973,15 @@ window.STMinimalMode=(function(){
       if(active.length&&draft&&!rank.length)throw Error(local('No feasible setting within these limits.','No hay un ajuste viable dentro de estos límites.'));
       rank.sort((a,b)=>b.oee-a.oee||a.groups.length-b.groups.length);
       let best={oee:draft&&active.length?-Infinity:plan.baseline.oee,groups:[]};
-      rank.slice(4).forEach((option,i)=>traceStep(local('Finalist selection','Selección de finalistas'),describe(option.groups),'OEE '+number(option.oee,4)+'%',local('Rank','Puesto')+' '+(i+5)+' / '+rank.length+' · '+local('4th place OEE','OEE del 4.º lugar')+' '+number(rank[3].oee,4)+'%. '+(option.oee===rank[3].oee?local('Equal OEE: fewer actions first, then trial order.','Empate en OEE: primero menos acciones y después el orden de ensayo.'):local('Only the four highest screening OEE values advance.','Solo avanzan los cuatro mejores OEE de exploración.'))));
+      const finalists=rank.slice(0,4);
+      const full=!draft&&rank.find(row=>row.groups.length===active.length);
+      if(full){
+        if(!finalists.includes(full))finalists.push(full);
+        traceStep(local('Full combination','Combinación completa'),describe(full.groups),local('Finalist','Finalista'),local('All shortlisted actions together are verified at the original duration regardless of screening rank.','Se verifican todas las acciones preseleccionadas juntas con la duración original, independientemente de su puesto en la exploración.'));
+      }
+      rank.slice(4).forEach((option,i)=>{if(option===full)return;traceStep(local('Finalist selection','Selección de finalistas'),describe(option.groups),'OEE '+number(option.oee,4)+'%',local('Rank','Puesto')+' '+(i+5)+' / '+rank.length+' · '+local('4th place OEE','OEE del 4.º lugar')+' '+number(rank[3].oee,4)+'%. '+(option.oee===rank[3].oee?local('Equal OEE: fewer actions first, then trial order.','Empate en OEE: primero menos acciones y después el orden de ensayo.'):local('Below the four highest screening OEE values.','Por debajo de los cuatro mejores OEE de exploración.')));});
       traceStep(local('Original-run comparison','Comparación con la corrida original'),local('Baseline','Base'),plan.run.durationSeconds+' s · '+plan.run.rounds+' × '+(plan.run.numericalResolution||'PRECISE')+' · '+local('seed','semilla')+' '+plan.run.seed+' · OEE '+number(plan.baseline.oee,3)+'%');
-      for(const option of rank.slice(0,4)){
+      for(const option of finalists){
         const measured=await metric(jointModel(sim,option.groups),plan.run,progressTrial);
         traceStep(local('Final verification','Verificación final'),describe(option.groups),'OEE '+number(measured.oee,3)+'% · Δ '+number(measured.oee-plan.baseline.oee,3)+' pp · '+local('Overflow','Desbordamiento')+' '+number(measured.overflowUnits)+' / '+number(plan.baseline.overflowUnits),(!draft&&measured.overflowUnits>(plan.baseline.overflowUnits??0)+1e-6?local('Rejected: increased overflow','Descartada por mayor desbordamiento'):measured.oee>best.oee?local('New leader','Nueva líder'):local('Did not exceed leading OEE','No superó el OEE líder')+' ('+number(best.oee,4)+'%)'));
         if((draft||measured.overflowUnits<=(plan.baseline.overflowUnits??0)+1e-6)&&measured.oee>best.oee)best={groups:option.groups,oee:measured.oee,overflowIncreased:measured.overflowUnits>(plan.baseline.overflowUnits??0)+1e-6};

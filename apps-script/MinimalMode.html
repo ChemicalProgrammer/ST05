@@ -306,18 +306,27 @@ window.STMinimalMode=(function(){
         apply();
       }
       let drag=null;
+      function finish(event){
+        if(!drag||(event.type!=='blur'&&event.pointerId!==drag.id))return;
+        const id=drag.id;drag=null;
+        window.removeEventListener('blur',finish);
+        if(handle.hasPointerCapture?.(id))handle.releasePointerCapture(id);
+      }
       handle.onpointerdown=event=>{
         if(event.button!==0||drag)return;
         const width=table.getBoundingClientRect().width;
         if(!width)return;
         drag={id:event.pointerId,x:event.clientX,left:widths[i],total:widths[i]+widths[i+1],width};
-        handle.setPointerCapture(event.pointerId);
+        try{handle.setPointerCapture(event.pointerId);}catch(_){drag=null;return;}
+        window.addEventListener('blur',finish);
         event.preventDefault();
       };
       handle.onpointermove=event=>{
-        if(drag?.id===event.pointerId)move(drag.left+100*(event.clientX-drag.x)/drag.width,drag.total);
+        if(!drag||drag.id!==event.pointerId)return;
+        if(!(event.buttons&1)){finish(event);return;}
+        move(drag.left+100*(event.clientX-drag.x)/drag.width,drag.total);
       };
-      handle.onlostpointercapture=()=>{drag=null;};
+      handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=finish;
       handle.onkeydown=event=>{
         if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
         event.preventDefault();

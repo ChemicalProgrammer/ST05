@@ -36,3 +36,13 @@ test('checkbox and numeric editing preserve row selection and keep their native 
 test('action interaction styles parse and use shared hover and primary selection colors',()=>{
  const css=fs.readFileSync('apps-script/MinimalModeStyles.html','utf8').replace(/<\/?style>/g,'');const root=postcss.parse(css);const declarations=[];root.walkRules(rule=>{if(rule.selector.includes('.minimal-portfolio-actions'))declarations.push(rule.toString());});assert(declarations.join('\n').includes('var(--table-row-hover)'));assert(declarations.join('\n').includes('var(--accent)'));
 });
+
+
+test('hover cannot override the selected background in middle cells while shared cells stay selected',()=>{
+ const css=fs.readFileSync('apps-script/MinimalModeStyles.html','utf8').replace(/<\/?style>/g,'');const root=postcss.parse(css);let selection='';
+ root.walkRules(rule=>{if(rule.selector.includes('.minimal-portfolio-actions')&&rule.selector.includes('aria-selected'))selection+=rule.selector+'{background:rgb(0,128,0)}';});
+ // Concrete colors isolate the cascade from CSS variable/color-mix support.
+ // An attribute emulates :hover at the same specificity, loaded after selection.
+ const dom=new JSDOM('<style>'+selection+'.app-table-frame tbody tr[data-hover] > td{background:rgb(255,0,0)}</style><div id="minimal-joint-actions"><div class="app-table-frame"><table class="minimal-portfolio-actions"><tbody><tr data-hover aria-selected="true"><td rowspan="2">First</td><td>Middle</td><td rowspan="2">Last</td></tr><tr><td>Next</td></tr></tbody></table></div></div>');
+ const cells=dom.window.document.querySelectorAll('tbody tr:first-child > td');assert.equal(cells.length,3);assert([...cells].every(cell=>dom.window.getComputedStyle(cell).backgroundColor==='rgb(0, 128, 0)'));dom.window.close();
+});

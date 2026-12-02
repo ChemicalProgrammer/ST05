@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
-import {createScenarioWorkflow,advanceScenarioWorkflow,finishScenarioWorkflow,selectCombinedPilotCandidates,scenarioCandidateRejection} from '../src/analysis/ScenarioOptimization.js';
+import {createScenarioWorkflow,advanceScenarioWorkflow,finishScenarioWorkflow,selectCombinedPilotCandidates,scenarioCandidateRejection,scenarioContributionReference} from '../src/analysis/ScenarioOptimization.js';
 
 const source=fs.readFileSync('apps-script/MinimalMode.html','utf8');
 
@@ -58,4 +58,23 @@ test('unconfirmed candidates show their variables and matched test OEE while clo
  const fn=source.slice(source.indexOf('  function enablePortfolioSelection('),source.indexOf('  async function runPortfolio('));
  const render=new Function(...Object.keys(context),`let jointView=null,pendingPortfolio=null,cloningPortfolio=false;${fn};return renderPortfolio;`)(...Object.values(context));render(sim,r);
  assert.match(w.document.querySelector('#minimal-joint-actions').textContent,/sin confirmar/);assert.match(w.document.querySelector('tbody').textContent,/Belt/);assert.equal(w.document.querySelector('tbody').rows.length,3);assert.equal(w.document.querySelector('tbody').rows[0].cells[0].rowSpan,3);assert.equal(w.document.querySelector('#minimal-portfolio-clone').disabled,true);assert.match(w.document.querySelector('tfoot').textContent,/59%/);assert.match(w.document.querySelector('tfoot').textContent,/ventana de prueba/);w.close();
+});
+
+
+test('contribution reference reuses only the three requested confirmation seeds without mixing six-round averages',()=>{
+ const run={seed:100,rounds:3,durationSeconds:600,scenarioFidelity:'PHYSICAL_PRECISE_V1'},rows=[60,61,62,20,20,20].map((oee,i)=>({seed:100+i,durationSeconds:600,oee,throughput:oee*2}));
+ const value={...run,roundMetrics:rows,oee:40.5,overflowUnits:0,unitOfFlow:'bottles'},before=JSON.stringify(value),reference=scenarioContributionReference(value,run);
+ assert(reference);assert.equal(reference.oee,61);assert.equal(reference.throughput,122);assert.deepEqual(reference.roundMetrics.map(r=>r.seed),[100,101,102]);assert.equal(reference.sourceReplications,6);assert.equal(JSON.stringify(value),before);
+ assert.equal(scenarioContributionReference(value,{...run,seed:900}),null);assert.equal(scenarioContributionReference(value,{...run,durationSeconds:800}),null);assert.equal(scenarioContributionReference(value,{...run,scenarioFidelity:'PHYSICAL_FAST_V1'}),null);
+});
+
+test('unchecking an action does not sum overlapping marginal gains into an estimated total',()=>{
+ const dom=new JSDOM('<div id="minimal-scenario-cards"></div><button id="minimal-search"></button><div id="minimal-joint-actions"></div>'),w=dom.window;
+ const r={},groups=[{tier:'ZERO',enabled:true,gain:6,changes:[{equipmentId:'A',path:'timer',before:1,after:2}]},{tier:'ZERO',enabled:true,gain:7,changes:[{equipmentId:'B',path:'timer',before:1,after:2}]}];
+ const p={status:'CONFIRMED_IMPROVEMENT',groups,base:50,oee:59,methodology:{attribution:{basis:'MARGINAL_REMOVAL',run:{durationSeconds:600,rounds:3}}}},sim={equipment:[],whatIf:{jointOptimization:p}};
+ const context={...domHelpers(dom),state:{saving:false},busy:()=>false,portfolio:()=>p,result:()=>r,el:id=>w.document.getElementById(id),optimizationWidths:{},setupDiagnosisColumns:(_wrap,table,labels)=>{const row=table.createTHead().insertRow();for(const label of labels){const th=w.document.createElement('th');th.textContent=label;row.append(th);}},STWhatIf:{changeInfo:c=>({equipment:c.equipmentId,parameter:'Timer'})},scaledChange:()=>[1,'s'],optimizationParameter:()=>['Sensor','Timer'],rejectionReason:c=>c,jointModel:()=>{},runPortfolio:()=>{},actions:{}};
+ w.STIcons={button(){}};
+ const fn=source.slice(source.indexOf('  function enablePortfolioSelection('),source.indexOf('  async function runPortfolio('));
+ const render=new Function(...Object.keys(context),`let jointView=null,pendingPortfolio=null,cloningPortfolio=false;${fn};return renderPortfolio;`)(...Object.values(context));render(sim,r);
+ assert.match(w.document.querySelector('tfoot').textContent,/59%/);const checks=w.document.querySelectorAll('tbody input[type=checkbox]');checks[1].click();assert.equal(w.document.querySelector('tfoot td').textContent,'—');w.close();
 });

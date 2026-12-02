@@ -178,3 +178,16 @@ export function scenarioCandidateRejection(base,candidate,check,original=false){
   if(original&&candidate.throughput<base.throughput-1e-9)return 'THROUGHPUT_REGRESSION';
   return check?.passed===false?check.reason||'IMPROVEMENT_NOT_CONFIRMED':null;
 }
+
+// Reuse a prefix of confirmation seeds without mixing the aggregate from all
+// confirmation replications with a smaller attribution experiment.
+export function scenarioContributionReference(value,run){
+  const rows=value?.roundMetrics;
+  if(!Array.isArray(rows)||value.durationSeconds!==run.durationSeconds||value.scenarioFidelity!==run.scenarioFidelity||!Number.isInteger(run.rounds)||run.rounds<2)return null;
+  const selected=Array.from({length:run.rounds},(_,i)=>rows.find(r=>r.seed===((Number(run.seed)+i)>>>0)));
+  if(selected.some(r=>!r||r.durationSeconds!==run.durationSeconds||!Number.isFinite(r.oee)||!Number.isFinite(r.throughput)))return null;
+  return {durationSeconds:run.durationSeconds,unitOfFlow:value.unitOfFlow,scenarioFidelity:run.scenarioFidelity,
+    oee:selected.reduce((n,r)=>n+r.oee/selected.length,0),throughput:selected.reduce((n,r)=>n+r.throughput/selected.length,0),
+    overflowUnits:rows.length===selected.length||value.overflowUnits===0?value.overflowUnits:null,
+    roundMetrics:selected.map(r=>({...r})),sourceReplications:rows.length,comparisonBasis:'MATCHED_CONFIRMATION_SEED_PREFIX'};
+}

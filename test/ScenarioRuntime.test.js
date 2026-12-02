@@ -27,15 +27,16 @@ test('search windows respect shorter sources, material rare failures and schedul
  assert.equal(combinedScenarioSearchPlan({...original,eventsEnabled:false,commands:[{}]},[],'FAST').explorationRun.durationSeconds,300);
 });
 
-async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false}={}){
+async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false,synergy=false}={}){
  const runtime={window:{}};vm.runInNewContext(script('SimulationEngine'),runtime);
  const api=runtime.window.STScenarioSearch,DOE=runtime.window.STScenarioDOE;
  const source=fs.readFileSync('apps-script/MinimalMode.html','utf8'),runSource=source.slice(source.indexOf('  async function runPortfolio('),source.indexOf('  function stopSearch('));
  const groups=Array.from({length:9},(_,i)=>({tier:i<3?'ZERO':i<6?'MEDIUM':'HIGH',enabled:true,changes:[{equipmentId:'site'+i,path:i<3?'processData.accumulation.blockedTimeDelaySeconds':i<6?'processData.geometry.lactMm':'nominalRatePerSecond',before:1,after:2,originTier:i<3?'ZERO':i<6?'MEDIUM':'HIGH',...(i>=3?{interventionType:i<6?'ACCUMULATION':'REPLACEMENT',external:i>=6}:{}),unit:'s'}]}));
+ if(synergy)for(const g of groups.slice(0,2)){g.tier='HIGH';Object.assign(g.changes[0],{path:'nominalRatePerSecond',originTier:'HIGH',interventionType:'REPLACEMENT',external:true});}
  const references=[[groups[0],groups[3]],[groups[1],groups[4]],[groups[2],groups[5],groups[8]]];
  const r={},sim={id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
  const label={textContent:''};
- const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
+ const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}if(synergy){const ids=new Set(gs.flatMap(g=>g.changes.map(c=>c.equipmentId)));oee=50+(ids.has('site0')?2:0)+(ids.has('site1')?3:0)+(ids.has('site0')&&ids.has('site1')?4:0);}return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
  const search={...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'})};
  const explorer={evaluate:async(model,_changes,cancelled,_offset,run,onProgress)=>{
   calls.push({groups:model.groups||[],run:{...run}});
@@ -84,4 +85,19 @@ test('a failed original-run verification preserves the tested variables and prec
 
 test('no eligible factors produces an explicit empty outcome and skips simulations and later stages',async()=>{
  const h=await combinedFixture({noReferences:true,noCandidates:true}),out=h.sim.whatIf.jointOptimization;assert(out);assert.equal(out.status,'NO_FEASIBLE_CANDIDATES');assert.equal(h.calls.length,0);assert.equal(out.bestTested,null);assert(out.workflow.steps.slice(2).every(step=>step.state==='SKIPPED'));
+});
+
+
+test('confirmed actions receive finite paired marginal contributions on three shared confirmation seeds',async()=>{
+ const h=await combinedFixture(),out=h.sim.whatIf.jointOptimization,a=out.methodology.attribution;assert.equal(a.basis,'MARGINAL_REMOVAL');assert.equal(a.status,'COMPLETE');assert(a.referenceReused);assert.equal(a.run.rounds,3);assert.equal(a.observations.length,out.groups.length);
+ assert(out.groups.length>1);assert(out.groups.every(g=>Number.isFinite(g.gain)&&g.attribution.status==='ESTIMATED'));assert(a.observations.every(o=>o.withoutAction.roundMetrics.map(r=>r.seed).join(',')===a.reference.roundMetrics.map(r=>r.seed).join(',')));
+ assert(a.observations.every(o=>o.withoutAction.durationSeconds===a.reference.durationSeconds));assert.equal(a.additionalFullHorizonRuns,0);assert(h.snapshots.some(s=>s.label?.includes('Action contributions')));
+});
+
+test('removal contributions include interactions and do not get forced to sum to total improvement',async()=>{
+ const h=await combinedFixture({noReferences:true,synergy:true}),out=h.sim.whatIf.jointOptimization;assert.equal(out.oee,59);assert.equal(out.groups.length,2);assert.deepEqual(out.groups.map(g=>g.gain).sort((a,b)=>a-b),[6,7]);assert.equal(out.methodology.attribution.additive,false);
+});
+
+test('cancellation in attribution prevents further batches and does not save a partial new result',async()=>{
+ const h=await combinedFixture({cancelStage:'Action contributions'});assert.equal(h.saves,0);assert.equal(h.sim.whatIf.jointOptimization,undefined);
 });

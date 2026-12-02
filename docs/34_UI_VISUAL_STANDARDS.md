@@ -612,3 +612,6 @@ Las barras de optimización de Basic no anteponen títulos ni descripciones al e
 
 
 La tabla de acciones combinadas organiza cada acción en un `tbody` propio. El hover de cualquier fila también resalta las celdas compartidas con `rowspan`; seleccionar una fila resalta sus celdas y las compartidas del grupo. Click selecciona una fila, Ctrl/Cmd alterna selección y Shift selecciona un intervalo. Enter/Espacio seleccionan la fila enfocada; las flechas desplazan el foco. Checkbox e inputs conservan su interacción y no modifican la selección visual de filas.
+
+
+En la tabla de acciones, el estilo de selección bajo `#minimal-joint-actions` tiene prioridad sobre el hover de las tablas compartidas: celdas centrales y extremos mantienen el mismo color primario. Los aportes calculados al finalizar se muestran como marginales aproximados en puntos porcentuales, con su ventana y réplicas; desmarcar acciones no suma estos valores para inventar un OEE total.

@@ -1001,8 +1001,9 @@ window.STMinimalMode=(function(){
       host.append(node('p',reviewOnly?local('No confirmed improvement. Showing the best tested candidate for review.','Sin mejora confirmada. Se muestra el mejor candidato evaluado para revisión.'):local('No feasible candidates were evaluated. See Ctrl+Shift+D for the reasons.','No se evaluaron candidatos viables. Consulta los motivos en Ctrl+Shift+D.')));
       if(bestTested){host.append(node('p',bestTested.stage+' · '+rejectionReason(bestTested.rejectionReason||'NOT_CONFIRMED')+' · '+bestTested.candidate.durationSeconds/60+' min · OEE '+number(bestTested.baseline.oee,3)+'% → '+number(bestTested.candidate.oee,3)+'%','minimal-message'));}
     }
+    if(p.methodology?.attribution?.basis==='MARGINAL_REMOVAL'){const attribution=p.methodology.attribution;host.append(node('p',local('Approximate marginal contributions','Aportes marginales aproximados')+' · '+attribution.run.durationSeconds/60+' min × '+attribution.run.rounds+' · '+local('Effects can overlap; the total is the measured original-run OEE.','Los efectos pueden solaparse; el total es el OEE medido de la corrida original.'),'minimal-message'));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
-    const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
+    const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('Marginal OEE gain (pp)','Aporte marginal al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(tableGroups));
     const button=node('button',local('Recalculate selected adjustments','Recalcular con los ajustes seleccionados'));
@@ -1041,7 +1042,7 @@ window.STMinimalMode=(function(){
       const selected=draft.filter(g=>g.enabled);
       const estimated=selected.length>0&&draft.some((g,i)=>g.enabled!==tableGroups[i].enabled||
         g.enabled&&g.changes.some((c,j)=>c.min!==tableGroups[i].changes[j].min||c.max!==tableGroups[i].changes[j].max));
-      const total=reviewOnly?(!estimated?bestTested.candidate.oee:null):!selected.length?p.base:!estimated?p.oee:selected.every(g=>Number.isFinite(g.gain))?p.base+selected.reduce((sum,g)=>sum+g.gain,0):null;
+      const total=reviewOnly?(!estimated?bestTested.candidate.oee:null):!selected.length?p.base:!estimated?p.oee:p.methodology?.attribution?.basis!=='MARGINAL_REMOVAL'&&selected.every(g=>Number.isFinite(g.gain))?p.base+selected.reduce((sum,g)=>sum+g.gain,0):null;
       totalLabel.textContent=reviewOnly?local('Test-window OEE · unconfirmed','OEE de la ventana de prueba · sin confirmar'):estimated?local('Total · estimated OEE','Total · OEE estimado'):local('Total · simulated OEE','Total · OEE simulado');
       totalValue.textContent=Number.isFinite(total)?number(total,2)+'%':'—';
       for(const [group,cell] of gainCells)cell.textContent=group.enabled&&Number.isFinite(group.gain)?(group.gain>0?'+':'')+number(group.gain,3):'—';
@@ -1069,7 +1070,7 @@ window.STMinimalMode=(function(){
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
           input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};row.insertCell().append(input);
         }
-        if(!index){const cell=grouped();cell.style.textAlign='right';gainCells.push([group,cell]);if(!Number.isFinite(group.gain))cell.title=local('Only the complete package OEE was measured; individual effects are not additive.','Se midió el OEE del paquete completo; los efectos individuales no son aditivos.');}
+        if(!index){const cell=grouped();cell.style.textAlign='right';gainCells.push([group,cell]);if(group.attribution?.status==='ESTIMATED')cell.title=local('Estimated OEE difference with this complete action removed. Contributions are not additive.','Diferencia estimada de OEE al retirar esta acción completa. Los aportes no son aditivos.')+' · '+group.attribution.durationSeconds/60+' min × '+group.attribution.rounds;else if(group.attribution?.reason)cell.title=local('Contribution unavailable','Aporte no disponible')+': '+group.attribution.reason;else if(!Number.isFinite(group.gain))cell.title=local('Only the complete package OEE was measured; individual effects are not additive.','Se midió el OEE del paquete completo; los efectos individuales no son aditivos.');}
       });
     });
     enablePortfolioSelection(table);
@@ -1355,7 +1356,7 @@ window.STMinimalMode=(function(){
         traceStep(local('Independent confirmation','Confirmación independiente'),describe(option.groups),'OEE '+number(confirmationBase.oee,3)+'% → '+number(confirmed.oee,3)+'%',rejectionReason||local('Passed','Aprobada'));
         if(confirmEligible)confirmedOptions.push({option,confirmed});
       }
-      setPhase(local('Original-run verification','Verificación de corrida original'),85,99,confirmedOptions.length);
+      setPhase(local('Original-run verification','Verificación de corrida original'),85,94,confirmedOptions.length);
       if(!confirmedOptions.length)workflow.batch={detail:local('No candidate passed independent confirmation; original-run verification was not performed.','Ningún candidato pasó la confirmación independiente; no se ejecutó la verificación original.')};
       for(const {option,confirmed} of confirmedOptions){
         const measured=await metric(jointModel(sim,option.groups),plan.run,progressTrial);
@@ -1385,10 +1386,43 @@ window.STMinimalMode=(function(){
       const finalEquipment=jointModel(sim,best.groups).equipment;
       const finalReference=finalEquipment&&window.SimulatorEngine?.analyzeLinePerformance(finalEquipment,null)?.referenceId;
       methodology.finalPareto=STScenarioSearch.prioritizeLosses({referenceId:finalReference||methodology.pareto.referenceId,equipment:confirmedLeader?.controlDiagnostics?.machines||[]},confirmedLeader?.controlDiagnostics);
-      // The measured total is not the sum of isolated action effects. Avoid
-      // another full-horizon simulation for every prefix of a large package.
-      for(const g of best.groups)g.gain=best.groups.length===1?best.oee-plan.baseline.oee:null;
-      methodology.attribution={basis:'COMPLETE_PACKAGE_ONLY',perActionMeasured:best.groups.length===1,additionalFullHorizonRuns:0};
+      best.groups=JSON.parse(JSON.stringify(best.groups));
+      const attributionRun={...confirmRun,rounds:3};
+      const attribution=methodology.attribution={basis:'MARGINAL_REMOVAL',approximate:true,additive:false,status:best.groups.length?'RUNNING':'NOT_APPLICABLE',run:attributionRun,additionalFullHorizonRuns:0,observations:[]};
+      for(const g of best.groups)g.gain=null;
+      if(best.groups.length){
+        workflowStep('CONFIRMATION',local('Estimating action contributions','Estimando aportes por acción'));
+        setPhase(local('Action contributions','Aportes por acción'),94,99,best.groups.length+1);
+        const attributionStarted=performance.now();
+        let reference=STScenarioSearch.contributionReference(confirmedLeader,attributionRun);
+        attribution.referenceReused=!!reference;
+        if(reference){paintBatch(1,attributionRun.rounds,attributionRun.rounds,attributionRun);phase.completed++;}
+        else try{reference=await metric(jointModel(sim,best.groups),attributionRun);}catch(error){if(cancelled()||error.message==='BATCH_CANCELLED')throw error;attribution.referenceError=error.message||'CONTRIBUTION_REFERENCE_UNAVAILABLE';}
+        attribution.reference=reference;
+        for(const [index,group] of best.groups.entries()){
+          if(cancelled())throw Error('BATCH_CANCELLED');
+          const remaining=best.groups.filter((_,i)=>i!==index);
+          let response;const completedBefore=phase.completed;
+          try{
+            if(!reference)throw Error(attribution.referenceError||'CONTRIBUTION_REFERENCE_UNAVAILABLE');
+            response=remaining.length?await metric(jointModel(sim,remaining),attributionRun):STScenarioSearch.contributionReference(confirmationBase,attributionRun)||await metric(sim,attributionRun);
+            const paired=STScenarioSearch.pairedSummary(response,reference,{confidenceLevel:.95});
+            const summary=paired.available&&paired.metrics.oee;
+            if(!summary||!Number.isFinite(summary.mean))throw Error('MATCHED_ATTRIBUTION_SEEDS_REQUIRED');
+            group.gain=summary.mean;
+            group.attribution={status:'ESTIMATED',basis:'MARGINAL_REMOVAL',durationSeconds:attributionRun.durationSeconds,rounds:attributionRun.rounds,withActionOee:reference.oee,withoutActionOee:response.oee,statistics:summary};
+            attribution.observations.push({groupIndex:index,changes:group.changes,withoutAction:response,...group.attribution});
+            traceStep(local('Action contribution','Aporte de acción'),describe([group]),(group.gain>=0?'+':'')+number(group.gain,3)+' pp',local('Complete action removed; same window and seeds.','Acción completa retirada; misma ventana y semillas.'));
+          }catch(error){
+            if(cancelled()||error.message==='BATCH_CANCELLED')throw error;
+            group.attribution={status:'UNAVAILABLE',reason:error.message||'ATTRIBUTION_FAILED'};
+            attribution.observations.push({groupIndex:index,changes:group.changes,...group.attribution});
+            traceStep(local('Action contribution','Aporte de acción'),describe([group]),local('Unavailable','No disponible'),group.attribution.reason);
+          }
+          if(phase.completed===completedBefore){paintBatch(1,attributionRun.rounds,attributionRun.rounds,attributionRun);phase.completed++;}
+        }
+        attribution.status=attribution.observations.every(o=>o.status==='ESTIMATED')?'COMPLETE':'PARTIAL';attribution.elapsedMs=performance.now()-attributionStarted;
+      }
       if(cancelled()||sourceSignature(sim)!==signature)return;
       traceStep(local('Selected','Selección final'),describe(best.groups)||local('Baseline','Base'),'OEE '+number(best.oee,3)+'%');
       const selected=best.groups.slice();

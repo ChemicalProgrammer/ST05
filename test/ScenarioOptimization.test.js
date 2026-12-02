@@ -108,7 +108,7 @@ for(const tier of ['ZERO','MEDIUM','HIGH'])test('real physical '+tier+' search p
   const observations=evaluation.phaseAudit.observerDesigns.flatMap(s=>s.observations);
   if(tier==='MEDIUM')assert(observations.some(o=>o.feasible&&o.changes.some(c=>c.path===length)&&o.changes.some(c=>c.originTier==='ZERO')),'physical joint length/control trials are feasible');
   if(tier==='HIGH')assert(observations.some(o=>o.feasible&&o.changes.some(c=>c.originTier==='HIGH')&&o.changes.some(c=>c.originTier==='ZERO')),'physical joint replacement/control trials are feasible');
-  assert(evaluation.phaseAudit.responseSurface);assert.equal(evaluation.phaseAudit.pareto.policy,'REFERENCE_LOSS_PARETO_V1');
+  assert(evaluation.phaseAudit.responseSurface);assert.equal(evaluation.phaseAudit.pareto.policy,'REFERENCE_CHAIN_PARETO_V2');
   assert(evaluation.trials<=evaluation.searchLimits.maxCandidates);
   assert.equal(JSON.stringify({equipment:sim.equipment,run:sim.dynamicConfig,results:sim.results}),before);
  }finally{w.close();}

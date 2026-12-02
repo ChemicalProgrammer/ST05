@@ -20,6 +20,20 @@ Las implementaciones de referencia son:
 | Contexto resumido para el asistente | [GeminiContext.gs](../apps-script/GeminiContext.gs) |
 | Exportación de APIs a navegador y Apps Script | [build-browser-engine.mjs](../scripts/build-browser-engine.mjs) |
 
+## Observación temporal y Pareto de cadenas
+
+El motor continuo registra `LINE_EVENT_CHAINS_V1` de forma pasiva, después de resolver el flujo de cada tick. Relaciona los estados de máquinas con las conexiones reales y las compuertas de inventario o sensores activas: falta de suministro hacia adelante y bloqueo hacia atrás. Una falla, microparo u otra indisponibilidad propia puede aparecer como origen de una cadena. La coincidencia temporal aislada no basta para identificarlo.
+
+Si el origen se recupera pero persisten el mismo síntoma y la misma compuerta, conserva la relación como efecto persistente. Si desaparece esa continuidad, no asigna un síntoma nuevo a una falla anterior. Los intervalos con varios orígenes se clasifican como concurrentes; los que carecen de origen identificable quedan sin resolver. Las relaciones observadas son hipótesis del modelo, no causalidad física demostrada en planta.
+
+El Pareto usa segundos exclusivos de la referencia en falla, microparo, falta de suministro/permiso prime o bloqueo/control backup. Cada instante entra en un único grupo. No suma nuevamente los tiempos de las máquinas afectadas, ni incluye velocidad en marcha, rampas o paradas planificadas/administrativas de la referencia. La duración propia del origen se presenta por separado del tiempo transmitido: un evento breve puede tener prioridad por un efecto posterior largo.
+
+Cada réplica, incluso en modo resumen y workers, conserva sus totales. El análisis promedia las rondas completas compatibles; ante evidencia temporal incompleta vuelve explícitamente al Pareto de estados acumulados. Los resultados anteriores y motores sin este registro necesitan una nueva corrida base con el motor continuo para disponer de cadenas. No se reconstruye causalidad a partir de tiempos agregados.
+
+La prioridad se transmite a las recomendaciones y a la preselección combinada antes de ordenar por duración local. Los controles de sensores y la ampliación del conveyor que pertenezcan a una cadena siguen siendo puntos de intervención admisibles; no se limita la búsqueda al reemplazo del origen. La cobertura objetivo de 85 % decide los primeros experimentos y conserva las causas restantes.
+
+En Ctrl+Shift+D, «Conclusiones de Pareto» muestra referencia, cobertura de rondas, hipótesis de propagación, duración del origen, tiempo de referencia, porcentaje, acumulado, prioridad, efectos persistentes y variables recomendadas. El historial detallado tiene un máximo de 128 intervalos por ronda; al alcanzar ese límite, los totales siguen contabilizando todos los ticks. Un origen sin impacto atribuido no demuestra por sí solo que el buffer lo absorbió.
+
 ## 1. Secuencia de trabajo
 
 | Etapa | Información utilizada | Resultado y alcance |

@@ -13,15 +13,37 @@ export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
     .map(([kind,field])=>({kind,seconds:reference?.[field]})).filter(r=>Number.isFinite(r.seconds)&&r.seconds>0).sort((a,b)=>b.seconds-a.seconds);
   const total=states.reduce((n,r)=>n+r.seconds,0);let cumulative=0;
   for(const state of states){state.primary=cumulative<coverage;state.share=state.seconds/total;cumulative+=state.share;state.cumulativeShare=cumulative;}
+  const observations=controls?.eventChainRounds||[],available=observations.filter(o=>o?.schema==='LINE_EVENT_CHAINS_V1'&&o.referenceId===diagnosis?.referenceId);
+  const causalComplete=available.length>0&&available.length===(controls?.rounds||observations.length)&&available.every(o=>Number.isFinite(o.observedSeconds)&&o.observedSeconds>0&&(!controls?.durationSeconds||Math.abs(o.observedSeconds-controls.durationSeconds)<Math.max(1e-6,controls.durationSeconds*1e-7)));
+  const chains=[];let observedSeconds=0,historyTruncated=false;
+  if(causalComplete){
+    const grouped=new Map();
+    for(const o of available){
+      observedSeconds+=o.observedSeconds/available.length;historyTruncated ||= o.historyTruncated;
+      for(const b of o.buckets){
+        let row=grouped.get(b.key);
+        if(!row){row={...b,seconds:0,continuedSeconds:0,originSeconds:0,episodes:0,members:new Set(),links:new Map(),origins:new Set()};grouped.set(b.key,row);}
+        row.seconds+=b.seconds/available.length;row.continuedSeconds+=b.continuedSeconds/available.length;
+        for(const link of b.links||[])row.links.set(link.from+'>'+link.to+':'+link.via,link);
+        for(const id of b.members)row.members.add(id);for(const id of b.origins)row.origins.add(id);
+
+      }
+    }
+    for(const row of grouped.values())for(const o of available){const root=o.roots.find(r=>r.key===row.key);row.originSeconds+=(root?.originSeconds||0)/available.length;row.episodes+=(root?.episodes||0)/available.length;}
+    chains.push(...[...grouped.values()].map(r=>({...r,members:[...r.members],links:[...r.links.values()],origins:[...r.origins]})).sort((a,b)=>b.seconds-a.seconds));
+    const chainTotal=chains.reduce((sum,r)=>sum+r.seconds,0);let fraction=0;
+    for(const r of chains){r.primary=fraction<coverage;r.share=chainTotal?r.seconds/chainTotal:0;fraction+=r.share;r.cumulativeShare=fraction;}
+  }
   const machines=diagnosis?.equipment||[],index=machines.findIndex(e=>e.equipmentId===diagnosis.referenceId);
   const zoneById=new Map((controls?.zones||[]).map(z=>[z.equipmentId,z]));
   const recommendations=(controls?.recommendations||[]).map(r=>{
     const z=zoneById.get(r.equipmentId),i=machines.findIndex(m=>m.equipmentId===(z?.downstreamId||r.equipmentId));
     const related=states.filter(s=>s.kind==='FAILURE'||s.kind==='MICROSTOP'?r.equipmentId===diagnosis.referenceId:s.kind==='STARVATION'?i<=index:i>=index);
-    return {...r,lossPriority:related.reduce((n,s)=>n+(s.primary?s.seconds:0),0),lossStates:related.map(s=>s.kind)};
+    const linked=chains.filter(c=>c.equipmentId===r.equipmentId||z&&c.members.includes(r.equipmentId));
+    return {...r,lossPriority:causalComplete?linked.reduce((n,c)=>n+(c.primary?c.seconds:0),0):related.reduce((n,s)=>n+(s.primary?s.seconds:0),0),lossStates:related.map(s=>s.kind),lossChains:linked.map(c=>c.key)};
   }).sort((a,b)=>b.lossPriority-a.lossPriority);
-  return {policy:'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:total,states,recommendations,
-    attribution:'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
+  return {chains,causalComplete,observedRounds:available.length,expectedRounds:controls?.rounds||1,observedSeconds,historyTruncated,untransmittedOrigins:causalComplete?available.flatMap((o,i)=>o.roots.filter(r=>!o.buckets.some(b=>b.origins.includes(r.key))).map(r=>({...r,round:i+1}))):[],policy:causalComplete?'REFERENCE_CHAIN_PARETO_V2':'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:causalComplete?chains.reduce((n,c)=>n+c.seconds,0):total,referenceStateSeconds:total,states,recommendations,
+    attribution:causalComplete?'CONNECTED_GATES_HYPOTHESES':'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
     interpretation:'85% allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
 }
 

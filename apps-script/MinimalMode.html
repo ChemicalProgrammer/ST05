@@ -747,6 +747,34 @@ window.STMinimalMode=(function(){
       for(const text of [step.number+'. '+local(step.en,step.es),status[step.state]||step.state,Math.floor(elapsed/1000)+' s',step.detail])row.append(node('td',text||'—'));
     }
     panel.append(table);
+    const p=workflow.pareto;if(!p)return;
+    const name=id=>owner()?.equipment?.find(e=>e.id===id)?.name||id;
+    const stateName=id=>({FAILURE:local('Failure','Falla'),MICRO_STOP:local('Microstop','Microparo'),MICROSTOP:local('Microstop','Microparo'),STARVATION:local('Starvation','Falta de suministro'),BLOCKING:local('Blocking','Bloqueo')})[id]||id;
+    const factorLabel=r=>typeof optimizationParameter==='function'?optimizationParameter(r.path,r.path).filter(s=>s!=='—').join(' · '):r.path;
+    const details=node('details',null,'minimal-pareto-details');details.open=true;
+    details.append(node('summary',local('Pareto conclusions','Conclusiones de Pareto')));
+    details.append(node('p',local('Reference','Referencia')+': '+(name(p.referenceId)||'—')+' · '+local('Target coverage','Cobertura objetivo')+': '+Math.round(p.coverage*100)+'% · '+local('Observed rounds','Rondas observadas')+': '+p.observedRounds+'/'+p.expectedRounds));
+    details.append(node('p',p.causalComplete?local('Ranking uses exclusive constrained time at the reference, averaged across rounds. Each instant counts once. Running speed loss, ramps and planned/reference administrative stops are outside this Pareto. Connected gates support a propagation hypothesis; they do not prove a unique cause.','La prioridad usa el tiempo exclusivo en estados restringidos del equipo de referencia, promediado entre rondas. Cada instante se cuenta una vez. Este Pareto no incluye pérdidas de velocidad en marcha, rampas ni paradas planificadas o administrativas de la referencia. Las conexiones y compuertas activas respaldan una hipótesis de propagación; no prueban una causa única.'):local('These results lack complete event-chain evidence. This Pareto uses aggregate reference states. Rerun the base simulation to observe temporal relationships.','Estos resultados no tienen evidencia completa de cadenas de eventos. Este Pareto usa estados acumulados de la referencia. Vuelve a ejecutar la simulación base para observar relaciones temporales.')));
+    const t=node('table',null,'equipment-editor-table'),h=t.createTHead().insertRow(),b=t.createTBody();
+    for(const label of [local('Origin / state','Origen / estado'),local('Propagation hypothesis','Hipótesis de propagación'),local('Origin s','Origen s'),local('Reference s','Referencia s'),'%',local('Cumulative %','Acumulado %'),local('Priority / evidence','Prioridad / evidencia')])h.append(node('th',label));
+    const rows=p.causalComplete?p.chains:p.states;
+    for(const c of rows){const row=b.insertRow();const relation=c.key==='UNRESOLVED'?local('Unresolved','Sin resolver'):c.key==='COMPETING_ORIGINS'?local('Competing origins','Orígenes concurrentes'):local('Connected gate','Compuerta conectada');
+      for(const value of [c.equipmentId?name(c.equipmentId)+' · '+stateName(c.state):stateName(c.kind)||relation,c.links?.length?c.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):(c.members||[]).map(name).join(', ')||'—',p.causalComplete?number(c.originSeconds,2):'—',number(c.seconds,2),number(c.share*100,1),number(c.cumulativeShare*100,1),(c.primary?local('First experiments','Primeros experimentos'):local('Retained for later','Se conserva para después'))+' · '+relation+(c.continuedSeconds?' · '+local('continued effect','efecto persistente')+' '+number(c.continuedSeconds,2)+' s':'')])row.append(node('td',value));
+    }
+    details.append(t);
+    const primary=rows.filter(c=>c.primary),covered=primary.reduce((sum,c)=>sum+c.share,0);
+    details.append(node('p',local('First experiments','Primeros experimentos')+': '+primary.length+' · '+local('Covered reference loss','Pérdida de referencia cubierta')+': '+number(covered*100,1)+'% · '+local('Total reference time in this Pareto','Tiempo total de referencia en este Pareto')+': '+number(p.totalSeconds,2)+' s'));
+
+    details.append(node('p',local('The coverage target sets the first experiments; it does not exclude other causes. After confirmation, reassess the bottleneck. Simultaneous origins and unresolved intervals remain separate and are not credited to multiple causes.','La cobertura objetivo determina los primeros experimentos; no excluye las demás causas. Después de confirmar, se debe reevaluar el cuello de botella. Los orígenes concurrentes y los intervalos sin resolver permanecen separados y no se acreditan a varias causas.')));
+    if(p.causalComplete){
+      details.append(node('p',local('Origins with no observed reference impact','Orígenes sin impacto observado en la referencia')+': '+p.untransmittedOrigins.length+' · '+local('This alone does not establish that the buffer absorbed them.','Esto por sí solo no demuestra que el buffer los haya absorbido.')));
+      if(p.historyTruncated)details.append(node('p',local('The detailed transition history reached its limit; aggregate accounting covers all observed ticks.','El historial detallado de transiciones alcanzó su límite; los totales conservan todos los instantes observados.')));
+    }
+    for(const c of rows.filter(c=>c.primary)){
+      const recs=p.recommendations.filter(r=>p.causalComplete?r.lossChains?.includes(c.key):r.lossStates?.includes(c.kind));
+      details.append(node('p',(c.equipmentId?name(c.equipmentId):c.kind||c.key)+' → '+(recs.map(r=>r.tier+' · '+name(r.equipmentId)+' · '+factorLabel(r)).join('; ')||local('No admissible factor identified.','No se identificó un factor admisible.'))));
+    }
+    panel.append(details);
   }
   function activeSearchWorkflow(){
     const live=window.STScenarioExplorer?.combinedWorkflow;
@@ -865,16 +893,16 @@ window.STMinimalMode=(function(){
         const exclusion=!matches.length?local('No observer recommendation matches this equipment and variable.','El observador no recomendó esta variable para este equipo.'):p.canApply===false?rejectionReason(p.disabledReason||local('The planning engine marked this action inapplicable.','El motor marcó esta acción como no aplicable.')):i&&p.changes.some(c=>c.interventionType!==(i===1?'ACCUMULATION':'REPLACEMENT'))?local('The intervention is outside this CAPEX scope.','La intervención queda fuera del alcance de este nivel CAPEX.'):'';
         if(exclusion){traceStep(local('Eligibility','Elegibilidad'),describeTraceGroups(sim,[p]),local('Excluded','Excluida'),exclusion);continue;}
         const times=matches.map(seconds).filter(Number.isFinite);
-        eligible.push({...p,seconds:times.length?Math.max(...times):null});
+        eligible.push({...p,lossPriority:Math.max(...matches.map(r=>r.lossPriority||0)),seconds:times.length?Math.max(...times):null});
       }
-      eligible.sort((a,b)=>(b.seconds??-1)-(a.seconds??-1)||b.priority-a.priority);
+      eligible.sort((a,b)=>(b.lossPriority||0)-(a.lossPriority||0)||(b.seconds??-1)-(a.seconds??-1)||b.priority-a.priority);
       const unique=new Set();
       const distinct=eligible.filter(p=>{
         const key=JSON.stringify(p.changes.map(c=>[c.equipmentId,c.path,c.after]).sort());
         if(unique.has(key)){traceStep(local('Eligibility','Elegibilidad'),describeTraceGroups(sim,[p]),local('Duplicate','Duplicada'),local('The same equipment, variable and target values are already included.','Ya se incluyeron el mismo equipo, variable y valores propuestos.'));return false;}unique.add(key);return true;
       });
       const selected=distinct.slice(0,3);
-      traceStep(local('Shortlist','Preselección'),tiers[i]+' CAPEX',selected.length+' / '+distinct.length,local('Up to three eligible actions per tier, ordered by observed time and then priority.','Hasta tres acciones elegibles por nivel, ordenadas por tiempo observado y después por prioridad.'));
+      traceStep(local('Shortlist','Preselección'),tiers[i]+' CAPEX',selected.length+' / '+distinct.length,local('Up to three eligible actions per tier, ordered by reference loss priority, then local duration.','Hasta tres acciones elegibles por nivel, ordenadas por prioridad de pérdida en la referencia y después por duración local.'));
       distinct.slice(3).forEach((p,j)=>traceStep(local('Shortlist','Preselección'),describeTraceGroups(sim,[p]),local('Rank','Puesto')+' '+(j+4),local('Only the first three actions in this tier advance.','Solo avanzan las tres primeras acciones del nivel.')));
       return selected.map(p=>({tier:p.tier,enabled:true,observedSeconds:p.seconds,
         changes:p.changes.map(c=>{
@@ -1103,7 +1131,8 @@ window.STMinimalMode=(function(){
       const describe=groups=>describeTraceGroups(sim,groups);
       const diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
       const prioritizedLosses=STScenarioSearch.prioritizeLosses(STScenarios.diagnose(sim),diagnostics);
-      workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+prioritizedLosses.states.filter(s=>s.primary).map(s=>s.kind+' '+Math.round(s.share*100)+'%').join(', '));
+      workflow.pareto=prioritizedLosses;
+      workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+(prioritizedLosses.causalComplete?prioritizedLosses.chains:prioritizedLosses.states).filter(s=>s.primary).map(s=>(sim.equipment.find(e=>e.id===s.equipmentId)?.name||s.kind||s.key)+' '+Math.round(s.share*100)+'%').join(', '));
       workflowStep('FACTORS');
       const pool=draft||jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}),active=pool.filter(g=>g.enabled);
       workflowStep('FACTORS',local('Eligible actions','Acciones elegibles')+': '+active.length);

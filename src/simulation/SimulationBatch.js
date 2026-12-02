@@ -36,6 +36,7 @@ export async function simulateBatch(input, options={}) {
     if(options.firstResult&&index===0){fractions[index]=1;options.progress?.(1/count,1,count);}
     const result=response.result;
     rows[index]={round:index+1,seed:run.seed,summary:result.summary,equipmentMetrics:result.equipmentMetrics,shifts:result.shifts,products:result.products,plantCalendar:result.plantCalendar};
+    if(result.eventChains)rows[index].eventChains=result.eventChains;
     if(result.numerics)rows[index].numerics=result.numerics;
     if(result.effectiveRuntimeStop)Object.assign(rows[index],{durationSeconds:result.durationSeconds,effectiveRuntimeStop:result.effectiveRuntimeStop});
     const conveyorRows=Object.values(result.accumulationZoneMetrics||{}).filter(zone=>Number.isFinite(zone.conveyorSpeedMmPerSecond));

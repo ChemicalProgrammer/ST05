@@ -1,3 +1,4 @@
+import { createEventChainObserver, observeEventChains, snapshotEventChains } from './EventChainObserver.js';
 import { planDiscretePackages, addDiscretePackets } from './DiscretePackageEngine.js';
 import { stopReliabilityProfile, selectReliabilityStop, createFailureHistory, startFailureEpisode, closeFailureEpisode, chargeFailureEpisode, snapshotFailureHistory, summarizeFailureOverlap } from './StopReliability.js';
 import { applyProductProfile, productUnitFactor, productFlowUnit, productPackSize } from './ProductProfiles.js';
@@ -622,6 +623,16 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
     advanceAccumulationZones(runtime);
     processLineFromDownstream(runtime);
     recordZoneStatistics(runtime);
+    if(runtime.run.eventChainObservation!==false){
+      if(!runtime.eventChains){
+        runtime.eventChains=createEventChainObserver(resolveLineOeeReference(runtime.equipment)?.id);
+        runtime.chainMachines=runtime.equipment.filter(e=>!isConveyorEquipment(e)).map(e=>({id:e.id,source:e}));
+        runtime.chainZones=runtime.zones.map(z=>({id:z.id,equipmentId:z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId,downstreamId:z.downstreamControlEquipmentId,source:z}));
+      }
+      for(const m of runtime.chainMachines)m.state=m.source.availabilityState;
+      for(const z of runtime.chainZones){const inventory=getZoneInventory(z.source);z.blockedGate=z.source.backupActive||inventory>=z.source.capacityUnits-1e-8;z.emptyGate=inventory<=1e-8||z.source.hasPrimeSensor&&z.source.primeSignalState==='CLEAR';}
+      observeEventChains(runtime.eventChains,{second:runtime.virtualSecond,tickSeconds:runtime.run.tickSeconds,machines:runtime.chainMachines,zones:runtime.chainZones});
+    }
     if(runtime.product){
       const ideal=runtime.productReferenceRate*runtime.run.tickSeconds;
       runtime.idealBottleOutput+=ideal;
@@ -2482,6 +2493,7 @@ function createResult(runtime,partial=false) {
     numerics:runtime.numerics,
     discretePackages:runtime.run.discretePackages===true||undefined,
     products: runtime.product ? {activeProductId:runtime.product.id,timeline:runtime.productTimeline,rows:Object.values(runtime.productRows).map(row=>({...row,completeCases:row.outputUnit==='CASES'?Math.floor((row.outputNative+1e-8)):null,partialCaseEquivalent:row.outputUnit==='CASES'?Math.max(0,row.outputNative-Math.floor(row.outputNative+1e-8)):null,oeePercent:row.idealBottleOutput>0?100*row.outputBottleEquivalents/row.idealBottleOutput:0})),model:runtime.run.discretePackages?'DISCRETE_PACKAGES':'CONTINUOUS_EQUIVALENT_FLOW',changeoverPolicy:'CLEAR_OUT_REMAINING_INVENTORY',clearoutBottleEquivalents:runtime.clearoutBottleEquivalents} : undefined,
+    eventChains:snapshotEventChains(runtime.eventChains),
     detailCoverage:recordingCoverage(runtime),
     zoneDefinitions:runtime.zoneDefinitions,
     plantCalendar: runtime.calendar.horizonSeconds ? {mode:'SCHEDULED',horizonSeconds:runtime.calendar.horizonSeconds,plannedStopSeconds:runtime.calendar.plannedStopSeconds,observedStopSeconds:runtime.calendarStopSeconds,events:runtime.calendar.events,restartPolicy:runtime.calendar.restartPolicy,completePeriod:Math.abs(duration-runtime.calendar.horizonSeconds)<runtime.run.tickSeconds+1e-8} : undefined,

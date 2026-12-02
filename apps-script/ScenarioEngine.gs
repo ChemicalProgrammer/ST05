@@ -3334,7 +3334,7 @@ function scenarioControlDiagnostics(result,equipment=[],config={}){
       add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
     }
   }
-  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
+  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,eventChainRounds:(rows.length?rows:[result]).map(r=>r.eventChains?{...r.eventChains,history:undefined}:null),interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
 }
 function scenarioIsPhysicalControl(change){
   return change?.originTier==='ZERO'&&!change.external&&!change.analysisOnly&&/\.(blockedTimeDelaySeconds|clearTimeDelaySeconds|backupSensorPositionMm|lpPrimeMm|conveyorSpeedMmPerSecond|conveyorSpeedFactorPercent|downstreamRampUpSeconds|startupTimeSeconds)$/.test(change.path||'');

@@ -14,6 +14,7 @@ const sourceFiles = [
   'src/simulation/PlantCalendarSchedule.js',
   'src/simulation/SimulationValidation.js',
   'src/simulation/DiscretePackageEngine.js',
+  'src/simulation/EventChainObserver.js',
   'src/simulation/LineSimulationEngine.js',
   'src/simulation/SimulationBatch.js',
   'src/simulation/SimulationWorkers.js',

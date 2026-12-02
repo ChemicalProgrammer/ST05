@@ -848,6 +848,8 @@ window.STMinimalMode=(function(){
     const locked=busy()||state.saving||!!state.activeCase?.archived;
     if(jointView?.sim===sim&&jointView.r===r&&jointView.record===record&&jointView.lang===document.documentElement.lang&&jointView.locked===locked)return;
     jointView={sim,r,record,lang:document.documentElement.lang,locked};host.replaceChildren();
+    el('minimal-portfolio-recalculate')?.remove();
+    el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
     host.append(node('strong',local('Base OEE','OEE base')+' '+number(p.base)+'% → '+local('Scenario OEE','OEE del escenario')+' '+number(p.oee)+'%'));
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
@@ -856,8 +858,9 @@ window.STMinimalMode=(function(){
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Variable','Variable'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(p.groups));
-    const button=node('button',local('Recalculate OEE','Recalcular OEE')),status=node('p');button.type='button';button.disabled=locked;
-    const clone=node('button',local('Clone with selected adjustments','Clonar con los ajustes seleccionados'));
+    const button=node('button',local('Recalculate selected adjustments','Recalcular con los ajustes seleccionados'));
+    button.id='minimal-portfolio-recalculate';button.type='button';button.disabled=locked;window.STIcons?.button(button,'refresh');
+    const clone=node('button',local('Clone simulation','Clonar simulación'));clone.id='minimal-portfolio-clone';
     clone.type='button';window.STIcons?.button(clone,'copy');
     function updateClone(){
       const selected=draft.filter(g=>g.enabled);
@@ -881,7 +884,7 @@ window.STMinimalMode=(function(){
       }catch(error){actions.error(error);}
       finally{cloningPortfolio=false;updateClone();}
     };
-    const dirty=()=>{updateClone();pendingPortfolio={record:p,groups:draft};status.textContent=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
+    const dirty=()=>{updateClone();pendingPortfolio={record:p,groups:draft};button.title=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
     draft.forEach(group=>{
       group.changes.forEach((c,index)=>{
         const row=body.insertRow(),info=STWhatIf.changeInfo(c,sim.equipment),[scale,unit]=scaledChange(c);
@@ -902,7 +905,8 @@ window.STMinimalMode=(function(){
       });
     });
     button.onclick=()=>{if([...table.querySelectorAll('input')].every(input=>input.reportValidity()))runPortfolio(draft);};
-    wrap.append(table);host.append(wrap,node('small',local('Contributions are measured in table order. Linked variables are tested together.','Los aportes se miden en el orden de la tabla. Las variables vinculadas se prueban juntas.')),status);const tools=node('div',null,'button-row');tools.append(button,clone);host.append(tools);
+    el('minimal-search').after(button,clone);
+    wrap.append(table);host.append(wrap);
   }
   async function runPortfolio(draft){
     if(busy()||state.saving||state.activeCase?.archived||!result()||actions.capturePlantLimits?.()===false)return;

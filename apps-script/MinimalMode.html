@@ -269,7 +269,7 @@ window.STMinimalMode=(function(){
   }
   let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
   const diagnosisWidths=[16,20,12,24,28];
-  const optimizationWidths=[7,10,14,19,10,10,9,9,12],traceWidths=[5,15,33,18,29];
+  const optimizationWidths=[6,9,13,14,13,10,10,7,7,11],traceWidths=[5,15,33,18,29];
   function setupDiagnosisColumns(wrapper,table,titles,es,widths=diagnosisWidths){
     const minimum=widths===optimizationWidths||widths===traceWidths?4:10;
     const head=table.createTHead();
@@ -838,6 +838,47 @@ window.STMinimalMode=(function(){
     }
     return model;
   }
+  function optimizationParameter(path,fallback){
+    const field=path.split('.').pop();
+    const machine=local('Machine','Máquina'),belt=local('Conveyor','Transportador');
+    const prime=local('Prime sensor','Sensor prime'),backup=local('Backup sensor','Sensor de bloqueo');
+    const labels={
+      nominalRatePerSecond:[machine,local('Production speed','Velocidad de producción')],
+      mtbfMinutes:[machine,local('Mean time between failures (MTBF)','Tiempo medio entre fallas (MTBF)')],
+      mttrMinutes:[machine,local('Mean repair time (MTTR)','Tiempo medio de reparación (MTTR)')],
+      conveyorSpeedMmPerSecond:[belt,local('Speed','Velocidad')],
+      conveyorSpeedFactorPercent:[belt,local('Speed factor','Factor de velocidad')],
+      blockedTimeDelaySeconds:[backup,local('Stop delay','Retardo de paro')],
+      clearTimeDelaySeconds:[backup,local('Release delay','Retardo de liberación')],
+      backupSensorPositionMm:[backup,local('Position from infeed','Posición desde la entrada')],
+      primeSensorPositionMm:[prime,local('Position from infeed','Posición desde la entrada')],
+      lpPrimeMm:[prime,local('Distance to discharge','Distancia a la descarga')],
+      lactMm:[belt,local('Installed length','Longitud instalada')],
+      downstreamRampUpSeconds:[local('Downstream machine','Máquina aguas abajo'),local('Ramp-up time','Tiempo de aceleración')],
+      startupTimeSeconds:[local('Upstream machine','Máquina aguas arriba'),local('Start-up time','Tiempo de arranque')]
+    };
+    return labels[field]||['—',tr(fallback)];
+  }
+  function separateSearchConfigurations(sim,signature){
+    const entries=sim.whatIf?.evaluations||[],configs=[];
+    for(const tier of tiers){
+      const entry=entries.filter(e=>e.sourceSimulationId===sim.id&&e.sourceSignature===signature&&
+        (!e.uiMode||e.uiMode==='minimal')&&(e.searchScope||e.tier)===tier&&
+        ['IMPROVEMENT_REPRODUCED','ENGINEERING_REVIEW_REQUIRED','NOT_REPRODUCED','SEARCH_BUDGET_REACHED'].includes(e.status)&&
+        !e.analysisOnly&&e.candidate&&e.evaluatedChanges?.length&&!e.evaluatedChanges.some(c=>c.analysisOnly))
+        .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')))[0];
+      if(!entry)continue;
+      const packages=new Map();
+      for(const c of entry.evaluatedChanges){
+        const key=JSON.stringify([c.equipmentId,tier==='MEDIUM'?'extension':c.packageId||c.targetId||c.path]);
+        if(!packages.has(key))packages.set(key,{tier,enabled:true,changes:[]});
+        const limits=sim.equipment.find(e=>e.id===c.equipmentId)?.characteristics?.plantLimits?.[c.path];
+        packages.get(key).changes.push({...c,min:limits?.min??null,max:limits?.max??null});
+      }
+      configs.push([...packages.values()]);
+    }
+    return configs;
+  }
   function scaledChange(change){
     if(change.path==='nominalRatePerSecond')return [60,tr('units/min')];
     if(change.path.endsWith('conveyorSpeedMmPerSecond'))return [.001,'m/s'];
@@ -869,7 +910,7 @@ window.STMinimalMode=(function(){
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
     if(!p.groups.length){host.append(node('p',local('No tested combination improved OEE.','Ninguna combinación probada mejoró el OEE.')));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table'),body=table.createTBody();
-    const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Variable','Variable'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
+    const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(p.groups));
     const button=node('button',local('Recalculate selected adjustments','Recalcular con los ajustes seleccionados'));
@@ -924,7 +965,8 @@ window.STMinimalMode=(function(){
         }
         const value=x=>x==null?'—':number(x*scale,5)+' '+unit;
         row.insertCell().textContent=info.equipment;
-        row.insertCell().textContent=tr(info.parameter);
+        const [element,quantity]=optimizationParameter(c.path,info.parameter);
+        row.insertCell().textContent=element;row.insertCell().textContent=quantity;
         for(const amount of [c.before??c.effective,p.groups[draft.indexOf(group)].enabled?c.after:null]){
           const cell=row.insertCell();cell.style.textAlign='right';cell.textContent=value(amount);
         }
@@ -978,9 +1020,12 @@ window.STMinimalMode=(function(){
       function progressTrial(f){searchProgress=Math.max(searchProgress,Math.min(99,100*(done+(Number(f)||0))/total));progress('minimal-search-progress',searchProgress);}
       const baseScreen=!draft&&active.length?(await metric(sim,screen,progressTrial)).oee:null;
       traceStep(local('Screening','Exploración'),local('Baseline','Base'),screen.durationSeconds+' s · '+screen.rounds+' × '+screen.numericalResolution+' · '+local('seed','semilla')+' '+screen.seed+(baseScreen==null?'':' · OEE '+number(baseScreen,3)+'%'));
+      function configurationKey(groups){
+        return JSON.stringify(groups.map(g=>JSON.stringify([g.tier,g.changes.map(c=>[c.equipmentId,c.path,c.after,c.replacementMaximumBpm,c.interventionType])])).sort());
+      }
       async function trial(groups){
         if(cancelled())throw Error('BATCH_CANCELLED');
-        const id=JSON.stringify(groups.map(g=>JSON.stringify(g.changes.map(c=>[c.equipmentId,c.path,c.after]))).sort());
+        const id=configurationKey(groups);
         if(seen.has(id)||!groups.length)return;
         seen.add(id);
         let model;
@@ -1012,15 +1057,31 @@ window.STMinimalMode=(function(){
         }
       }
       if(active.length&&draft&&!rank.length)throw Error(local('No feasible setting within these limits.','No hay un ajuste viable dentro de estos límites.'));
+      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature);
+      // Screen cross-tier unions and independently verify each saved tier on the original run.
+      const required=new Set();
+      if(benchmarks.length){
+        total+=2**benchmarks.length-1+benchmarks.length;
+        for(let mask=1;mask<2**benchmarks.length;mask++){
+          const chosen=benchmarks.filter((_,i)=>mask&(1<<i)),groups=chosen.flat();
+          await trial(groups);
+          if(chosen.length===1){
+            const key=configurationKey(groups);
+            const option=rank.find(row=>configurationKey(row.groups)===key);
+            if(option){required.add(option);traceStep(local('Independent CAPEX benchmark','Referencia CAPEX independiente'),describe(groups),local('Finalist','Finalista'),local('Retest the saved settings against the original baseline.','Verificar los ajustes guardados contra la base original.'));}
+          }
+        }
+      }
       rank.sort((a,b)=>b.oee-a.oee||a.groups.length-b.groups.length);
       let best={oee:draft&&active.length?-Infinity:plan.baseline.oee,groups:[]};
       const finalists=rank.slice(0,4);
-      const full=!draft&&rank.find(row=>row.groups.length===active.length);
+      const full=!draft&&rank.find(row=>configurationKey(row.groups)===configurationKey(active));
       if(full){
         if(!finalists.includes(full))finalists.push(full);
         traceStep(local('Full combination','Combinación completa'),describe(full.groups),local('Finalist','Finalista'),local('All shortlisted actions together are verified at the original duration regardless of screening rank.','Se verifican todas las acciones preseleccionadas juntas con la duración original, independientemente de su puesto en la exploración.'));
       }
-      rank.slice(4).forEach((option,i)=>{if(option===full)return;traceStep(local('Finalist selection','Selección de finalistas'),describe(option.groups),'OEE '+number(option.oee,4)+'%',local('Rank','Puesto')+' '+(i+5)+' / '+rank.length+' · '+local('4th place OEE','OEE del 4.º lugar')+' '+number(rank[3].oee,4)+'%. '+(option.oee===rank[3].oee?local('Equal OEE: fewer actions first, then trial order.','Empate en OEE: primero menos acciones y después el orden de ensayo.'):local('Below the four highest screening OEE values.','Por debajo de los cuatro mejores OEE de exploración.')));});
+      for(const option of required)if(!finalists.includes(option))finalists.push(option);
+      rank.slice(4).forEach((option,i)=>{if(finalists.includes(option))return;traceStep(local('Finalist selection','Selección de finalistas'),describe(option.groups),'OEE '+number(option.oee,4)+'%',local('Rank','Puesto')+' '+(i+5)+' / '+rank.length+' · '+local('4th place OEE','OEE del 4.º lugar')+' '+number(rank[3].oee,4)+'%. '+(option.oee===rank[3].oee?local('Equal OEE: fewer actions first, then trial order.','Empate en OEE: primero menos acciones y después el orden de ensayo.'):local('Below the four highest screening OEE values.','Por debajo de los cuatro mejores OEE de exploración.')));});
       traceStep(local('Original-run comparison','Comparación con la corrida original'),local('Baseline','Base'),plan.run.durationSeconds+' s · '+plan.run.rounds+' × '+(plan.run.numericalResolution||'PRECISE')+' · '+local('seed','semilla')+' '+plan.run.seed+' · OEE '+number(plan.baseline.oee,3)+'%');
       for(const option of finalists){
         const measured=await metric(jointModel(sim,option.groups),plan.run,progressTrial);

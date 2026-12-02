@@ -954,6 +954,33 @@ window.STMinimalMode=(function(){
     })};
   }
   let cloningPortfolio=false;
+  function enablePortfolioSelection(table){
+    const rows=Array.from(table.tBodies).flatMap(body=>Array.from(body.rows));
+    let anchor=null;
+    const interactive=target=>target.closest('input,button,select,textarea,a,[contenteditable="true"]');
+    function select(row,event){
+      const index=rows.indexOf(row),toggle=event.ctrlKey||event.metaKey,range=event.shiftKey&&anchor!==null;
+      const first=range?Math.min(anchor,index):index,last=range?Math.max(anchor,index):index;
+      rows.forEach((current,i)=>{
+        const previous=current.getAttribute('aria-selected')==='true',within=i>=first&&i<=last;
+        current.setAttribute('aria-selected',String(within?(range||!toggle||!previous):(toggle&&previous)));
+      });
+      if(!range)anchor=index;
+    }
+    for(const row of rows){
+      row.tabIndex=0;row.setAttribute('aria-selected','false');
+      row.addEventListener('click',event=>{if(!interactive(event.target))select(row,event);});
+      row.addEventListener('mousedown',event=>{if(event.shiftKey&&!interactive(event.target))event.preventDefault();});
+      row.addEventListener('keydown',event=>{
+        if(event.target!==row)return;
+        if(event.key===' '||event.key==='Enter'){event.preventDefault();select(row,event);}
+        if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+          const target=rows[rows.indexOf(row)+(event.key==='ArrowUp'?-1:1)];if(!target)return;
+          event.preventDefault();target.focus();if(event.shiftKey)select(target,event);
+        }
+      });
+    }
+  }
   function renderPortfolio(sim,r){
     let host=el('minimal-joint-actions');
     if(!host){host=node('div');host.id='minimal-joint-actions';el('minimal-scenario-cards').after(host);}
@@ -974,7 +1001,7 @@ window.STMinimalMode=(function(){
       host.append(node('p',reviewOnly?local('No confirmed improvement. Showing the best tested candidate for review.','Sin mejora confirmada. Se muestra el mejor candidato evaluado para revisión.'):local('No feasible candidates were evaluated. See Ctrl+Shift+D for the reasons.','No se evaluaron candidatos viables. Consulta los motivos en Ctrl+Shift+D.')));
       if(bestTested){host.append(node('p',bestTested.stage+' · '+rejectionReason(bestTested.rejectionReason||'NOT_CONFIRMED')+' · '+bestTested.candidate.durationSeconds/60+' min · OEE '+number(bestTested.baseline.oee,3)+'% → '+number(bestTested.candidate.oee,3)+'%','minimal-message'));}
     }
-    const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table'),body=table.createTBody();
+    const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('OEE gain (pp)','Aporte al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(tableGroups));
@@ -1020,7 +1047,8 @@ window.STMinimalMode=(function(){
       for(const [group,cell] of gainCells)cell.textContent=group.enabled&&Number.isFinite(group.gain)?(group.gain>0?'+':'')+number(group.gain,3):'—';
     }
     const dirty=()=>{updateTotal();updateClone();pendingPortfolio={record:p,groups:draft};button.title=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};
-    draft.forEach(group=>{
+    draft.forEach((group,groupIndex)=>{
+      const body=table.createTBody();body.dataset.actionGroup=String(groupIndex);
       group.changes.forEach((c,index)=>{
         const row=body.insertRow(),info=STWhatIf.changeInfo(c,sim.equipment),[scale,unit]=scaledChange(c);
         function grouped(){const cell=row.insertCell();cell.rowSpan=group.changes.length;return cell;}
@@ -1044,6 +1072,7 @@ window.STMinimalMode=(function(){
         if(!index){const cell=grouped();cell.style.textAlign='right';gainCells.push([group,cell]);if(!Number.isFinite(group.gain))cell.title=local('Only the complete package OEE was measured; individual effects are not additive.','Se midió el OEE del paquete completo; los efectos individuales no son aditivos.');}
       });
     });
+    enablePortfolioSelection(table);
     button.onclick=()=>{if([...table.querySelectorAll('input')].every(input=>input.reportValidity()))runPortfolio(draft);};
     updateTotal();
     if(tableGroups.length)el('minimal-search').after(button,clone);

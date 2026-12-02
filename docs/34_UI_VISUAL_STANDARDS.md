@@ -609,3 +609,6 @@ Case gallery cards, the welcome card and result/featured KPI cards share `--card
 ## Seguimiento de la búsqueda combinada
 
 Las barras de optimización de Basic no anteponen títulos ni descripciones al elemento de progreso; conservan el porcentaje y tiempo como salida. El diálogo Ctrl+Shift+D concentra el seguimiento: tabla de siete etapas numeradas, estado, tiempo, detalle y lote activo. La fila actual usa `--accent-soft` y `aria-current="step"`; los textos usan los tamaños y espacios compartidos. Los candidatos evaluados sin confirmación se muestran como propuestas de revisión y mantienen deshabilitada la clonación.
+
+
+La tabla de acciones combinadas organiza cada acción en un `tbody` propio. El hover de cualquier fila también resalta las celdas compartidas con `rowspan`; seleccionar una fila resalta sus celdas y las compartidas del grupo. Click selecciona una fila, Ctrl/Cmd alterna selección y Shift selecciona un intervalo. Enter/Espacio seleccionan la fila enfocada; las flechas desplazan el foco. Checkbox e inputs conservan su interacción y no modifican la selección visual de filas.

@@ -27,7 +27,7 @@ test('search windows respect shorter sources, material rare failures and schedul
  assert.equal(combinedScenarioSearchPlan({...original,eventsEnabled:false,commands:[{}]},[],'FAST').explorationRun.durationSeconds,300);
 });
 
-async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false,synergy=false}={}){
+async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false,synergy=false,overflowConfirmation=false}={}){
  const runtime={window:{}};vm.runInNewContext(script('SimulationEngine'),runtime);
  const api=runtime.window.STScenarioSearch,DOE=runtime.window.STScenarioDOE;
  const source=fs.readFileSync('apps-script/MinimalMode.html','utf8'),runSource=source.slice(source.indexOf('  async function runPortfolio('),source.indexOf('  function stopSearch('));
@@ -36,7 +36,7 @@ async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,
  const references=[[groups[0],groups[3]],[groups[1],groups[4]],[groups[2],groups[5],groups[8]]];
  const r={},sim={id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
  const label={textContent:''};
- const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}if(synergy){const ids=new Set(gs.flatMap(g=>g.changes.map(c=>c.equipmentId)));oee=50+(ids.has('site0')?2:0)+(ids.has('site1')?3:0)+(ids.has('site0')&&ids.has('site1')?4:0);}return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
+ const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}if(synergy){const ids=new Set(gs.flatMap(g=>g.changes.map(c=>c.equipmentId)));oee=50+(ids.has('site0')?2:0)+(ids.has('site1')?3:0)+(ids.has('site0')&&ids.has('site1')?4:0);}return {oee,throughput:oee,overflowUnits:overflowConfirmation&&units>0&&run.seed===original.seed+1000003?1:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
  const search={...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'})};
  const explorer={evaluate:async(model,_changes,cancelled,_offset,run,onProgress)=>{
   calls.push({groups:model.groups||[],run:{...run}});
@@ -100,4 +100,11 @@ test('removal contributions include interactions and do not get forced to sum to
 
 test('cancellation in attribution prevents further batches and does not save a partial new result',async()=>{
  const h=await combinedFixture({cancelStage:'Action contributions'});assert.equal(h.saves,0);assert.equal(h.sim.whatIf.jointOptimization,undefined);
+});
+
+
+test('a candidate rejected for overflow still receives diagnostic contributions without becoming confirmed',async()=>{
+ const h=await combinedFixture({overflowConfirmation:true}),out=h.sim.whatIf.jointOptimization;
+ assert.equal(out.status,'NO_CONFIRMED_IMPROVEMENT');assert.equal(out.oee,50);assert.equal(out.groups.length,0);assert.equal(out.bestTested.rejectionReason,'OVERFLOW_REGRESSION');
+ assert.equal(out.methodology.attribution.target,'REVIEW_CANDIDATE');assert.equal(out.methodology.attribution.status,'COMPLETE');assert(out.bestTested.groups.every(g=>Number.isFinite(g.gain)));assert.equal(out.methodology.originalVerification.length,0);
 });

@@ -282,18 +282,24 @@ window.STEquipmentTable=(function(){
   function startGesture(event,handle,onMove,onEnd,onCancel){
     if(event.button!==0||gesture)return;
     event.preventDefault();
-    var pointer=event.pointerId;
+    var pointer=event.pointerId,lastPressed=event;
     function matches(e){return e.pointerId===pointer;}
     function cleanup(){
       window.removeEventListener('pointermove',move);
       window.removeEventListener('pointerup',end);
       window.removeEventListener('pointercancel',cancel);
       window.removeEventListener('keydown',escape);
+      window.removeEventListener('blur',blur);
       handle.removeEventListener('lostpointercapture',lost);
       gesture=null;
       if(handle.hasPointerCapture?.(pointer))handle.releasePointerCapture(pointer);
     }
-    function move(e){if(matches(e))onMove(e);}
+    function move(e){
+      if(!matches(e))return;
+      if(!(e.buttons&1)){end(lastPressed);return;}
+      lastPressed=e;onMove(e);
+    }
+    function blur(){cancel();}
     function end(e){if(matches(e)){cleanup();onEnd(e);}}
     function cancel(e){if(!e||matches(e)){cleanup();onCancel?.();}}
     function escape(e){if(e.key==='Escape'){e.preventDefault();cancel();}}
@@ -303,6 +309,7 @@ window.STEquipmentTable=(function(){
     window.addEventListener('pointerup',end);
     window.addEventListener('pointercancel',cancel);
     window.addEventListener('keydown',escape);
+    window.addEventListener('blur',blur);
     handle.addEventListener('lostpointercapture',lost);
     try{handle.setPointerCapture?.(pointer);}catch(_){/* Pointer may already be released. */}
   }

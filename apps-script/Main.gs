@@ -56,6 +56,12 @@ function startupResponse_(response,stage) {
   return response;
 }
 
+function getGalleryPalettes(){
+  return executeServerAction_(function(user){
+    return getCaseCatalog_(user).cases.map(function(item){return {id:item.id,revision:item.revision,caseAppearance:item.caseAppearance};});
+  });
+}
+
 function refreshCaseCatalog(request) {
   return executeServerAction_(function(user){return refreshCaseCatalog_(user,request?.cursor||null);});
 }

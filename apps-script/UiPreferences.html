@@ -93,14 +93,16 @@ window.STPreferences = (function() {
   }
   function loadCaseColors(){
     var record=caseProvider?.();
+    separateCaseColors=read('separateCaseColors')==='yes';
+    generalColors=storedColors();
     caseColorsOwner=separateCaseColors&&record?record.id:null;
     caseColors=caseColorsOwner?(savedCaseColors(record)||{...generalColors}):null;
-    if(caseColors&&!colorsEqual(caseColors,generalColors)){
-      generalColors={...caseColors};
-      write('accent',generalColors.accent);write('secondaryAccent',generalColors.secondaryAccent);
-    }
+
     syncSeparateColorsCheckbox();renderColors();
   }
+  window.addEventListener('storage',function(event){
+    if(!caseProvider?.()&&[key+'separateCaseColors',key+'accent',key+'secondaryAccent'].includes(event.key))loadCaseColors();
+  });
   function caseColorsNeedSave(){
     return caseColorActive()&&!colorsEqual(currentColors(),savedCaseColors(caseProvider()));
   }
@@ -122,7 +124,7 @@ window.STPreferences = (function() {
     if(caseColorActive()){
       caseColorsOwner=caseProvider().id;caseColors={...before,[name]:value};
     }
-    generalColors={...before,[name]:value};saved=write(name,value);
+    else {generalColors={...before,[name]:value};saved=write(name,value);}
     renderColors();
     if(caseColorActive()&&!colorsEqual(before,currentColors()))caseColorsChanged?.();
     return saved;

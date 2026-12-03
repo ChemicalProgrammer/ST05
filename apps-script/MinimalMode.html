@@ -749,10 +749,6 @@ window.STMinimalMode=(function(){
     var active=isMinimal()&&!!state.activeCase,sim=active?owner():null,k=active?ownerKey():null;
     var workspace=el('minimal-workspace'),becameVisible=active&&workspace.classList.contains('hidden');
     workspace.classList.toggle('hidden',!active);
-    const formulas=el('open-calculation-reference');
-    formulas.classList.toggle('hidden',!active);
-    const formulaLabel=document.documentElement.lang==='es'?'Fórmulas de cálculo':'Calculation formulas';
-    formulas.title=formulaLabel;formulas.setAttribute('aria-label',formulaLabel);
     el('settings-case-report').hidden=isMinimal();
     window.STLinePerformance?.syncBasicSection?.(active,sim,k!==lastOwner);
     if(becameVisible)window.STEquipmentTable?.refresh();
@@ -1921,6 +1917,11 @@ window.STMinimalMode=(function(){
       }
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){
         const key=event.key?.toLowerCase();
+        if(key==='f'){
+          event.preventDefault();
+          if(!event.repeat)window.STCalculationReference.open();
+          return;
+        }
         if(key==='o'||key==='i'){
           event.preventDefault();
           if(event.repeat)return;

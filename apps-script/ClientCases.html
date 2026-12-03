@@ -6,9 +6,30 @@
       });
     }
     function packCasePayload(payload){return window.STCaseTransport.pack(payload,caseTransferRequest);}
+    var editorLease=null,leaseTimer=null;
+    function releaseEditor(lease){
+      if(lease)google.script.run.withFailureHandler(function(){}).releaseCaseEditor(lease.id,lease.token);
+    }
+    function detachEditor(){
+      clearInterval(leaseTimer);leaseTimer=null;
+      var previous=editorLease;editorLease=null;releaseEditor(previous);
+    }
+    function renewEditor(){
+      var lease=editorLease;
+      if(!lease||lease.pending||lease.lost)return;
+      lease.pending=true;
+      google.script.run.withFailureHandler(function(){lease.pending=false;}).withSuccessHandler(function(response){
+        lease.pending=false;
+        if(editorLease!==lease||response?.error?.code!=='CASE_CONFLICT')return;
+        lease.lost=true;showError(response.error);
+      }).renewCaseEditor(lease.id,lease.token);
+    }
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)renewEditor();});
     function sendCaseSave(payload,done){
       var epoch=state.requestEpoch;
-      packCasePayload(payload).then(function(wire){if(epoch===state.requestEpoch)callServer('saveCase',[wire],done);}).catch(function(error){if(epoch===state.requestEpoch)done({ok:false,error:{code:error.code||'CASE_TRANSFER_FAILED',message:error.message}});});
+      var lease=editorLease;
+      if(!lease||lease.id!==payload.id||lease.lost){done({ok:false,error:{code:'CASE_CONFLICT',message:'Esta ventana ya no puede guardar. Exporta el borrador antes de recargar.'}});return;}
+      packCasePayload(payload).then(function(wire){if(epoch===state.requestEpoch)callServer('saveCase',[wire,lease.token],done);}).catch(function(error){if(epoch===state.requestEpoch)done({ok:false,error:{code:error.code||'CASE_TRANSFER_FAILED',message:error.message}});});
     }
     var localCalculations=0;
     function activity(){
@@ -113,6 +134,7 @@
     async function showCaseHome() {
       try { if(!await leaveCase())return false; } catch(error) { showError(error); return false; }
       state.openSequence += 1;
+      detachEditor();
       cancelRoundSession();stopPlaybackTimer();
       sheetImport.close();
       state.activeCase = null;
@@ -294,6 +316,7 @@ function createDemoCase() {
         var deletedActiveCase = state.activeCase && state.activeCase.id === caseId;
         if (deletedActiveCase) {
           stopPlaybackTimer();
+          detachEditor();
           state.activeCase = null;
           STPreferences.loadCaseColors?.();
           STSubsection.restoreAll();
@@ -312,12 +335,12 @@ function createDemoCase() {
       });
     }
 
-function showArchivedCase(record){
+function showArchivedCase(record,occupied=false){
       const es=document.documentElement.lang==='es',dialog=document.createElement('dialog');
       dialog.className='archive-preview';dialog.setAttribute('aria-labelledby','archive-preview-name');
       const title=document.createElement('h2');title.id='archive-preview-name';title.textContent=record.name;
       const note=document.createElement('p');
-      note.textContent=es?'Caso archivado de solo lectura. Desarchívalo en la galería para editarlo.':'Archived case · Read only. Unarchive it in the gallery to edit it.';
+      note.textContent=occupied?(es?'Solo lectura. Otra ventana está editando este caso.':'Read only. Another window is editing this case.'):es?'Caso archivado de solo lectura. Desarchívalo en la galería para editarlo.':'Archived case · Read only. Unarchive it in the gallery to edit it.';
       const close=document.createElement('button');close.type='button';close.textContent=es?'Cerrar':'Close';close.onclick=()=>dialog.close();
       dialog.append(title,note);
       function section(parent,label,value){
@@ -341,10 +364,14 @@ function showArchivedCase(record){
     async function openCase(caseId, initialView) {
       try{if(!await leaveCase())return;}catch(error){showError(error);return;}
       var sequence = ++state.openSequence;
-      callServer('getCase', [caseId,state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL'], function(response) {
-        if(sequence !== state.openSequence) return;
-        if (!response.ok) return showError(response.error);
-        if(response.data.archived){showArchivedCase(response.data);return;}
+      callServer('openCaseEditor',[caseId,state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL',editorLease?.id===caseId?editorLease.token:null],function(response){
+        const opened=response.data;
+        if(sequence!==state.openSequence){if(opened?.token)releaseEditor({id:caseId,token:opened.token});return;}
+        if(!response.ok)return showError(response.error);
+        if(opened.access!=='EDIT'){showArchivedCase(opened.record,opened.access==='READ_ONLY');return;}
+        detachEditor();editorLease={id:caseId,token:opened.token};
+        leaseTimer=setInterval(renewEditor,60000);
+        response.data=opened.record;
         cancelRoundSession();stopPlaybackTimer();
         var preference=null;
         try{preference=JSON.parse(STPreferences.read(caseViewKey(caseId)));}catch(ignore){}
@@ -524,6 +551,7 @@ function showArchivedCase(record){
       if(preserve){next.equipment=cloneJson(simulation.equipment);captureSimulationView();}
       else if(simulation){var before=JSON.stringify([simulation.equipment,simulation.dynamicConfig]);simulation.equipment=cloneJson(next.equipment);simulation.dynamicConfig=cloneJson(run);if(before!==JSON.stringify([simulation.equipment,simulation.dynamicConfig]))simulation.updatedAt=new Date().toISOString();captureSimulationView();}
       next.simulations=state.activeCase.simulations;
+      next.expectedRevision=state.activeCase.revision;
       return fitCaseSave(STPreferences.captureCaseColors(cloneJson(next)));
     }
     // Export the available full numerical history before any Drive save budget.

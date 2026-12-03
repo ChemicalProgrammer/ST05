@@ -1221,27 +1221,11 @@ window.STMinimalMode=(function(){
     el('minimal-portfolio-recalculate')?.remove();
     el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
-    if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
     const historicalTest=(p.methodology?.confirmation||[]).slice().sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
     const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.rejectionReason||historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
     const hasConfirmed=p.groups.some(g=>g.enabled)&&(!p.status||p.status==='CONFIRMED_IMPROVEMENT');
     const reviewOnly=!hasConfirmed&&!!bestTested?.groups?.length;
     const tableGroups=hasConfirmed?p.groups:bestTested?.groups||p.groups;
-    if(!hasConfirmed){
-      host.append(node('p',reviewOnly?(bestTested.check?.passed&&bestTested.rejectionReason==='OVERFLOW_REGRESSION'
-        ?local('Production gain passed in the evaluated window. Candidate held for simulated product loss.','La mejora de producción pasó la prueba en la ventana evaluada. Candidato retenido por aumento de la pérdida simulada.')
-        :local('Candidate under review.','Candidato en revisión.')):local('No feasible candidates were evaluated. See Ctrl+Shift+D for the reasons.','No se evaluaron candidatos viables. Consulta los motivos en Ctrl+Shift+D.')));
-      if(bestTested){host.append(node('p',bestTested.stage+' · '+rejectionReason(bestTested.rejectionReason||'NOT_CONFIRMED')+' · '+bestTested.candidate.durationSeconds/60+' min · OEE '+number(bestTested.baseline.oee,3)+'% → '+number(bestTested.candidate.oee,3)+'%'+(Number.isFinite(bestTested.baseline.overflowUnits)&&Number.isFinite(bestTested.candidate.overflowUnits)?' · '+local('Overflow','Desbordamiento')+' '+number(bestTested.baseline.overflowUnits,3)+' → '+number(bestTested.candidate.overflowUnits,3):''),'minimal-message'));}
-    }
-    if(reviewOnly&&bestTested.check?.passed&&Number.isFinite(bestTested.baseline?.throughput)&&Number.isFinite(bestTested.candidate?.throughput)){
-      host.append(node('p',local('Production rate','Tasa de producción')+' '+number(bestTested.baseline.throughput,2)+' → '+number(bestTested.candidate.throughput,2)+' '+(bestTested.candidate.unitOfFlow||'')+'/min','minimal-message'));
-    }
-    if(reviewOnly&&p.methodology?.fullHorizonConfirmation===null&&!p.methodology.originalVerification?.length){
-      host.append(node('p',local('Original-duration verification was not run.','No se ejecutó la verificación a la duración original.'),'minimal-message'));
-    }
-    const contribution=p.methodology?.attribution;
-    if(contribution?.basis==='MARGINAL_REMOVAL'&&['COMPLETE','PARTIAL'].includes(contribution.status)&&contribution.observations?.length){host.append(node('p',local('Approximate marginal contributions','Aportes marginales aproximados')+' · '+contribution.run.durationSeconds/60+' min × '+contribution.run.rounds+' · '+(hasConfirmed?local('Effects can overlap; the total is the measured original-run OEE.','Los efectos pueden solaparse; el total es el OEE medido de la corrida original.'):local('Effects estimated by removing one action at a time from the review candidate.','Efectos estimados al retirar una acción a la vez del candidato en revisión.')),'minimal-message'));}
-    else if(reviewOnly){host.append(node('p',local('Contributions were not calculated for this saved candidate. Recalculate to evaluate them.','Los aportes no se calcularon para este candidato guardado. Recalcula para evaluarlos.'),'minimal-message'));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('Marginal OEE gain (pp)','Aporte marginal al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
@@ -1301,19 +1285,41 @@ window.STMinimalMode=(function(){
       }catch(error){actions.error(error);}
       finally{cloningPortfolio=false;updateClone();}
     };
-    const foot=table.createTFoot().insertRow(),totalLabel=node('th'),totalValue=node('td');
-    totalLabel.scope='row';totalLabel.colSpan=labels.length-1;
-    totalValue.style.textAlign='right';totalValue.setAttribute('aria-live','polite');
-    foot.append(totalLabel,totalValue);
+    const foot=table.createTFoot().insertRow(),cell=foot.insertCell();
+    cell.colSpan=labels.length;
+    const card=node('div',null,'metric-card metric-card--result portfolio-total-kpi');
+    const totalLabel=node('span'),totalValue=node('strong',null,'metric-value');
+    card.setAttribute('aria-live','polite');card.setAttribute('aria-atomic','true');
+    card.append(totalLabel,totalValue);cell.append(card);
+    let shown=null,animation=0;
     const gainCells=[];
     function updateTotal(){
       const selected=draft.filter(g=>g.enabled);
-      const estimated=selected.length>0&&draft.some((g,i)=>g.enabled!==tableGroups[i].enabled||
-        g.enabled&&g.changes.some((c,j)=>c.min!==tableGroups[i].changes[j].min||c.max!==tableGroups[i].changes[j].max));
-      const total=reviewOnly?(!estimated?bestTested.candidate.oee:null):!selected.length?p.base:!estimated?p.oee:p.methodology?.attribution?.basis!=='MARGINAL_REMOVAL'&&selected.every(g=>Number.isFinite(g.gain))?p.base+selected.reduce((sum,g)=>sum+g.gain,0):null;
-      totalLabel.textContent=reviewOnly?local('Test-window OEE · unconfirmed','OEE de la ventana de prueba · sin confirmar'):estimated?local('Total · estimated OEE','Total · OEE estimado'):local('Total · simulated OEE','Total · OEE simulado');
-      if(p.methodology?.policy==='MECHANISM_GUIDED_CAPEX_DOE_V5')totalLabel.textContent=reviewOnly?local('Comparable efficiency · unconfirmed','Eficiencia comparable · sin confirmar'):estimated?local('Comparable efficiency · estimate pending','Eficiencia comparable · estimación pendiente'):local('Total · comparable efficiency','Total · eficiencia comparable');
-      totalValue.textContent=Number.isFinite(total)?number(total,2)+'%':'—';
+      const changed=draft.filter((g,i)=>!!g.enabled!==!!tableGroups[i].enabled);
+      const edited=draft.some((g,i)=>g.enabled&&g.changes.some((c,j)=>
+        c.min!==tableGroups[i].changes[j].min||c.max!==tableGroups[i].changes[j].max));
+      const measured=reviewOnly?bestTested.candidate.oee:p.oee;
+      const baseline=reviewOnly?bestTested.baseline.oee:p.base;
+      let total=measured,label=reviewOnly?local('OEE · unconfirmed candidate','OEE · candidato sin confirmar'):local('Simulated OEE','OEE simulado');
+      if(!selected.length){total=baseline;label=local('Baseline OEE','OEE base');}
+      else if(edited||changed.length){
+        total=!edited&&changed.every(g=>Number.isFinite(g.gain))?changed.reduce((sum,g)=>sum+(g.enabled?g.gain:-g.gain),measured):null;
+        label=Number.isFinite(total)?local('Estimated OEE','OEE estimado'):local('OEE · recalculate','OEE · recalcular');
+      }
+      totalLabel.textContent=label;
+      cancelAnimationFrame(animation);
+      const start=shown;
+      const paint=value=>{shown=value;totalValue.textContent=Number.isFinite(value)?number(value,2)+'%':'—';};
+      if(Number.isFinite(total)&&Number.isFinite(start)&&total!==start&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+        const begin=performance.now();
+        function tick(now){
+          if(!card.isConnected)return;
+          const t=Math.min(1,(now-begin)/260);
+          paint(t===1?total:start+(total-start)*(1-Math.pow(1-t,3)));
+          if(t<1)animation=requestAnimationFrame(tick);
+        }
+        animation=requestAnimationFrame(tick);
+      }else paint(total);
       for(const [group,cell] of gainCells)cell.textContent=group.enabled&&Number.isFinite(group.gain)?(group.gain>0?'+':'')+number(group.gain,3):'—';
     }
     const dirty=()=>{updateTotal();updateClone();pendingPortfolio={record:p,groups:draft};button.title=local('Changes pending recalculation.','Cambios pendientes de recalcular.');};

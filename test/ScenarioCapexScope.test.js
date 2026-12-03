@@ -39,11 +39,13 @@ test('CAPEX categories are mutually exclusive and old retrofit or inherited-cate
   assert(!scenarioCategoryAllows({path:'nominalRatePerSecond',before:2,after:2.1},'ZERO'));
 });
 
-test('every mode ranks at most three new accumulation sites and preserves all machine operating inputs',()=>{
+test('every mode retains all admissible accumulation sites before experimental selection and preserves machine operating inputs',()=>{
   for(const mode of ['BASIC','STANDARD','ADVANCE']){
     const simulation=bufferFixture(mode),before=structuredClone(simulation),plan=planScenarios(simulation);
     const packages=plan.candidates.filter(c=>c.tier==='MEDIUM'&&c.canApply);
-    assert.equal(packages.length,3);
+    const physicalSites=simulation.equipment.filter(e=>e.type==='CONVEYOR').map(e=>e.id).sort();
+    assert.deepEqual(packages.map(p=>p.equipmentId).sort(),physicalSites,'the planning stage must not discard a physical site because three others were generated first');
+    assert(packages.length>3);
     assert(packages.some(p=>p.evidence.criticalEquipmentIds.length));
     for(const candidate of packages){
       assert.equal(candidate.kind,'BUFFER_RECOVERY');
@@ -51,7 +53,7 @@ test('every mode ranks at most three new accumulation sites and preserves all ma
       assert(candidate.evidence.addedLengthMm>0);
       assert(candidate.changes.every(c=>c.interventionType==='ACCUMULATION'&&c.originTier==='MEDIUM'&&c.packageId));
     }
-    for(const count of [1,2,3]){
+    for(const count of [1,4,packages.length]){
       const changes=packages.slice(0,count).flatMap(p=>p.changes),copy=applyScenarioChanges(simulation,changes,{tier:'MEDIUM'});
       assert.equal(copy.equipment.length,simulation.equipment.length,'new physical sections attach to existing transport sites');
       assert.deepEqual(copy.equipment.filter(e=>e.type!=='CONVEYOR'),simulation.equipment.filter(e=>e.type!=='CONVEYOR'));
@@ -61,16 +63,18 @@ test('every mode ranks at most three new accumulation sites and preserves all ma
   }
 });
 
-test('Medium rejects four sites, incomplete buffer packages and cross-category controls',()=>{
+test('Medium permits four admissible sites while rejecting incomplete packages, cross-category controls and oversized change lists',()=>{
   const simulation=bufferFixture(),packages=planScenarios(simulation).candidates.filter(c=>c.tier==='MEDIUM'&&c.canApply),first=packages[0];
   const length=first.changes.find(c=>c.path==='processData.geometry.lactMm');
   assert.throws(()=>applyScenarioChanges(simulation,[length],{tier:'MEDIUM'}),/PACKAGE_INCOMPLETE/);
   assert.throws(()=>applyScenarioChanges(simulation,first.changes.filter(c=>c.path!==length.path),{tier:'MEDIUM'}),/ACCUMULATION_GEOMETRY_REQUIRED/);
   const machines=simulation.equipment.filter(e=>e.type!=='CONVEYOR'),reliability={equipmentId:machines[0].id,path:'noiseProfile.reliability.mttrMinutes',before:1,after:.8,external:true,interventionType:'MAINTENANCE',originTier:'ZERO',justification:'Operational target'};
   assert.throws(()=>applyScenarioChanges(simulation,[...first.changes,reliability],{tier:'MEDIUM'}),/CATEGORY_MISMATCH/);
-  const lengths=simulation.equipment.filter(e=>e.type==='CONVEYOR').slice(0,4).map(e=>({equipmentId:e.id,path:length.path,before:1000,after:2000,originTier:'MEDIUM',interventionType:'ACCUMULATION'}));
-  assert.equal(SCENARIO_POLICY.maxAccumulationSites,3);
-  assert.throws(()=>applyScenarioChanges(simulation,lengths,{tier:'MEDIUM'}),/ACCUMULATION_SITE_LIMIT/);
+  const fourSites=packages.slice(0,4).flatMap(p=>p.changes);
+  assert.equal(new Set(fourSites.map(c=>c.equipmentId)).size,4);
+  assert.doesNotThrow(()=>applyScenarioChanges(simulation,fourSites,{tier:'MEDIUM'}));
+  assert.equal(SCENARIO_POLICY.maxAccumulationSites,SCENARIO_POLICY.maxChanges,'site safety is bounded by the general change envelope, not a three-site CAPEX quota');
+  assert.throws(()=>applyScenarioChanges(simulation,Array.from({length:SCENARIO_POLICY.maxChanges+1},()=>({...length})),{tier:'MEDIUM'}),/INVALID_CHANGES/);
 });
 
 test('Medium DOE varies capacity with coupled sensor geometry and never invents a missing sensor baseline',()=>{
@@ -96,7 +100,10 @@ test('Medium DOE varies capacity with coupled sensor geometry and never invents 
 test('High automatic replacements are bounded whole-machine engineering hypotheses in every mode',()=>{
   for(const mode of ['BASIC','STANDARD','ADVANCE']){
     const simulation=replacementFixture(mode),before=structuredClone(simulation),candidates=planScenarios(simulation).candidates.filter(c=>c.tier==='HIGH'&&c.canApply);
-    assert(candidates.length>0&&candidates.length<=3);
+    const machines=simulation.equipment.filter(e=>e.type!=='CONVEYOR'&&e.processData?.productApplies!==false);
+    const reliabilityTargets=machines.filter(e=>e.noiseProfile?.reliability?.mtbfMinutes>0&&e.noiseProfile?.reliability?.mttrMinutes>0);
+    assert(candidates.length>3&&candidates.length<=machines.length);
+    assert(reliabilityTargets.every(e=>candidates.some(c=>c.equipmentId===e.id)),'every admissible machine target must reach mechanism selection');
     for(const candidate of candidates){
       assert(candidate.analysisOnly);assert.equal(candidate.evidence.targetFeasibility,'NOT_ESTABLISHED');assert.equal(candidate.evidence.supplierTarget,false);
       assert(candidate.changes.every(c=>c.analysisOnly&&c.external&&c.interventionType==='REPLACEMENT'&&c.packageId&&c.targetId));

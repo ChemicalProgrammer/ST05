@@ -1,4 +1,5 @@
 import {scenarioMeanSummary} from './ScenarioStatistics.js';
+import {summarizeObservationTables} from './ObservationTables.js';
 
 const optimizationField = c => c.equipmentId+':'+c.path;
 const optimizationContinuous = f => Number.isFinite(f.before)&&Number.isFinite(f.low)&&Number.isFinite(f.high)&&f.high>f.low&&!f.packageChanges&&!f.external&&!f.analysisOnly&&!f.path.startsWith('noiseProfile.reliability.')&&f.path!=='nominalRatePerSecond';
@@ -7,7 +8,7 @@ const optimizationContinuous = f => Number.isFinite(f.before)&&Number.isFinite(f
 // Prime counters are sub-states, and propagated downtime is never added again.
 // Aggregate reports cannot identify timestamp-level root causes; preserve that
 // limitation instead of presenting equipment exposure as additive line loss.
-export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
+export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.8}={}){
   const reference=diagnosis?.equipment?.find(e=>e.equipmentId===diagnosis.referenceId);
   const states=[['FAILURE','failureSeconds'],['MICROSTOP','microStopSeconds'],['STARVATION','starvedSeconds'],['BLOCKING','blockedSeconds']]
     .map(([kind,field])=>({kind,seconds:reference?.[field]})).filter(r=>Number.isFinite(r.seconds)&&r.seconds>0).sort((a,b)=>b.seconds-a.seconds);
@@ -46,7 +47,109 @@ export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
   }).sort((a,b)=>b.lossPriority-a.lossPriority);
   return {chains,causalComplete,incidentPolicy:incidentAccounting?'INCIDENT_ORIGIN_EXCLUSIVE_V1':null,catalogVersion:incidentAccounting?available[0].catalogVersion:null,incidentDetailTruncated:available.some(o=>o.incidentCoverage?.complete===false),observedRounds:available.length,expectedRounds:controls?.rounds||1,observedSeconds,historyTruncated,untransmittedOrigins:causalComplete?available.flatMap((o,i)=>(o.roots||[]).filter(r=>!groups(o).some(b=>b.seconds>0&&(b.origins||[]).includes(r.key))).map(r=>({...r,round:i+1}))):[],policy:causalComplete?'REFERENCE_CHAIN_PARETO_V2':'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:causalComplete?chains.reduce((n,c)=>n+c.seconds,0):total,referenceStateSeconds:total,states,recommendations,
     attribution:causalComplete?'CONNECTED_GATES_HYPOTHESES':'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
-    interpretation:'85% allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
+    interpretation:'Pareto coverage allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
+}
+
+const mechanismCatalogByState={FAILURE:'F01',MICRO_STOP:'F02',WAITING_FOR_PRIME:'F05',STARVED:'F05',BLOCKED:'F06',BACKUP_STOP:'F06'};
+const mechanismControlRules={
+  PRIME:{mechanism:'RESTART_PERMISSION_AND_RESERVE',direct:['F13'],patterns:['F12','F13'],symptoms:['F05'],fields:['primeWait','earlyEmpty']},
+  CLEAR_DELAY:{mechanism:'RELEASE_TIMING',direct:['F11'],patterns:['F10','F11'],fields:['clearWaitSeconds','reblock']},
+  BACKUP_DELAY:{mechanism:'STOP_DETECTION_TIMING',direct:['F08'],patterns:['F08','F09'],fields:['pulseCommands','delayReserveLoss','pulse']},
+  BACKUP_POSITION:{mechanism:'STOPPING_RESERVE',direct:[],patterns:['F07','F09','F10','F17'],fields:['stopOverflow','coverageReserveShortfall']},
+  LENGTH:{mechanism:'USABLE_ACCUMULATION',direct:[],patterns:['F07','F09','F17'],symptoms:['F05','F06'],fields:['full','starved','blocked','overflowSeconds']},
+  SPEED:{mechanism:'TRANSPORT_AND_RESTART_SUPPLY',direct:[],patterns:['F12','F14','F18'],fields:['starts','primeCoveredStarvedSeconds']}
+};
+function mechanismRecommendationKind(r){
+  if(r.kind)return r.kind;
+  const p=r.path||'';
+  return /mtbfMinutes$/.test(p)?'MTBF':/mttrMinutes$/.test(p)?'MTTR':/nominalRatePerSecond$/.test(p)?'CAPACITY':/clearTimeDelaySeconds$/.test(p)?'CLEAR_DELAY':/blockedTimeDelaySeconds$/.test(p)?'BACKUP_DELAY':/backupSensorPositionMm$/.test(p)?'BACKUP_POSITION':/(primeSensorPositionMm|lpPrimeMm)$/.test(p)?'PRIME':/lactMm$/.test(p)?'LENGTH':/conveyorSpeed/.test(p)?'SPEED':null;
+}
+function mechanismEvidenceSeconds(r){
+  const timeFields=new Set(['primeWait','clearWaitSeconds','overflowSeconds','blocked','starved']);
+  const values=(r.evidence||[]).filter(e=>timeFields.has(e.field)&&Number.isFinite(e.value)&&e.value>0).map(e=>e.value*(e.unit==='min'?60:1));
+  return values.length?Math.max(...values):0;
+}
+
+// This contract selects hypotheses, not demonstrated causal gains. A factor
+// receives reference priority only through its specific physical mechanism.
+// Concurrent exposure remains a single question requiring discrimination.
+export function buildMechanismExperimentPlan(diagnosis,controls,{coverage=.8}={}){
+  const pareto=prioritizeScenarioLosses(diagnosis,controls,{coverage});
+  const sources=(controls?.eventChainRounds||[]).filter(o=>o?.schema==='LINE_EVENT_CHAINS_V1'&&o.referenceId===diagnosis?.referenceId);
+  const tables=summarizeObservationTables(sources.map(eventChains=>({eventChains})),{expectedRounds:controls?.rounds||sources.length||1});
+  const relationLabels=new Map(tables.relations.map(r=>[r.key,r]));
+  const eventLabels=new Map(tables.events.map(e=>[JSON.stringify([e.equipmentId,e.catalogId]),e.id]));
+  const grouped=new Map(),divisor=sources.length||1;
+  if(pareto.causalComplete)for(const source of sources)for(const group of source.lossGroups||source.buckets||[]){
+    let current=grouped.get(group.key);
+    if(!current){current={...group,catalogId:group.catalogId||mechanismCatalogByState[group.state],role:group.role||(group.equipmentId?'TRIGGER':group.key==='COMPETING_ORIGINS'?'CONCURRENT':'UNRESOLVED'),seconds:0,originSeconds:0,members:new Set(),origins:new Set(),links:new Map(),events:new Map()};grouped.set(group.key,current);}
+    current.seconds+=(group.seconds||0)/divisor;current.originSeconds+=(group.originSeconds||0)/divisor;
+    for(const id of group.members||[])current.members.add(id);
+    for(const key of group.origins||[])current.origins.add(key);
+    for(const link of group.links||[])current.links.set(JSON.stringify(link),link);
+    for(const event of group.events||[]){const key=JSON.stringify([event.equipmentId,event.catalogId]);let row=current.events.get(key);if(!row){row={equipmentId:event.equipmentId,catalogId:event.catalogId,seconds:0};current.events.set(key,row);}row.seconds+=(event.seconds||0)/divisor;}
+  }
+  const priorities=new Map(pareto.chains.map(c=>[c.key,c]));
+  const relations=[...grouped.values()].map(c=>({...c,primary:priorities.get(c.key)?.primary===true,share:priorities.get(c.key)?.share||0,cumulativeShare:priorities.get(c.key)?.cumulativeShare||0,relationId:relationLabels.get(c.key)?.id||null,causeEventIds:relationLabels.get(c.key)?.causeEventIds||(c.equipmentId?[eventLabels.get(JSON.stringify([c.equipmentId,c.catalogId]))].filter(Boolean):[])}));
+  const zones=new Map((controls?.zones||[]).map(z=>[z.equipmentId,z]));
+  const machines=new Map((controls?.machines||diagnosis?.equipment||[]).map(m=>[m.equipmentId,m]));
+  const mechanismRegistry=new Map();
+  function register(r,match){
+    const key=(match.relationKey||'LOCAL')+':'+match.mechanism+':'+match.role+':'+r.equipmentId;
+    let mechanism=mechanismRegistry.get(key);
+    if(!mechanism){mechanism={id:key,relationKey:match.relationKey,relationId:match.relationId,causeEventIds:match.causeEventIds,mechanism:match.mechanism,role:match.role,primary:match.primary,referenceSeconds:match.referenceSeconds,prioritySeconds:match.prioritySeconds,needsDiscrimination:match.needsDiscrimination,factorPaths:[],factors:[],admissibility:'PHYSICAL_LEVELS_AND_PACKAGES_REQUIRE_VALIDATION',evidenceScope:match.evidenceScope};mechanismRegistry.set(key,mechanism);}
+    if(!mechanism.factorPaths.includes(r.path))mechanism.factorPaths.push(r.path);
+    if(!mechanism.factors.some(f=>f.equipmentId===r.equipmentId&&f.path===r.path))mechanism.factors.push({equipmentId:r.equipmentId,path:r.path,tier:r.tier,kind:r.kind,packageRule:r.tier==='HIGH'?'ATOMIC_REPLACEMENT_IF_PROPOSED':'PHYSICAL_CONTROL',levelType:r.tier==='HIGH'?'IMPLEMENTABLE_PACKAGE_OR_DIAGNOSTIC_PARAMETER':'FEASIBLE_NUMERIC_LEVELS'});
+    return {...match,mechanismId:key};
+  }
+  const recommendations=(controls?.recommendations||[]).map(original=>{
+    const r={...original,kind:mechanismRecommendationKind(original)},rule=mechanismControlRules[r.kind],zone=zones.get(r.equipmentId),matches=[];
+    const positiveEvidence=(r.evidence||[]).filter(e=>Number.isFinite(e.value)&&e.value>0);
+    for(const c of relations){
+      const unresolved=c.role==='CONCURRENT'||c.role==='UNRESOLVED';
+      const own=c.equipmentId===r.equipmentId;
+      const originCandidate=[...c.origins].some(key=>key.startsWith(r.equipmentId+':'));
+      const route=!!zone&&(c.members.has(r.equipmentId)||[...c.links.values()].some(link=>link.via===r.equipmentId));
+      const ownEvents=[...c.events.values()].filter(e=>e.equipmentId===r.equipmentId&&e.seconds>0);
+      let role,mechanism,catalogIds=[],supportSeconds=0,evidenceScope;
+      if(['MTBF','MTTR'].includes(r.kind)&&((own&&c.catalogId==='F01')||(unresolved&&c.origins.has(r.equipmentId+':FAILURE')))){
+        role=unresolved?'DISCRIMINATION':'ORIGIN';mechanism='OWN_FAILURE_RELIABILITY';catalogIds=['F01'];supportSeconds=c.seconds;evidenceScope=unresolved?'COMPETING_ORIGIN_HYPOTHESIS':'OBSERVED_ORIGIN';
+      }else if(r.kind==='CAPACITY'&&own&&c.catalogId==='F16'){
+        role='ORIGIN';mechanism='OPERATING_CAPACITY';catalogIds=['F16'];supportSeconds=c.seconds;evidenceScope='CAPACITY_HYPOTHESIS';
+      }else if(rule&&own&&rule.direct.includes(c.catalogId)){
+        role='DIRECT_CONTROL';mechanism=rule.mechanism;catalogIds=[c.catalogId];supportSeconds=c.seconds;evidenceScope='OBSERVED_CONTROL_RESTRICTION';
+      }else if(rule&&(route||own||unresolved&&originCandidate)){
+        const patterns=ownEvents.filter(e=>rule.patterns.includes(e.catalogId));
+        const fields=positiveEvidence.filter(e=>rule.fields.includes(e.field));
+        const symptomId=r.kind==='PRIME'?zone?.downstreamId:null;
+        const symptoms=rule.symptoms&&fields.length?[...c.events.values()].filter(e=>rule.symptoms.includes(e.catalogId)&&(symptomId?e.equipmentId===symptomId:[zone?.upstreamId,zone?.downstreamId].includes(e.equipmentId))):[];
+        const evidence=patterns.length?patterns:symptoms;
+        if(evidence.length){role=unresolved?'DISCRIMINATION':'PROPAGATION_MITIGATION';mechanism=rule.mechanism;catalogIds=[...new Set(evidence.map(e=>e.catalogId))];supportSeconds=Math.min(c.seconds,Math.max(...evidence.map(e=>e.seconds)));evidenceScope=patterns.length?'RECORDED_MECHANISM_IN_RELATION':'CONNECTED_SYMPTOM_AND_LOCAL_HYPOTHESIS';}
+      }
+      if(!role)continue;
+      const needsDiscrimination=unresolved||evidenceScope==='CONNECTED_SYMPTOM_AND_LOCAL_HYPOTHESIS';
+      matches.push(register(r,{relationKey:c.key,relationId:c.relationId,causeEventIds:c.causeEventIds,role,mechanism,catalogIds,referenceSeconds:c.seconds,supportSeconds,prioritySeconds:c.primary&&!needsDiscrimination?supportSeconds:0,primary:c.primary,needsDiscrimination,evidenceScope,interpretation:needsDiscrimination?'Group exposure is not attributed to this factor. Test competing hypotheses.':'A testable mechanism, not an estimated OEE gain.'}));
+    }
+    // Direct local evidence remains eligible even when the fixed reference has
+    // zero observed impact, or temporal coverage is missing. It cannot displace
+    // a mapped primary reference-loss mechanism solely by local duration.
+    if(!matches.length&&positiveEvidence.length&&(rule||['MTBF','MTTR','CAPACITY'].includes(r.kind))){
+      const localSeconds=mechanismEvidenceSeconds(r)||(['MTBF','MTTR'].includes(r.kind)?machines.get(r.equipmentId)?.failureSeconds||0:0);
+      matches.push(register(r,{relationKey:null,relationId:null,causeEventIds:[],role:'LOCAL_DIAGNOSTIC',mechanism:rule?.mechanism||(['MTBF','MTTR'].includes(r.kind)?'OWN_FAILURE_RELIABILITY':'OPERATING_CAPACITY'),catalogIds:[],referenceSeconds:0,supportSeconds:0,localSeconds,prioritySeconds:0,primary:false,needsDiscrimination:!pareto.causalComplete,evidenceScope:pareto.causalComplete?'LOCAL_EVIDENCE_WITHOUT_REFERENCE_ATTRIBUTION':'TEMPORAL_COVERAGE_INCOMPLETE',interpretation:'Local evidence admits a diagnostic probe; reference loss or improvement is not established.'}));
+    }
+    const perRelation=new Map();for(const match of matches)perRelation.set(match.relationKey,Math.max(perRelation.get(match.relationKey)||0,match.prioritySeconds));
+    const lossPriority=[...perRelation.values()].reduce((sum,n)=>sum+n,0);
+    const primaryKnown=matches.some(m=>m.primary&&!m.needsDiscrimination&&m.supportSeconds>0);
+    const primaryUnresolved=matches.some(m=>m.primary&&m.needsDiscrimination);
+    const secondary=matches.some(m=>m.referenceSeconds>0&&!m.needsDiscrimination);
+    return {...r,lossPriority,lossChains:[...new Set(matches.map(m=>m.relationKey).filter(Boolean))],mechanismMatches:matches,mechanismIds:[...new Set(matches.map(m=>m.mechanismId))],experimentEligible:matches.length>0,selectionBand:primaryKnown?0:primaryUnresolved?1:secondary?2:matches.length?3:4,discriminationPriority:Math.max(0,...matches.filter(m=>m.needsDiscrimination).map(m=>m.referenceSeconds)),secondaryPriority:Math.max(0,...matches.map(m=>m.supportSeconds||m.localSeconds||0)),hasDiscriminationHypotheses:matches.some(m=>m.needsDiscrimination),needsDiscrimination:matches.length>0&&matches.every(m=>m.needsDiscrimination),selectionReason:matches.length?'MECHANISM_SUPPORTED_HYPOTHESIS':'NO_MAPPED_PHYSICAL_MECHANISM'};
+  }).sort((a,b)=>a.selectionBand-b.selectionBand||b.lossPriority-a.lossPriority||b.discriminationPriority-a.discriminationPriority||b.secondaryPriority-a.secondaryPriority||String(a.equipmentId).localeCompare(String(b.equipmentId))||String(a.path).localeCompare(String(b.path)));
+  const mechanisms=[...mechanismRegistry.values()].sort((a,b)=>Number(b.primary)-Number(a.primary)||b.prioritySeconds-a.prioritySeconds||Number(a.needsDiscrimination)-Number(b.needsDiscrimination)||a.id.localeCompare(b.id));
+  const relationCoverage=relations.filter(c=>c.seconds>0).map(c=>{
+    const identified=mechanisms.filter(m=>m.relationKey===c.key),known=identified.filter(m=>!m.needsDiscrimination);
+    return {relationKey:c.key,relationId:c.relationId,causeEventIds:c.causeEventIds,referenceSeconds:c.seconds,share:c.share,primary:c.primary,status:c.role==='CONCURRENT'||c.role==='UNRESOLVED'?'DISCRIMINATION_REQUIRED':known.length?'FACTORS_IDENTIFIED':'NO_ADMISSIBLE_FACTOR_IDENTIFIED',mechanismIds:identified.map(m=>m.id),factorCount:new Set(identified.flatMap(m=>m.factors.map(f=>f.equipmentId+':'+f.path))).size};
+  }).sort((a,b)=>b.referenceSeconds-a.referenceSeconds||a.relationKey.localeCompare(b.relationKey));
+  return {...pareto,policy:'MECHANISM_GUIDED_DOE_V1',paretoPolicy:pareto.policy,recommendations,mechanisms,relationCoverage,unresolved:relationCoverage.filter(c=>c.status==='DISCRIMINATION_REQUIRED'),selectionPolicy:'PARETO_MECHANISMS_BEFORE_CAPEX_BUDGET',attribution:'MECHANISTIC_HYPOTHESES_NOT_FACTOR_GAINS',interpretation:'Reference-loss Pareto allocates the initial experiments. Origins, direct controls, propagation mitigation and unresolved hypotheses remain distinct. Local zero-reference mechanisms stay eligible as secondary probes. CAPEX does not set a per-level quota.'};
 }
 
 export function scenarioContinuousChanges(factors,levels,fixed=[]){

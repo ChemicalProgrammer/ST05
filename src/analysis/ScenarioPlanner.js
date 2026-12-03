@@ -7,10 +7,10 @@ import { applyProductProfile, productUnitFactor } from '../simulation/ProductPro
 import { scenarioSourceReadiness } from './ScenarioReadiness.js';
 
 // Scenario policy is separate from the unchanged simulation mathematics.
-export const SCENARIO_POLICY = Object.freeze({microstopLimitMinutes:4,maxChanges:64,maxAccumulationSites:3,maxReplacementTargets:3});
+export const SCENARIO_POLICY = Object.freeze({microstopLimitMinutes:4,maxChanges:64,maxAccumulationSites:64,maxReplacementTargets:64});
 export const SCENARIO_DEFINITIONS = Object.freeze({
   ZERO:{scope:'Optimize existing sensors, conveyor speeds and downtime without capital investment.',reliability:'Operational or maintenance improvements; exploratory downtime targets require feasibility review.',costBasis:'Independent intervention scope; no changes from other CAPEX categories are included.'},
-  MEDIUM:{scope:'Optimize or add accumulation capacity at up to three conveyor sites before or after critical machines.',reliability:'Buffers absorb the propagation of stops; installed machine MTBF/MTTR and operating speeds remain unchanged.',costBasis:'Accumulation capacity with supporting Zero CAPEX sensor positions, delays and conveyor speeds.'},
+  MEDIUM:{scope:'Optimize or add accumulation capacity at conveyor sites justified by observed loss mechanisms.',reliability:'Buffers absorb the propagation of stops; installed machine MTBF/MTTR and operating speeds remain unchanged.',costBasis:'Accumulation capacity with supporting Zero CAPEX sensor positions, delays and conveyor speeds.'},
   HIGH:{scope:'Replace complete machines where the line diagnosis identifies a potential constraint.',reliability:'Evaluate complete replacement performance packages; hypothetical engineering specifications are not supplier guarantees.',costBasis:'Complete equipment replacement with supporting Zero CAPEX flow controls.'}
 });
 export const SCENARIO_INTERVENTIONS = Object.freeze({
@@ -591,7 +591,7 @@ function automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,doc
     const capacityWarranted=deficit>.001||saturated||capacitySites.has(e.id);
     return {equipment:e,model,deficit,failureFraction,reliabilityWarranted,capacityWarranted,
       priority:100*deficit+100*failureFraction+(limitingIds.has(e.id)?20:0)+(e.id===reference.id?5:0)};
-  }).filter(p=>p.capacityWarranted||p.reliabilityWarranted).sort((a,b)=>b.priority-a.priority||a.equipment.id.localeCompare(b.equipment.id)).slice(0,SCENARIO_POLICY.maxReplacementTargets);
+  }).filter(p=>p.capacityWarranted||p.reliabilityWarranted).sort((a,b)=>b.priority-a.priority||a.equipment.id.localeCompare(b.equipment.id));
   return possibilities.flatMap(p=>{
     const e=p.equipment,changes=[],targetId='REPLACEMENT:'+e.id+':AUTO';
     // Engineering hypotheses are finite, modest changes, not invented supplier
@@ -765,11 +765,8 @@ export function planScenarios(simulation,{zeroOnly=false,mediumOnly=false,highOn
     }
   });
   for(const replacement of zeroOnly||mediumOnly?[]:automaticReplacementPackages(simulation,diagnosis,capacityDiagnosis,documentedReplacementIds,capacitySites))add(replacement.changes.some(c=>c.path==='nominalRatePerSecond')?'CAPACITY_REPLACEMENT':'RELIABILITY_INTERVENTION','HIGH',replacement.equipment,replacement.changes,replacement.evidence,100+replacement.priority,'HYBRID');
-  // Rank the limited installation sites before combinatorial search. Every
-  // subset of these sites (one, two or three) is then a separate hypothesis.
-  const medium=candidates.filter(c=>c.tier==='MEDIUM').sort((a,b)=>Number(b.canApply)-Number(a.canApply)||b.priority-a.priority||a.equipmentId.localeCompare(b.equipmentId));
-  const retainedSites=new Set(medium.slice(0,SCENARIO_POLICY.maxAccumulationSites).map(c=>c.equipmentId));
-  for(let i=candidates.length-1;i>=0;i--)if(candidates[i].tier==='MEDIUM'&&!retainedSites.has(candidates[i].equipmentId))candidates.splice(i,1);
+  // Generate every admissible site first. The mechanism-aware experimental
+  // budget, applied later, selects what to study without CAPEX-level quotas.
   const projects=(mediumOnly?['MEDIUM']:zeroOnly?['ZERO']:['ZERO','MEDIUM','HIGH']).map(tier=>{
     const choices=candidates.filter(p=>p.tier===tier).sort((a,b)=>Number(b.canApply)-Number(a.canApply)||b.priority-a.priority);
     return choices[0]||{tier,canApply:false,titleKey:'scenario.no_proposal',basis:'STATIC',changes:[],evidence:{},disabledReason:'SCENARIO_INSUFFICIENT_EVIDENCE'};

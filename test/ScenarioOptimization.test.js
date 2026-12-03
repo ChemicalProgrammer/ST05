@@ -74,7 +74,8 @@ test('combined search protects intact independent settings and confirms finalist
  const r={},sim={id:'line',whatIf:{},results:r},calls=[],traces=[];
  const metrics=(groups,run)=>{const changes=groups.flatMap(g=>g.changes),l=changes.find(c=>c.path===length)?.after??1000,d=changes.find(c=>c.path===delay)?.after??1;const oee=50+8*(l-1000)/1000+2*(d-1);return {oee,throughput:oee,overflowUnits:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
  const original={durationSeconds:300,rounds:3,seed:23,numericalResolution:'PRECISE'};
- const context={window:{STScenarioSearch:{...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'})},STScenarioDOE:DOE,STMotion:null,STScenarioExplorer:{evaluate:async(model,_c,_cancel,_offset,run)=>{calls.push({groups:model.groups||[],run:{...run}});return metrics(model.groups||[],run);}}},state:{saving:false},performance:{now:()=>0},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>true,local:a=>a,tr:a=>a,el:()=>({value:'FAST',textContent:''}),progress:()=>{},sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>[zero,medium],separateSearchConfigurations:()=>[independent],jointModel:(_sim,groups)=>({groups}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{},capturePlantLimits:()=>true}};
+ const finalRun={...original,seed:original.seed+2000003,rounds:3,scenarioFidelity:'PHYSICAL_PRECISE_V1'},sourceBefore=JSON.stringify({results:sim.results,run:sim.dynamicConfig,equipment:sim.equipment});
+ const context={window:{STScenarioSearch:{...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'}),fullConfirmationPlan:()=>({ready:true,run:finalRun,policy:'FULL_HORIZON_NEW_SEEDS_V1'})},STScenarioDOE:DOE,STMotion:null,STScenarioExplorer:{evaluate:async(model,_c,_cancel,_offset,run)=>{calls.push({groups:model.groups||[],run:{...run}});return metrics(model.groups||[],run);}}},state:{saving:false},performance:{now:()=>0},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>true,local:a=>a,tr:a=>a,el:()=>({value:'FAST',textContent:''}),progress:()=>{},sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>[zero,medium],separateSearchConfigurations:()=>[independent],jointModel:(_sim,groups)=>({groups}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{},capturePlantLimits:()=>true}};
  context.STScenarioExplorer=context.window.STScenarioExplorer;context.STScenarioSearch=context.window.STScenarioSearch;context.STScenarioDOE=DOE;context.STScenarios={diagnose:()=>({referenceId:'reference',equipment:[]})};
  const execute=new Function(...Object.keys(context),`let searching=false,stopRequested=false,searchSaving=false,searchStartedAt=null,searchProgress=0,searchMessage='',tierMessage=false,traceOwner,traceResult,traceLines=[],traceDialog=null,pendingPortfolio;${run};return runPortfolio;`)(...Object.values(context));
  await execute();
@@ -83,7 +84,9 @@ test('combined search protects intact independent settings and confirms finalist
  const checked=out.methodology.confirmation;assert(checked.length);assert(checked.every(c=>c.check.passed));
  assert(checked.every(c=>JSON.stringify(c.candidate.roundMetrics.map(r=>r.seed))===JSON.stringify(checked[0].candidate.roundMetrics.map(r=>r.seed))));
  assert(checked.every(c=>c.plan.pilotSeeds.every(seed=>!c.candidate.roundMetrics.some(r=>r.seed===seed))));
- assert(calls.some(c=>c.groups.length===1&&c.groups[0].changes.length===2&&c.run.seed===original.seed));
+ assert(calls.some(c=>c.groups.length===1&&c.groups[0].changes.length===2&&c.run.seed===finalRun.seed));
+ assert(out.methodology.originalVerification.length);assert(out.methodology.originalVerification.every(check=>check.check?.passed&&check.run.durationSeconds===original.durationSeconds&&check.run.seed===finalRun.seed));
+ assert.equal(JSON.stringify({results:sim.results,run:sim.dynamicConfig,equipment:sim.equipment}),sourceBefore);
 });
 
 for(const tier of ['ZERO','MEDIUM','HIGH'])test('real physical '+tier+' search preserves the source and records the optimization stages', {timeout:30000}, async()=>{
@@ -108,7 +111,12 @@ for(const tier of ['ZERO','MEDIUM','HIGH'])test('real physical '+tier+' search p
   const observations=evaluation.phaseAudit.observerDesigns.flatMap(s=>s.observations);
   if(tier==='MEDIUM')assert(observations.some(o=>o.feasible&&o.changes.some(c=>c.path===length)&&o.changes.some(c=>c.originTier==='ZERO')),'physical joint length/control trials are feasible');
   if(tier==='HIGH')assert(observations.some(o=>o.feasible&&o.changes.some(c=>c.originTier==='HIGH')&&o.changes.some(c=>c.originTier==='ZERO')),'physical joint replacement/control trials are feasible');
-  assert(evaluation.phaseAudit.responseSurface);assert.equal(evaluation.phaseAudit.pareto.policy,'REFERENCE_CHAIN_PARETO_V2');
+  assert(evaluation.phaseAudit.responseSurface);assert.equal(evaluation.phaseAudit.pareto.policy,'MECHANISM_GUIDED_DOE_V1');assert.equal(evaluation.phaseAudit.pareto.paretoPolicy,'REFERENCE_CHAIN_PARETO_V2');
+  if(evaluation.phaseAudit.experimentalDesign){
+    const design=evaluation.phaseAudit.experimentalDesign;assert(design.ready,JSON.stringify({status:design.status,model:design.model}));assert.equal(design.model.rank,design.model.parameterCount);assert(design.baseIncluded);
+    const studies=evaluation.phaseAudit.observerDesigns.filter(study=>study.analysis?.primaryInference==='PER_SEED_MODEL_CONTRASTS');assert(studies.length,'the deliberate mechanism design was actually analyzed');assert(studies.every(study=>study.analysis.pooledF?.available===false),'ordinary pooled-error ANOVA is never claimed for correlated seed blocks');
+  }
+  const replicated=observations.filter(o=>o.feasible).flatMap(o=>o.roundMetrics||[]);assert(replicated.length);assert(replicated.every(row=>Number.isFinite(row.designOee)&&Number.isFinite(row.idealOutput)&&Number.isFinite(row.oee)),'physical trial rows retain their design OEE and a comparable fixed ideal');
   assert(evaluation.trials<=evaluation.searchLimits.maxCandidates);
   assert.equal(JSON.stringify({equipment:sim.equipment,run:sim.dynamicConfig,results:sim.results}),before);
  }finally{w.close();}

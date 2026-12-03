@@ -15,6 +15,8 @@ export function canonicalSimulationInputSignature(input) {
     return value;
   }
   const run = {...input.run};
+  // Comparison metadata does not change the physical experiment or its cache.
+  delete run.scenarioObjectiveReference;
   // Enabled/default reliability are equivalent; disabled reliability is not.
   if (run.reliabilityEnabled !== false) delete run.reliabilityEnabled;
   if(run.machineDesignEnabled!==false)delete run.machineDesignEnabled;

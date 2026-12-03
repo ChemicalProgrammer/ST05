@@ -6,7 +6,7 @@ window.STMinimalMode=(function(){
   var runStartedAt=null,searchStartedAt=null;
   var runProgress=0,searchProgress=0,searchCard=null,searchCompleted=0,searchTotal=1,tableKey='',resultKey='',scenarioOwner=null,scenarioResult=null,readinessCache=null,searchMessage='',lastOwner=null;
   var tiers=['ZERO','MEDIUM','HIGH'],searchTiers=[];
-  var executionPolicy='PARETO_CAPEX_RSM_V3';
+  var executionPolicy='MECHANISM_GUIDED_CAPEX_DOE_V5';
   function cardTier(card,simulationId){
     if(card?.dataset?.capexExecutionPolicy!==executionPolicy||typeof card._runMinimalSearch!=='function')return null;
     return tiers.find(tier=>card.dataset.motionKey===JSON.stringify([simulationId,'CAPEX',tier]))||null;
@@ -374,6 +374,27 @@ window.STMinimalMode=(function(){
     const labels={TRIGGER:['Trigger','Desencadenante'],PROPAGATED:['Propagated effect','Efecto propagado'],MECHANISM:['Mechanism','Mecanismo'],CONTROL_HYPOTHESIS:['Control hypothesis','Hipótesis de control'],RECOVERY:['Recovery','Recuperación'],SCHEDULED:['Scheduled','Programado'],QUALITY:['Product discard','Descarte'],UNRESOLVED:['Unresolved','Sin resolver'],CONCURRENT:['Concurrent origins','Orígenes concurrentes']};
     return labels[role]?.[es?1:0]||role;
   }
+  function renderDynamicBottleneckObservations(host,rounds,sim,es){
+    const t=(en,sp)=>es?sp:en,title=t('Dynamic flow-restriction indicator','Indicador dinámico de restricciones de flujo');
+    host.append(node('h4',title));
+    const expected=sim?.results?.replicationStatus?.rounds||sim?.results?.batch?.rounds||rounds?.length||1;
+    const saved=(rounds||[]).filter(r=>r.eventChains?.dynamicBottlenecks?.schema==='ONLINE_ACTIVE_PERIODS_V1');
+    const observed=saved.filter(r=>{const d=r.eventChains.dynamicBottlenecks,duration=r.durationSeconds||sim?.results?.durationSeconds;return d.observedSeconds>0&&Array.isArray(d.machines)&&(!duration||Math.abs(d.observedSeconds-duration)<=Math.max(1e-6,duration*1e-7));});
+    host.append(node('p',t('Rounds with comparable evidence: ','Rondas con evidencia comparable: ')+observed.length+'/'+expected));
+    if(!observed.length){host.append(node('p',t('These saved results have no comparable active-period indicator. Rerun the base simulation to observe changing flow restrictions. The saved causal Pareto remains available.','Estos resultados guardados no contienen un indicador comparable de períodos activos. Vuelve a ejecutar la simulación base para observar los cambios de restricción de flujo. El Pareto causal guardado sigue disponible.')));return;}
+    const names=new Map((sim?.equipment||[]).map(e=>[e.id,e.name])),equipment=new Map();let sole=0,tied=0,none=0,changes=0;
+    for(const round of observed){const d=round.eventChains.dynamicBottlenecks;sole+=d.soleSeconds||0;tied+=d.tiedSeconds||0;none+=d.noActiveSeconds||0;changes+=d.indicatorTransitions||0;
+      for(const m of d.machines){let row=equipment.get(m.equipmentId);if(!row){row={id:m.equipmentId,samples:0,active:0,repair:0,sole:0,tied:0,longest:0};equipment.set(m.equipmentId,row);}row.samples++;row.active+=m.activeSeconds||0;row.repair+=m.repairSeconds||0;row.sole+=m.soleIndicatorSeconds||0;row.tied+=m.tiedIndicatorSeconds||0;row.longest=Math.max(row.longest,m.longestActiveSeconds||0);}
+    }
+    const n=observed.length;
+    host.append(node('p',t('Mean interval accounting: ','Contabilidad media de intervalos: ')+t('sole indicator ','indicador único ')+number(sole/n/60,3)+' min · '+t('tie ','empate ')+number(tied/n/60,3)+' min · '+t('no active machine ','sin equipo activo ')+number(none/n/60,3)+' min · '+t('indicator-set changes ','cambios del conjunto indicador ')+number(changes/n,2)));
+    host.append(node('p',t('This online indicator follows the longest elapsed active period. Active exposure includes processing, productive transitions and own repair; it is not availability or recoverable production loss. Tied machine memberships can overlap and must not be added to Pareto. Validate this indicator against event chains and intervention tests.','Este indicador en línea sigue el período activo transcurrido más largo. La exposición activa incluye procesamiento, transiciones productivas y reparación propia; no es disponibilidad ni pérdida de producción recuperable. Las membresías de empate pueden solaparse y no se suman a Pareto. Contrasta el indicador con las cadenas de eventos y las pruebas de intervención.')));
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-dynamic-table');table.setAttribute('aria-label',title);
+    setupDiagnosisColumns(wrapper,table,es?['Equipo','Activo medio (min)','Reparación media (min)','Indicador único medio (min)','Empate medio (min)','Mayor período activo (min)']:['Equipment','Mean active (min)','Mean repair (min)','Mean sole indicator (min)','Mean tie (min)','Longest active period (min)'],es,[22,13,13,18,16,18]);const body=table.createTBody();
+    for(const m of [...equipment.values()].sort((a,b)=>b.sole/b.samples-a.sole/a.samples||b.tied/b.samples-a.tied/a.samples||a.id.localeCompare(b.id))){const row=body.insertRow();row.dataset.equipmentId=m.id;row.append(node('td',(names.get(m.id)||m.id)+(m.samples<n?' · '+m.samples+'/'+n:'')));for(const value of [m.active/m.samples,m.repair/m.samples,m.sole/m.samples,m.tied/m.samples,m.longest])row.append(node('td',number(value/60,3),'observation-minutes'));}
+    enableDiagnosisSelection(body);wrapper.append(table);host.append(wrapper);
+    if(observed.length!==expected||observed.some(r=>r.eventChains.dynamicBottlenecks.coverage?.complete!==true))host.append(node('p',t('Dynamic-indicator coverage is partial: a round, known state or continuous equipment record is missing. Rerun the base simulation for complete comparable evidence.','La cobertura del indicador dinámico es parcial: falta una ronda, un estado conocido o un registro continuo de equipos. Vuelve a ejecutar la simulación base para obtener evidencia completa y comparable.')));
+  }
   function renderObservationTables(host,data,sim,es){
     if(!data)return;
     const t=(en,sp)=>es?sp:en,name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
@@ -635,6 +656,7 @@ window.STMinimalMode=(function(){
     renderObservationTables(host,data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1}),sim,es);
     const details=node('details',null,'diagnosis-technical-details');details.append(node('summary',es?'Detalle técnico y Pareto':'Technical detail and Pareto'));host.append(details);host=details;
     renderCausalObservations(host,data.causal,es);
+    renderDynamicBottleneckObservations(host,rounds,sim,es);
     renderIncidentObservations(host,rounds,sim,es);
     renderObservationCatalog(host,es);
     renderObservationIntervals(host,rounds,sim,es);
@@ -857,7 +879,7 @@ window.STMinimalMode=(function(){
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){
     const p=sim?.whatIf?.jointOptimization;
-    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
+    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
   }
   let traceOwner=null, traceResult=null, traceLines=[], traceDialog=null;
   function appendTraceRow(body,entry,index){
@@ -866,6 +888,61 @@ window.STMinimalMode=(function(){
       const cell=row.insertCell();cell.style.cssText='white-space:normal;overflow-wrap:anywhere;vertical-align:top';
       cell.textContent=field==null||field===''?'—':String(field);
     }
+  }
+  function renderMechanismWorkflowDetails(panel,workflow,name,factorLabel){
+    const p=workflow.pareto||{},mechanisms=Array.isArray(p.mechanisms)?p.mechanisms:[],relations=Array.isArray(p.relationCoverage)?p.relationCoverage:[],coverage=workflow.factorCoverage,design=workflow.experimentalDesign;
+    if(!mechanisms.length&&!relations.length&&!coverage&&!design)return;
+    const es=document.documentElement.lang==='es',details=node('details',null,'minimal-mechanism-details');details.open=true;details.append(node('summary',local('Mechanisms, factor coverage and experimental design','Mecanismos, cobertura de factores y diseño experimental')));
+    if(String(p.policy||'').startsWith('MECHANISM_GUIDED'))details.append(node('p',local('Primary response: good output per minute. Comparable efficiency retains the baseline ideal; the candidate design OEE is saved separately. Comparable efficiency can exceed 100% when capacity expands.','Respuesta primaria: producción buena/min. La eficiencia comparable conserva el ideal de la base; el OEE del diseño candidato se guarda por separado. La eficiencia comparable puede superar 100% al ampliar capacidad.')));
+    const relationMap=new Map(relations.map(r=>[r.relationKey,r]));
+    const has=(field,key)=>Array.isArray(coverage?.[field])&&coverage[field].includes(key);
+    const relationLabel=(key,id,causes)=>String(id||key||local('Local diagnostic','Diagnóstico local'))+((causes||[]).length?' · '+local('cause ','causa ')+causes.join(', '):'');
+    function scopeStatus(key,fallback,needs){
+      if(has('budgetRelations',key))return local('Deferred: factor budget','Diferida: presupuesto de factores');
+      if(has('noFactorRelations',key))return local('No admissible factor','Sin factor admisible');
+      if(has('unresolvedRelations',key)||needs)return has('discriminationRelations',key)?local('Discrimination test in scope','Prueba de discriminación en alcance'):local('Requires discrimination','Requiere discriminación');
+      if(has('coveredRelations',key))return local('Relation has a factor in DOE scope','La relación tiene un factor en alcance del DOE');
+      if(fallback==='NO_ADMISSIBLE_FACTOR_IDENTIFIED')return local('No admissible factor identified','Sin factor admisible identificado');
+      if(fallback==='DISCRIMINATION_REQUIRED')return local('Requires discrimination','Requiere discriminación');
+      return coverage?.available?local('Secondary or pending scope','Secundaria o pendiente de alcance'):local('Identified factors; scope not yet available','Factores identificados; alcance aún no disponible');
+    }
+    const labels={OWN_FAILURE_RELIABILITY:local('Own failure reliability','Confiabilidad ante falla propia'),OPERATING_CAPACITY:local('Operating capacity','Capacidad operativa'),RESTART_PERMISSION_AND_RESERVE:local('Restart permission and reserve','Permiso de arranque y reserva'),RELEASE_TIMING:local('Release timing','Temporización de liberación'),STOP_DETECTION_TIMING:local('Stop detection timing','Temporización de detección de paro'),STOPPING_RESERVE:local('Stopping reserve','Reserva de paro'),USABLE_ACCUMULATION:local('Usable accumulation','Acumulación útil'),TRANSPORT_AND_RESTART_SUPPLY:local('Transport and restart supply','Transporte y alimentación al reiniciar')};
+    const roles={ORIGIN:local('Origin intervention','Intervención sobre el origen'),DIRECT_CONTROL:local('Direct control','Control directo'),PROPAGATION_MITIGATION:local('Propagation mitigation','Mitigación de propagación'),DISCRIMINATION:local('Competing hypothesis','Hipótesis en competencia'),LOCAL_DIAGNOSTIC:local('Secondary local diagnostic','Diagnóstico local secundario')};
+    const reasonLabel=reason=>({FACTOR_BUDGET:local('Factor budget','Presupuesto de factores'),NO_ADMISSIBLE_FACTOR:local('No admissible factor','Sin factor admisible'),CAUSAL_EVIDENCE_UNAVAILABLE:local('Causal evidence unavailable','Evidencia causal no disponible'),UNRESOLVED_CAUSES_RETAINED:local('Unresolved causes retained','Se conservan causas sin resolver'),KNOWN_PRIMARY_RELATIONS_COVERED:local('Known primary relations have a factor','Las relaciones prioritarias conocidas tienen un factor'),DESIGN_BUDGET_INSUFFICIENT:local('Insufficient design budget','Presupuesto de diseño insuficiente'),ALIASED_BY_FEASIBLE_REGION:local('Confounded by feasible combinations','Confundida por las combinaciones factibles'),REQUIRED_INTERACTION_NOT_ESTIMABLE:local('Required interaction is not estimable','Interacción requerida no estimable')})[reason]||reason||'—';
+    function createTable(title,headers,cls,widths){const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table '+cls);wrapper.style.position='relative';table.style.tableLayout='fixed';table.setAttribute('aria-label',title);setupDiagnosisColumns(wrapper,table,headers,es,widths);wrapper.append(table);details.append(wrapper);return table.createTBody();}
+    if(coverage){
+      const known=(coverage.expectedRelations||[]).length,covered=(coverage.coveredRelations||[]).length;
+      details.append(node('p',local('Known primary relations with a selected factor: ','Relaciones prioritarias conocidas con factor seleccionado: ')+covered+'/'+known+' · '+local('Factor budget: ','Presupuesto de factores: ')+(coverage.factorBudget??'—')+' · '+reasonLabel(coverage.reason)));
+      if(Number.isFinite(coverage.selectedReferenceShare))details.append(node('p',local('Reference exposure represented by the selected known hypotheses: ','Exposición de referencia representada por las hipótesis conocidas seleccionadas: ')+number(coverage.selectedReferenceShare*100,1)+'% · '+local('This is experimental coverage, not recovered loss or an approved scenario.','Es cobertura experimental, no pérdida recuperada ni un escenario aprobado.')));
+      if(coverage.knownComplete&&!coverage.complete)details.append(node('p',local('Known primary causes have an experimental factor. Concurrent or unresolved causes remain separate.','Las causas prioritarias conocidas tienen un factor experimental. Las causas concurrentes o sin resolver siguen separadas.')));
+    }
+    if(mechanisms.length||relations.length){
+      const body=createTable(local('Relation to mechanism and candidate factors','Relación, mecanismo y factores candidatos'),[local('Relation / cause event','Relación / evento causa'),local('Mechanism / role','Mecanismo / papel'),local('Candidate variables','Variables candidatas'),local('Relation scope / evidence','Alcance de relación / evidencia')],'minimal-mechanism-map-table',[20,22,33,25]);
+      const shown=new Set();
+      for(const mechanism of mechanisms.slice(0,100)){
+        const row=body.insertRow();row.dataset.mechanismId=mechanism.id||'';if(mechanism.relationKey)shown.add(mechanism.relationKey);const relation=relationMap.get(mechanism.relationKey);
+        const factors=(mechanism.factors||[]).map(f=>f.tier+' · '+name(f.equipmentId)+' · '+factorLabel(f)).join('; ')||(mechanism.factorPaths||[]).map(path=>factorLabel({path})).join('; ')||'—';
+        for(const text of [relationLabel(mechanism.relationKey,mechanism.relationId||relation?.relationId,mechanism.causeEventIds||relation?.causeEventIds),(labels[mechanism.mechanism]||mechanism.mechanism||'—')+' · '+(roles[mechanism.role]||mechanism.role||'—'),factors,scopeStatus(mechanism.relationKey,relation?.status,mechanism.needsDiscrimination)+(mechanism.primary?' · '+local('First experiments','Primeros experimentos'):'')+(mechanism.needsDiscrimination?' · '+local('Factor gain unassigned','Sin ganancia atribuida al factor'):'')])row.append(node('td',text));
+      }
+      for(const relation of relations.filter(r=>!shown.has(r.relationKey))){const row=body.insertRow();for(const text of [relationLabel(relation.relationKey,relation.relationId,relation.causeEventIds),local('No mapped mechanism in this table','Sin mecanismo mapeado en esta tabla'),'—',scopeStatus(relation.relationKey,relation.status,relation.status==='DISCRIMINATION_REQUIRED')])row.append(node('td',text));}
+      details.append(node('p',local('Candidate variables are not all selected factors. Scope status applies to the relation; the experimental design below lists the packages actually included. Origin, direct control, propagation mitigation and discrimination hypotheses remain distinct.','Las variables candidatas no son todas factores seleccionados. El estado de alcance corresponde a la relación; el diseño experimental inferior lista los paquetes efectivamente incluidos. Se distinguen origen, control directo, mitigación de propagación e hipótesis de discriminación.')));
+      if(mechanisms.length>100)details.append(node('p',local('Showing the first 100 mechanism records; the saved search retains the complete registry.','Se muestran los primeros 100 mecanismos; la búsqueda guardada conserva el registro completo.')));
+    }
+    if(design){
+      const type=({FULL_FACTORIAL_TWO_LEVEL_PACKAGES:local('Full factorial of packages','Factorial completo de paquetes'),APPROXIMATE_D_OPTIMAL_PACKAGES:local('Approximate D-optimal package design','Diseño D-óptimo aproximado de paquetes')})[design.type]||design.type||'—',model=design.model||{};
+      details.append(node('h4',local('Actual experimental design','Diseño experimental efectivo')));
+      details.append(node('p',type+' · '+local('State: ','Estado: ')+(design.status==='READY'?local('Ready','Listo'):reasonLabel(design.status))+' · '+local('Points: ','Puntos: ')+(design.points??design.designPoints?.length??'—')+' · '+local('Model rank / parameters: ','Rango / parámetros del modelo: ')+(model.rank??'—')+'/'+(model.parameterCount??'—')+' · '+local('Residual degrees of freedom: ','Grados de libertad residuales: ')+(model.residualDf??'—')));
+      if(model.estimable===false)details.append(node('p',local('This model is not estimable with the available feasible design. Its effects must not be reported as identified.','Este modelo no es estimable con el diseño factible disponible. Sus efectos no deben presentarse como identificados.')));
+      if(Array.isArray(design.factors)&&design.factors.length){
+        const body=createTable(local('Selected experimental package factors','Factores de paquete seleccionados'),[local('Factor','Factor'),local('CAPEX','CAPEX'),local('Equipment / variables','Equipos / variables'),local('Related mechanisms','Mecanismos relacionados')],'minimal-experimental-factors-table',[10,12,48,30]);
+        for(const [i,factor] of design.factors.entries()){const row=body.insertRow();row.dataset.factorId=factor.id||'package.'+i;for(const text of ['F'+(i+1),factor.tier||'—',(factor.changePaths||[]).map(change=>name(change.equipmentId)+' · '+factorLabel(change)).join('; ')||name(factor.equipmentId),(factor.mechanismKeys||[]).join('; ')||'—'])row.append(node('td',text));}
+      }
+      const interactionLabel=term=>(term.factors||[]).map(i=>'F'+(i+1)).join(' × ')||term.id||'—';
+      const included=(model.terms||[]).filter(term=>term.factors?.length>1);details.append(node('p',local('Included interactions: ','Interacciones incluidas: ')+(included.map(interactionLabel).join('; ')||local('None declared','Ninguna declarada'))));
+      for(const term of design.deferredInteractions||[])details.append(node('p',local('Deferred interaction: ','Interacción diferida: ')+interactionLabel(term)+' · '+reasonLabel(term.reason)));
+      details.append(node('p',local('A package is tested absent versus present. Bundled speed, MTBF and MTTR changes identify the package effect, not independent effects of those parameters. The design is conditional on the declared model and feasible region; simulator ticks are not experimental replications.','Un paquete se prueba ausente frente a presente. Los cambios conjuntos de velocidad, MTBF y MTTR identifican el efecto del paquete, no efectos independientes de esos parámetros. El diseño depende del modelo declarado y de la región factible; los ticks del simulador no son réplicas experimentales.')));
+    }
+    panel.append(details);
   }
   function renderSearchWorkflow(workflow){
     if(!traceDialog?.open)return;
@@ -914,6 +991,7 @@ window.STMinimalMode=(function(){
       details.append(node('p',(c.equipmentId?name(c.equipmentId):c.kind||c.key)+' → '+(recs.map(r=>r.tier+' · '+name(r.equipmentId)+' · '+factorLabel(r)).join('; ')||local('No admissible factor identified.','No se identificó un factor admisible.'))));
     }
     panel.append(details);
+    renderMechanismWorkflowDetails(panel,workflow,name,factorLabel);
   }
   function activeSearchWorkflow(){
     const live=window.STScenarioExplorer?.combinedWorkflow;
@@ -1005,9 +1083,9 @@ window.STMinimalMode=(function(){
 
   function jointCandidates(sim,prepared){
     const diagnostics=prepared?.diagnostics||STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
-    const prioritization=prepared?.prioritization||STScenarioSearch.prioritizeLosses(STScenarios.diagnose(sim),diagnostics);
-    const recommendations=prioritization.recommendations;
-    const zero=STScenarioSearch.zeroOFAT(sim,{limit:4,recommendations:recommendations.filter(r=>r.tier==='ZERO')}).groups.map(g=>({
+    const prioritization=prepared?.prioritization||(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
+    const recommendations=prioritization.recommendations.filter(r=>r.experimentEligible!==false);
+    const zero=STScenarioSearch.zeroOFAT(sim,{limit:0,recommendations:recommendations.filter(r=>r.tier==='ZERO')}).groups.map(g=>({
       priority:g.priority,changes:[{...g.levels[0],effective:g.baselineEffective}],tier:'ZERO'
     }));
     const plans=[zero,STScenarios.mediumPlan(sim).candidates,STScenarios.highPlan(sim).candidates];
@@ -1032,18 +1110,16 @@ window.STMinimalMode=(function(){
         const exclusion=!matches.length?local('No observer recommendation matches this equipment and variable.','El observador no recomendó esta variable para este equipo.'):p.canApply===false?rejectionReason(p.disabledReason||local('The planning engine marked this action inapplicable.','El motor marcó esta acción como no aplicable.')):i&&p.changes.some(c=>c.interventionType!==(i===1?'ACCUMULATION':'REPLACEMENT'))?local('The intervention is outside this CAPEX scope.','La intervención queda fuera del alcance de este nivel CAPEX.'):'';
         if(exclusion){traceStep(local('Eligibility','Elegibilidad'),describeTraceGroups(sim,[p]),local('Excluded','Excluida'),exclusion);continue;}
         const times=matches.map(seconds).filter(Number.isFinite);
-        eligible.push({...p,lossPriority:Math.max(...matches.map(r=>r.lossPriority||0)),seconds:times.length?Math.max(...times):null});
+        eligible.push({...p,selectionBand:Math.min(...matches.map(r=>r.selectionBand??0)),lossPriority:Math.max(...matches.map(r=>r.lossPriority||0)),secondaryPriority:Math.max(...matches.map(r=>r.secondaryPriority||0)),mechanismMatches:matches.flatMap(r=>(r.mechanismMatches||[]).map(m=>({...m,equipmentId:r.equipmentId,path:r.path}))),seconds:times.length?Math.max(...times):null});
       }
-      eligible.sort((a,b)=>(b.lossPriority||0)-(a.lossPriority||0)||(b.seconds??-1)-(a.seconds??-1)||b.priority-a.priority);
+      eligible.sort((a,b)=>a.selectionBand-b.selectionBand||(b.lossPriority||0)-(a.lossPriority||0)||(b.secondaryPriority||0)-(a.secondaryPriority||0)||(b.seconds??-1)-(a.seconds??-1)||b.priority-a.priority);
       const unique=new Set();
       const distinct=eligible.filter(p=>{
         const key=JSON.stringify(p.changes.map(c=>[c.equipmentId,c.path,c.after]).sort());
         if(unique.has(key)){traceStep(local('Eligibility','Elegibilidad'),describeTraceGroups(sim,[p]),local('Duplicate','Duplicada'),local('The same equipment, variable and target values are already included.','Ya se incluyeron el mismo equipo, variable y valores propuestos.'));return false;}unique.add(key);return true;
       });
-      const selected=distinct.slice(0,3);
-      traceStep(local('Shortlist','Preselección'),tiers[i]+' CAPEX',selected.length+' / '+distinct.length,local('Up to three eligible actions per tier, ordered by reference loss priority, then local duration.','Hasta tres acciones elegibles por nivel, ordenadas por prioridad de pérdida en la referencia y después por duración local.'));
-      distinct.slice(3).forEach((p,j)=>traceStep(local('Shortlist','Preselección'),describeTraceGroups(sim,[p]),local('Rank','Puesto')+' '+(j+4),local('Only the first three actions in this tier advance.','Solo avanzan las tres primeras acciones del nivel.')));
-      return selected.map(p=>({tier:p.tier,enabled:true,observedSeconds:p.seconds,
+      traceStep(local('Admissible mechanisms','Mecanismos admisibles'),tiers[i]+' CAPEX',distinct.length,local('Every admissible action enters mechanism coverage selection; CAPEX has no per-level quota.','Todas las acciones admisibles pasan a la selección por cobertura de mecanismos; no hay cuota por nivel CAPEX.'));
+      return distinct.map(p=>({tier:p.tier,enabled:true,observedSeconds:p.seconds,selectionBand:p.selectionBand,lossPriority:p.lossPriority,secondaryPriority:p.secondaryPriority,mechanismMatches:p.mechanismMatches,
         changes:p.changes.map(c=>{
           const limits=sim.equipment.find(e=>e.id===c.equipmentId)?.characteristics?.plantLimits?.[c.path]||{};
           return {...c,min:limits.min??null,max:limits.max??null};
@@ -1213,6 +1289,7 @@ window.STMinimalMode=(function(){
         g.enabled&&g.changes.some((c,j)=>c.min!==tableGroups[i].changes[j].min||c.max!==tableGroups[i].changes[j].max));
       const total=reviewOnly?(!estimated?bestTested.candidate.oee:null):!selected.length?p.base:!estimated?p.oee:p.methodology?.attribution?.basis!=='MARGINAL_REMOVAL'&&selected.every(g=>Number.isFinite(g.gain))?p.base+selected.reduce((sum,g)=>sum+g.gain,0):null;
       totalLabel.textContent=reviewOnly?local('Test-window OEE · unconfirmed','OEE de la ventana de prueba · sin confirmar'):estimated?local('Total · estimated OEE','Total · OEE estimado'):local('Total · simulated OEE','Total · OEE simulado');
+      if(p.methodology?.policy==='MECHANISM_GUIDED_CAPEX_DOE_V5')totalLabel.textContent=reviewOnly?local('Comparable efficiency · unconfirmed','Eficiencia comparable · sin confirmar'):estimated?local('Comparable efficiency · estimate pending','Eficiencia comparable · estimación pendiente'):local('Total · comparable efficiency','Total · eficiencia comparable');
       totalValue.textContent=Number.isFinite(total)?number(total,2)+'%':'—';
       for(const [group,cell] of gainCells)cell.textContent=group.enabled&&Number.isFinite(group.gain)?(group.gain>0?'+':'')+number(group.gain,3):'—';
     }
@@ -1269,11 +1346,20 @@ window.STMinimalMode=(function(){
       if(!plan.ready)throw Error(tr('Optimization is unavailable for this configuration.')+' '+plan.reason);
       const describe=groups=>describeTraceGroups(sim,groups);
       const diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
-      const prioritizedLosses=STScenarioSearch.prioritizeLosses(STScenarios.diagnose(sim),diagnostics);
+      const prioritizedLosses=(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
       workflow.pareto=prioritizedLosses;
       workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+(prioritizedLosses.causalComplete?prioritizedLosses.chains:prioritizedLosses.states).filter(s=>s.primary).map(s=>(sim.equipment.find(e=>e.id===s.equipmentId)?.name||s.kind||s.key)+' '+Math.round(s.share*100)+'%').join(', '));
       workflowStep('FACTORS');
-      const pool=draft||jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}),active=pool.filter(g=>g.enabled);
+      const priorityEquipmentIds=(prioritizedLosses.chains||[]).filter(c=>c.primary&&c.equipmentId&&!['CONCURRENT','UNRESOLVED'].includes(c.role)).map(c=>c.equipmentId);
+      const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value,{priorityEquipmentIds,results:sim.results,requiredDesignPoints:16});
+      const screen=searchPlan.explorationRun;
+      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature);
+      const candidates=draft||jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses});
+      const designBudget=Math.max(2,searchPlan.maxCandidates-benchmarks.length-(incumbent?.length?1:0)+1);
+      const selection=!draft&&STScenarioSearch.selectMechanisms?STScenarioSearch.selectMechanisms(candidates,prioritizedLosses,{maxFactors:Math.min(8,Math.max(2,Math.floor((designBudget-1)/2))),maxDesignPoints:designBudget}):{groups:candidates,coverage:null,deferred:[]};
+      const pool=selection.groups,active=pool.filter(g=>g.enabled);
+      workflow.factorCoverage=selection.coverage;
+      for(const entry of selection.deferred||[])traceStep(local('Deferred mechanism','Mecanismo diferido'),describe([entry.group]),entry.reason||local('Experimental budget','Presupuesto experimental'));
       workflowStep('FACTORS',local('Eligible actions','Acciones elegibles')+': '+active.length);
       let tests=[];
       if(draft){
@@ -1289,13 +1375,10 @@ window.STMinimalMode=(function(){
           for(const other of active.slice(i+1))tests.push([g,other]);
         }
       }
-      const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value);
-      const screen=searchPlan.explorationRun;
-      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature);
       tests=[...benchmarks,...(incumbent?.length?[incumbent]:[]),...tests];
-      const methodology={policy:'PARETO_CAPEX_RSM_V4',pareto:prioritizedLosses,searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
+      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
       // Full small factorials retain interactions, including weak isolated actions.
-      const screenFactors=active.slice(0,3);
+      const screenFactors=STScenarioSearch.designMechanisms?[]:active.slice(0,3);
       for(let mask=1;!draft&&mask<2**screenFactors.length;mask++)tests.push(screenFactors.filter((_,i)=>mask&(1<<i)));
       // A packaging format can accept generic units and report normalized bottle equivalents.
       // Replay the original input unit while validating throughput against the baseline output unit.
@@ -1315,6 +1398,7 @@ window.STMinimalMode=(function(){
       const measurementCache=new Map();
       async function metric(model,run){
         if(cancelled())throw Error('BATCH_CANCELLED');
+        if(STScenarioSearch.objectiveReference)run={...run,scenarioObjectiveReference:STScenarioSearch.objectiveReference(sim,run,{unitOfFlow:plan.baseline.unitOfFlow})};
         const cacheKey=JSON.stringify([run,model.equipment||model.groups||null]);
         const index=traceLines.length;
         traceStep(phase.name,local('Batch','Lote')+' '+(phase.completed+1),run.durationSeconds/60+' min × '+run.rounds+' · '+run.numericalResolution);
@@ -1333,9 +1417,9 @@ window.STMinimalMode=(function(){
         onProgress(1,run.rounds,run.rounds);phase.completed++;
         return value;
       }
-      for(const g of active)traceStep(local('Selected for testing','Incluida en las pruebas'),describe([g]),local('Observed time','Tiempo observado')+' '+(Number.isFinite(g.observedSeconds)?number(g.observedSeconds/60,2)+' min':'—'));
+      for(const g of active)traceStep(local('Selected for testing','Incluida en las pruebas'),describe([g]),local('Observed time','Tiempo observado')+' '+(Number.isFinite(g.observedSeconds)?number(g.observedSeconds/60,2)+' min':'—'),(g.mechanismMatches||[]).map(m=>(m.relationId||m.relationKey||local('Local evidence','Evidencia local'))+' · '+(m.causeEventIds||[]).join(',')+' · '+m.role+' · '+m.mechanism).join('; '));
       const rank=[],seen=new Set(),singles=new Map();let done=0;
-      let explorationLimit=searchPlan.maxCandidates-searchPlan.refinementReserve;
+      let explorationLimit=STScenarioSearch.designMechanisms?searchPlan.maxCandidates:searchPlan.maxCandidates-searchPlan.refinementReserve;
       function explorationAvailable(){
         if(done>=explorationLimit){methodology.explorationStop=done>=searchPlan.maxCandidates?'CANDIDATE_BUDGET':'SCREENING_ALLOCATION';return false;}
         if(performance.now()-explorationStarted>=searchPlan.maxExplorationMs){methodology.explorationStop='TIME_BUDGET';return false;}
@@ -1372,7 +1456,22 @@ window.STMinimalMode=(function(){
       const protectedTests=tests.slice(0,benchmarks.length+(incumbent?.length?1:0));
       const factorialTests=!draft?Array.from({length:2**screenFactors.length-1},(_,i)=>screenFactors.filter((_,j)=>(i+1)&(1<<j))):[];
       for(const groups of protectedTests)await trial(groups,true);
-      for(const groups of [...(!draft&&active.length>2?[active]:[]),...factorialTests,...active.map(g=>[g]),...tests])await trial(groups);
+      if(!draft&&STScenarioSearch.designMechanisms&&active.length){
+        const design=STScenarioSearch.designMechanisms(active,{maxDesignPoints:Math.max(2,searchPlan.maxCandidates-done+1),validateCombination:groups=>{jointModel(sim,groups);return true;}});
+        methodology.experimentalDesign=design;
+        workflow.experimentalDesign={type:design.type,status:design.status,model:design.model,factors:design.factors,points:design.designPoints?.length||0,deferredInteractions:design.deferredInteractions};
+        traceStep('DOE',design.type||design.status,(design.designPoints?.length||0)+' '+local('planned combinations','combinaciones previstas'),design.ready?local('Main effects and declared interactions are estimable in the feasible region.','Los efectos principales y las interacciones declaradas son estimables en la región factible.'):design.reason||design.status);
+        if(design.ready){
+          const observations=[];
+          for(const point of design.designPoints){
+            const groups=point.groupIndices.map(index=>active[index]);
+            if(groups.length)await trial(groups);
+            const measured=groups.length?rank.find(row=>configurationKey(row.groups)===configurationKey(groups))?.metrics:baseScreenMetrics;
+            observations.push({...point,roundMetrics:measured?.roundMetrics,oee:measured?.oee??null,throughput:measured?.throughput??null,overflowUnits:measured?.overflowUnits??null,feasible:!!measured});
+          }
+          methodology.factorials.push({design,observations,mechanismDesign:true});
+        }else for(const group of active)await trial([group]);
+      }else for(const groups of [...(!draft&&active.length>2?[active]:[]),...factorialTests,...active.map(g=>[g]),...tests])await trial(groups);
       if(!draft&&screenFactors.length){
         const design={type:'FULL_FACTORIAL_TWO_LEVEL',factors:screenFactors.map((g,i)=>({equipmentId:g.changes[0].equipmentId,path:'package.'+i,low:0,high:1})),designPoints:Array.from({length:2**screenFactors.length},(_,index)=>({index,levels:screenFactors.map((_,i)=>index&(1<<i)?1:-1)}))};
         const base=await metric(sim,screen,progressTrial);
@@ -1442,7 +1541,11 @@ window.STMinimalMode=(function(){
         }
       }
       workflowStep('EFFECTS',rank.length?'':local('No feasible evaluated candidates.','No hay candidatos evaluados viables.'),rank.length?'RUNNING':'SKIPPED');
-      for(const study of methodology.factorials){study.analysis=STScenarioDOE.analyze(study.design,study.observations);study.anova=STScenarioDOE.anova(study.design,study.observations);traceStep('DOE / ANOVA',study.observations.length+' '+local('combinations','combinaciones'),study.analysis.complete?local('Complete','Completo'):local('Incomplete','Incompleto'),study.analysis.reason||'');}
+      for(const study of methodology.factorials){
+        if(study.mechanismDesign){study.analysis=STScenarioSearch.analyzeMechanisms(study.design,study.observations);study.anova={complete:study.analysis.complete,primaryInference:study.analysis.inference,model:study.design.model,interpretation:study.analysis.interpretation};}
+        else {study.analysis=STScenarioDOE.analyze(study.design,study.observations);study.anova=STScenarioDOE.anova(study.design,study.observations);}
+        traceStep('DOE / ANOVA',study.observations.length+' '+local('combinations','combinaciones'),study.analysis.complete?local('Complete','Completo'):local('Incomplete','Incompleto'),study.analysis.reason||'');
+      }
       explorationLimit=searchPlan.maxCandidates;
       if(methodology.explorationStop==='SCREENING_ALLOCATION')delete methodology.explorationStop;
       const lead=rank.slice().sort(compare)[0];
@@ -1506,8 +1609,8 @@ window.STMinimalMode=(function(){
       methodology.pilotRanking=pilotObservations.map(row=>({groups:row.option.groups,baseline:pilotBase,candidate:row.result,selected:finalists.includes(row.option)}));
       traceStep(local('Finalist selection','Selección de finalistas'),finalists.length+' / '+pilotCandidates.length,local('Independent references retained; other candidates ranked by the longer common pilot.','Se conservan las referencias independientes; los demás se ordenan por el piloto común más largo.'));
       const familyMethodology={...(sim.whatIf?.methodology||{}),replications:{...(sim.whatIf?.methodology?.replications||{}),confidenceLevel:1-(1-(sim.whatIf?.methodology?.replications?.confidenceLevel??.95))/Math.max(1,finalists.length)}};
-      for(const option of finalists){const measured=pilotObservations.find(row=>row.option===option).result;confirmationPlans.set(option,STScenarioSearch.planConfirmation(pilotBase,measured,familyMethodology,{automaticBasic:true}));}
-      const confirmationRounds=Math.max(6,...[...confirmationPlans.values()].map(p=>p.rounds||6));
+      for(const option of finalists){const measured=pilotObservations.find(row=>row.option===option).result;confirmationPlans.set(option,STScenarioSearch.planConfirmation(pilotBase,measured,familyMethodology,{automaticBasic:true,numericalResolution:el('minimal-scenario-resolution').value}));}
+      const confirmationRounds=Math.max(3,...[...confirmationPlans.values()].map(p=>p.rounds||3));
       for(const p of confirmationPlans.values())p.rounds=confirmationRounds;
       const confirmRun={...searchPlan.confirmationRun,rounds:confirmationRounds};
       workflowStep('CONFIRMATION','',finalists.length?'RUNNING':'SKIPPED');
@@ -1526,25 +1629,31 @@ window.STMinimalMode=(function(){
         traceStep(local('Independent confirmation','Confirmación independiente'),describe(option.groups),'OEE '+number(confirmationBase.oee,3)+'% → '+number(confirmed.oee,3)+'% · '+local('Overflow','Desbordamiento')+' '+number(confirmationBase.overflowUnits,3)+' → '+number(confirmed.overflowUnits,3),rejectionReason||local('Passed','Aprobada'));
         if(confirmEligible)confirmedOptions.push({option,confirmed});
       }
-      setPhase(local('Original-run verification','Verificación de corrida original'),85,94,confirmedOptions.length);
+      const fullPlan=confirmedOptions.length&&STScenarioSearch.fullConfirmationPlan?STScenarioSearch.fullConfirmationPlan(sim,confirmationPlans.get(confirmedOptions[0].option),{rounds:confirmationRounds}):null;
+      const finalRun=fullPlan?.ready?fullPlan.run:plan.run;
+      setPhase(local('Full-horizon confirmation','Confirmación a duración original'),85,94,confirmedOptions.length+(fullPlan?.ready?1:0));
+      const finalBaseline=confirmedOptions.length&&fullPlan?.ready?await metric(sim,finalRun):plan.baseline;
+      methodology.fullHorizonConfirmation=fullPlan?.ready?{policy:fullPlan.policy,run:finalRun,baseline:finalBaseline,sharedSeeds:true}:null;
       if(!confirmedOptions.length)workflow.batch={detail:local('No candidate passed independent confirmation; original-run verification was not performed.','Ningún candidato pasó la confirmación independiente; no se ejecutó la verificación original.')};
       for(const {option,confirmed} of confirmedOptions){
-        const measured=await metric(jointModel(sim,option.groups),plan.run,progressTrial);
-        const rejectionReason=STScenarioSearch.candidateRejection(plan.baseline,measured,null,true);
-        traceStep(local('Final verification','Verificación final'),describe(option.groups),'OEE '+number(measured.oee,3)+'% · Δ '+number(measured.oee-plan.baseline.oee,3)+' pp · '+local('Overflow','Desbordamiento')+' '+number(measured.overflowUnits)+' / '+number(plan.baseline.overflowUnits),(rejectionReason?rejectionReason:measured.oee>best.oee?local('New leader','Nueva líder'):local('Did not exceed leading OEE','No superó el OEE líder')+' ('+number(best.oee,4)+'%)'));
+        const measured=await metric(jointModel(sim,option.groups),finalRun,progressTrial);
+        const fullConfirmationPlan=fullPlan?.ready?{...confirmationPlans.get(option),...fullPlan.confirmationPlan,comparisonDurationSeconds:finalRun.durationSeconds,comparisonUnitOfFlow:finalBaseline.unitOfFlow,rounds:finalRun.rounds,plannedHalfWidth:null,requiredRounds:null}:null;
+        const finalCheck=fullConfirmationPlan?STScenarioSearch.confirm(finalBaseline,measured,fullConfirmationPlan,familyMethodology):null;
+        const rejectionReason=STScenarioSearch.fullConfirmationPlan&&!fullPlan?.ready?(fullPlan?.reason||'FULL_HORIZON_CONFIRMATION_UNAVAILABLE'):STScenarioSearch.candidateRejection(finalBaseline,measured,finalCheck,true);
+        traceStep(local('Final verification','Verificación final'),describe(option.groups),'OEE '+number(measured.oee,3)+'% · Δ '+number(measured.oee-finalBaseline.oee,3)+' pp · '+local('Overflow','Desbordamiento')+' '+number(measured.overflowUnits)+' / '+number(finalBaseline.overflowUnits),rejectionReason||local('Full-horizon matched comparison passed','Comparación emparejada a duración original aprobada'));
         const originalEligible=!rejectionReason;
-        originalObservations.push({groups:option.groups,baseline:plan.baseline,candidate:measured,stage:'ORIGINAL',rejectionReason});
+        originalObservations.push({groups:option.groups,baseline:finalBaseline,candidate:measured,stage:'ORIGINAL',run:finalRun,check:finalCheck,policy:fullPlan?.policy,rejectionReason});
         if(originalEligible){
           const complexity=groups=>Math.max(0,...groups.flatMap(g=>g.changes).map(c=>c.interventionType==='REPLACEMENT'?2:c.interventionType==='ACCUMULATION'?1:0)) * 100+groups.flatMap(g=>g.changes).length;
           let prefer=!confirmedLeader;
           if(confirmedLeader){
-            const paired=STScenarioSearch.pairedSummary(confirmedLeader,confirmed).metrics.oee;
-            const difference=confirmed.oee-confirmedLeader.oee;
+            const paired=STScenarioSearch.pairedSummary(confirmedLeader,measured).metrics.oee;
+            const difference=measured.oee-confirmedLeader.oee;
             const material=Math.abs(difference)>.01;
             const clear=paired?.inferenceAvailable?(difference>0?paired.lower>0:paired.upper<0):paired?.zeroVariance===true;
             prefer=material&&clear?difference>0:complexity(option.groups)<complexity(best.groups);
           }
-          if(prefer){confirmedLeader=confirmed;best={groups:option.groups,oee:measured.oee,overflowIncreased:false};}
+          if(prefer){confirmedLeader=measured;best={groups:option.groups,oee:measured.oee,overflowIncreased:false};}
         }
         done++;
       }
@@ -1559,7 +1668,8 @@ window.STMinimalMode=(function(){
       best.groups=JSON.parse(JSON.stringify(best.groups));
       if(!best.groups.length&&bestTested?.groups)bestTested.groups=JSON.parse(JSON.stringify(bestTested.groups));
       const attributionGroups=best.groups.length?best.groups:bestTested?.groups||[];
-      const attributionSource=best.groups.length?confirmedLeader:bestTested?.candidate;
+      const matchedShortWinner=best.groups.length?methodology.confirmation.find(c=>configurationKey(c.groups)===configurationKey(best.groups))?.candidate:null;
+      const attributionSource=best.groups.length?matchedShortWinner||confirmedLeader:bestTested?.candidate;
       const attributionRun={...confirmRun,rounds:3};
       const attribution=methodology.attribution={basis:'MARGINAL_REMOVAL',approximate:true,additive:false,target:best.groups.length?'CONFIRMED_WINNER':'REVIEW_CANDIDATE',status:attributionGroups.length?'RUNNING':'NOT_APPLICABLE',run:attributionRun,additionalFullHorizonRuns:0,observations:[]};
       for(const g of attributionGroups)g.gain=null;
@@ -1602,7 +1712,7 @@ window.STMinimalMode=(function(){
       const groups=draft?draft.map(g=>g.enabled?(selected.shift()||{...g,enabled:false}):g):best.groups;
       workflowStep('CONFIRMATION',methodology.outcome+(bestTested?.rejectionReason?' · '+bestTested.rejectionReason:''),finalists.length?'RUNNING':'SKIPPED');
       STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());window.STMinimalMode?.renderSearchWorkflow?.(workflow);
-      sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={status:methodology.outcome,bestTested,workflow,signature,input:r.inputSignature,base:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups,methodology,analysisOnly:groups.some(g=>g.changes.some(c=>c.analysisOnly)),trace:traceLines.map(row=>row.map(value=>value??null))};pendingPortfolio=null;
+      sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={status:methodology.outcome,bestTested,workflow,signature,input:r.inputSignature,base:best.groups.length?finalBaseline.oee:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups,methodology,analysisOnly:groups.some(g=>g.changes.some(c=>c.analysisOnly)),trace:traceLines.map(row=>row.map(value=>value??null))};pendingPortfolio=null;
       actions.markReset();searchSaving=true;await actions.save();
       searchProgress=100;progress('minimal-search-progress',100);searchMessage='';
     }catch(error){STScenarioSearch.finishWorkflow(workflow,cancelled()?'CANCELLED':'FAILED',performance.now());window.STMinimalMode?.renderSearchWorkflow?.(workflow);searchMessage=cancelled()?'':error.message||tr('Evaluation failed');traceStep(local('End of search','Fin de la búsqueda'),null,local('Interrupted','Interrumpida'),searchMessage||local('Search stopped','Búsqueda detenida'));}

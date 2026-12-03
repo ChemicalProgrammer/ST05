@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {scenarioControlDiagnostics,planScenarioControlProbes,rankScenarioPhysicalPackages,scenarioSearchRun,selectProgressiveBasicFinalists} from '../src/analysis/ScenarioSearch.js';
+import {scenarioControlDiagnostics,planScenarioControlProbes,rankScenarioPhysicalPackages,scenarioSearchRun,recommendedMechanismExposure,selectProgressiveBasicFinalists} from '../src/analysis/ScenarioSearch.js';
 const sim=()=>JSON.parse(fs.readFileSync('test/fixtures/demo-b-case.json','utf8')).simulations[0];
 test('sensor pulse and repeated ramps are diagnostic, with representative fallback',()=>{
  const equipment=[{id:'packer',type:'CASE_PACKER',name:'Packer'},{id:'belt',type:'CONVEYOR',name:'Belt',processData:{upstream:{packageLengthMm:310},accumulation:{blockedTimeDelaySeconds:.5}}},{id:'pal',type:'PALLETIZER',name:'Palletizer'}];
@@ -17,7 +17,8 @@ test('Zero control probes stay bounded and do not alter original model',()=>{
  const plan=planScenarioControlProbes(s,[{change:target,priority:100}],{limit:3});
  assert(plan.probes.length>0);assert(plan.probes.length<=3);assert(plan.probes.every(p=>p.changes.every(c=>c.originTier==='ZERO'&&c.path===path)));assert.deepEqual(s,before);
  const run=scenarioSearchRun({...s.dynamicConfig,durationSeconds:28800},'MEDIUM','control-screen',3,{automaticBasic:true},s.equipment);
- assert.equal(run.scenarioFidelity,'PHYSICAL_FAST_V1');assert.equal(run.scenarioControlEvidenceVersion,1);assert.equal(run.durationSeconds,900);assert.equal(run.scenarioWarmupSeconds,undefined);
+ const exposure=recommendedMechanismExposure({...s,dynamicConfig:{...s.dynamicConfig,durationSeconds:28800}},{resolution:'FAST'});
+ assert.equal(run.scenarioFidelity,'PHYSICAL_FAST_V1');assert.equal(run.scenarioControlEvidenceVersion,1);assert.equal(run.durationSeconds,exposure.seconds);assert(run.durationSeconds>900);assert.equal(run.scenarioWarmupSeconds,undefined);assert.equal(run.mechanismExposure.initialStatePolicy,'PRESERVE_SOURCE_STARTUP_AND_INVENTORY');
 });
 test('physical package ranking rejects incompatible fidelity and seed blocks',()=>{
  const values=(q,fidelity='PHYSICAL_FAST_V1',seed=7)=>({durationSeconds:900,unitOfFlow:'bottles',scenarioFidelity:fidelity,throughput:q,oee:q/2,roundMetrics:[0,1,2].map(i=>({seed:seed+i,durationSeconds:900,throughput:q,oee:q/2}))});

@@ -15,6 +15,7 @@ const sourceFiles = [
   'src/simulation/SimulationValidation.js',
   'src/simulation/DiscretePackageEngine.js',
   'src/simulation/ObserverEventCatalog.js',
+  'src/simulation/ActivePeriodObserver.js',
   'src/simulation/EventChainObserver.js',
   'src/simulation/LineSimulationEngine.js',
   'src/simulation/SimulationBatch.js',
@@ -26,9 +27,12 @@ const sourceFiles = [
   'src/analysis/ScenarioReadiness.js',
   'src/analysis/ScenarioPlanner.js',
   'src/analysis/ScenarioStatistics.js',
+  'src/analysis/ScenarioObjective.js',
+  'src/analysis/MechanismDOE.js',
   'src/analysis/ScenarioDOE.js',
   'src/analysis/ScenarioOptimization.js',
   'src/analysis/ObservationTables.js',
+  'src/analysis/MechanismSelection.js',
   'src/analysis/ScenarioSearch.js',
   'src/analysis/ScenarioScreeningEngine.js',
   'src/analysis/ReliabilityTargetSearch.js',
@@ -185,7 +189,7 @@ window.SimulatorEngine = {
   analyzeLinePerformance: analyzeLinePerformance,diagnoseLineEfficiency:diagnoseLineEfficiency
 };
 window.STScenarioDOE = {design:createScenarioDOE,analyze:analyzeScenarioDOE,anova:analyzeScenarioANOVA};
-window.STScenarioSearch = {observationTables:summarizeObservationTables,eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION,contributionReference:scenarioContributionReference,createWorkflow:createScenarioWorkflow,advanceWorkflow:advanceScenarioWorkflow,finishWorkflow:finishScenarioWorkflow,pilotCandidates:selectCombinedPilotCandidates,candidateRejection:scenarioCandidateRejection,combinedPlan:combinedScenarioSearchPlan,robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
+window.STScenarioSearch = {fullConfirmationPlan:scenarioFullHorizonConfirmationPlan,objectiveReference:scenarioObjectiveReference,objectiveMetrics:extractScenarioObjectiveMetrics,normalizeObjective:normalizeScenarioObjective,mechanismPlan:buildMechanismExperimentPlan,selectMechanisms:selectMechanismCandidateGroups,designMechanisms:designMechanismPackages,analyzeMechanisms:analyzeMechanismDesign,mechanismExposure:recommendedMechanismExposure,observationTables:summarizeObservationTables,eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION,contributionReference:scenarioContributionReference,createWorkflow:createScenarioWorkflow,advanceWorkflow:advanceScenarioWorkflow,finishWorkflow:finishScenarioWorkflow,pilotCandidates:selectCombinedPilotCandidates,candidateRejection:scenarioCandidateRejection,combinedPlan:combinedScenarioSearchPlan,robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
 window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:true,capacitySites:new Set((scenarioControlDiagnostics(simulation.results,simulation.equipment,simulation.dynamicConfig)?.recommendations||[]).filter(r=>r.kind==='CAPACITY').map(r=>r.equipmentId))}),mediumPlan:simulation=>planScenarios(simulation,{mediumOnly:true}),expandPackages:expandScenarioPackages,equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,scopeAllows:scenarioScopeAllows,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics};
 })(window);
 </script>
@@ -193,7 +197,7 @@ window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:tr
 
 fs.writeFileSync(targetFile, output);
 
-const scenarioSources = ['src/simulation/SimulationProvenance.js','src/simulation/FormatCatalog.js','src/simulation/ProductProfiles.js','src/simulation/PlantCalendarSchedule.js','src/simulation/ConveyorEngineering.js','src/simulation/FormatGeometryAdapter.js','src/simulation/SimulationValidation.js','src/analysis/LinePerformanceAnalysis.js','src/analysis/ScenarioReadiness.js','src/analysis/ScenarioPlanner.js','src/analysis/ScenarioStatistics.js','src/analysis/ScenarioSearch.js','src/analysis/ScenarioMethodology.js'];
+const scenarioSources = ['src/simulation/SimulationProvenance.js','src/simulation/FormatCatalog.js','src/simulation/ProductProfiles.js','src/simulation/PlantCalendarSchedule.js','src/simulation/ConveyorEngineering.js','src/simulation/FormatGeometryAdapter.js','src/simulation/SimulationValidation.js','src/analysis/LinePerformanceAnalysis.js','src/analysis/ScenarioReadiness.js','src/analysis/ScenarioPlanner.js','src/analysis/ScenarioStatistics.js','src/analysis/ScenarioObjective.js','src/analysis/ScenarioSearch.js','src/analysis/ScenarioMethodology.js'];
 fs.writeFileSync(path.join(repositoryRoot,'apps-script','ScenarioEngine.gs'),
   'var STScenarioEngine_ = (function(){\n'+
   scenarioSources.map(file=>removeModuleSyntax(fs.readFileSync(path.join(repositoryRoot,file),'utf8'))).join('\n')+

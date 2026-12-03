@@ -1,4 +1,5 @@
 import { OBSERVER_EVENT_CATALOG_VERSION, observerStateEvent, observerPatternEvents } from './ObserverEventCatalog.js';
+import {createActivePeriodObserver,prepareActivePeriodStates,chargeActivePeriodTime,snapshotActivePeriods} from './ActivePeriodObserver.js';
 // Passive, tick-aligned evidence. Connections and active material/control gates
 // support a propagation hypothesis, not proof of a unique physical root cause.
 const chainIntrinsicStates = new Set(['FAILURE','MICRO_STOP','PLANNED_STOP','EMERGENCY_STOP','PAUSED','STOPPED']);
@@ -6,11 +7,13 @@ const chainBlockedStates = new Set(['BLOCKED','BACKUP_STOP','BACKUP_STOPPING']);
 const chainStarvedStates = new Set(['STARVED','WAITING_FOR_PRIME']);
 function chainConstrained(state){return chainIntrinsicStates.has(state)||chainBlockedStates.has(state)||chainStarvedStates.has(state);}
 export function createEventChainObserver(referenceId,{historyLimit=128,incidentLimit=128,observationLimit=16}={}){
-  return {referenceId,historyLimit,incidentLimit,observationLimit,incidentSerial:0,incidents:[],incidentsDropped:0,lossGroups:new Map(),catalogTotals:new Map(),activeContexts:new Map(),lastScrap:new Map(),lastOverflow:new Map(),observedSeconds:0,referenceLossSeconds:0,previous:new Map(),roots:new Map(),buckets:new Map(),history:[],historyDropped:0,lastSignature:null};
+  return {referenceId,historyLimit,incidentLimit,observationLimit,dynamicBottlenecks:createActivePeriodObserver(),incidentSerial:0,incidents:[],incidentsDropped:0,lossGroups:new Map(),catalogTotals:new Map(),activeContexts:new Map(),lastScrap:new Map(),lastOverflow:new Map(),observedSeconds:0,referenceLossSeconds:0,previous:new Map(),roots:new Map(),buckets:new Map(),history:[],historyDropped:0,lastSignature:null};
 }
 export function observeEventChains(observer,{second,tickSeconds,machines,zones}){
-  const unchanged=observer.gateStates?.length===zones.length&&machines.length===observer.previous.size&&machines.every(m=>{const previous=observer.previous.get(m.id);return previous?.state===m.state&&previous.stamp===m.stamp;})&&zones.every((z,i)=>chainGatesUnchanged(observer.gateStates[i],z));
+  const sameMachineStates=machines.length===observer.previous.size&&machines.every(m=>{const previous=observer.previous.get(m.id);return previous?.state===m.state&&previous.stamp===m.stamp;});
+  const unchanged=observer.gateStates?.length===zones.length&&sameMachineStates&&zones.every((z,i)=>chainGatesUnchanged(observer.gateStates[i],z));
   if(unchanged){chargeEventChainInterval(observer,second,tickSeconds);chargeCatalogQuantities(observer,machines,zones,second);return;}
+  if(!sameMachineStates)prepareActivePeriodStates(observer.dynamicBottlenecks,machines,second);
   flushChainIncidentTime(observer);
   observer.gateStates=zones.map(z=>({bits:chainGateBits(z),commandStamp:z.commandStamp,F10:z.counts?.F10||0,F12:z.counts?.F12||0,F17:z.counts?.F17||0}));
   const nodes=new Map(machines.map(m=>[m.id,{id:m.id,state:m.state,stamp:m.stamp,causes:new Map(),tokens:new Map(),members:new Set([m.id]),links:new Map(),continued:false}]));
@@ -108,6 +111,7 @@ function prepareEventChainInterval(observer,second){
 }
 
 function chargeEventChainInterval(observer,second,tickSeconds){
+  chargeActivePeriodTime(observer.dynamicBottlenecks,second,tickSeconds);
   for(const root of observer.activeRoots)root.originSeconds+=tickSeconds;
   observer.observedSeconds+=tickSeconds;
   // Stable states share one interval. Charge its catalogue detail on the next
@@ -125,7 +129,7 @@ export function snapshotEventChains(observer){
   if(!observer)return undefined;
   flushChainIncidentTime(observer);
   return {schema:'LINE_EVENT_CHAINS_V1',referenceId:observer.referenceId,observedSeconds:observer.observedSeconds,referenceLossSeconds:observer.referenceLossSeconds,
-    catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',eventExposurePolicy:'GROUPED_LOCAL_EXPOSURE_V1',
+    catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',eventExposurePolicy:'GROUPED_LOCAL_EXPOSURE_V1',dynamicBottlenecks:snapshotActivePeriods(observer.dynamicBottlenecks),
     incidentCoverage:{limit:observer.incidentLimit,recorded:observer.incidents.length,omitted:observer.incidentsDropped,complete:observer.incidentsDropped===0&&observer.incidents.every(i=>!i.observationDetailsTruncated),observationLimit:observer.observationLimit},
     incidents:observer.incidents.map(i=>({...i,parentIncidentIds:i.parentIncidentIds.slice(),observations:[...i.observations.values()].map(o=>({...o}))})),
     lossGroups:[...observer.lossGroups.values()].map(g=>{const {eventTimes,...rest}=g;return {...rest,events:[...eventTimes.values()].map(e=>({...e})),members:[...g.members],links:[...g.links.values()].map(l=>({...l})),origins:[...g.origins]};}),

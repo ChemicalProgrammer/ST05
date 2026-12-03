@@ -6,6 +6,7 @@ import {equipmentWithRecordedInactiveReliability,equipmentReliabilityAssessment,
 import {applyProductProfile} from '../simulation/ProductProfiles.js';
 import {resolveAccumulationZoneDefinition} from '../simulation/FormatGeometryAdapter.js';
 import {projectMachineDesign} from '../simulation/SimulationValidation.js';
+import {extractScenarioObjectiveMetrics,scenarioObjectiveReference,normalizeScenarioObjective} from './ScenarioObjective.js';
 
 export const SCENARIO_SEARCH_PROFILES = Object.freeze({
   LIGHT: {explorationSeconds:300,confirmationSeconds:1800,maxCandidates:48,maxSearchMs:120000,maxWithoutImprovement:16,maxFactors:0,passes:1,finalists:4,fullHorizonFinalists:2},
@@ -26,7 +27,7 @@ export function scenarioSearchSettings(raw) {
 }
 export function scenarioSearchSettingsSignature(raw) {
   const settings=scenarioSearchSettings(raw);
-  return JSON.stringify([settings.automaticBasic?'SCENARIO_SEARCH_ZERO_OFAT_V6':'SCENARIO_SEARCH_SPEED_V1',settings]);
+  return JSON.stringify([settings.automaticBasic?'SCENARIO_SEARCH_MECHANISM_EXPOSURE_V7':'SCENARIO_SEARCH_SPEED_V1',settings]);
 }
 export const SCENARIO_RESOLUTION_BUDGETS=Object.freeze({
   FAST:{maxCandidates:24,explorationSeconds:300,maxExplorationMs:120000,neighborPasses:1,optionalFinalists:1,refinementReserve:8,continuousFactors:1},
@@ -34,21 +35,82 @@ export const SCENARIO_RESOLUTION_BUDGETS=Object.freeze({
   PRECISE:{maxCandidates:96,explorationSeconds:1800,maxExplorationMs:600000,neighborPasses:2,optionalFinalists:3,refinementReserve:22,continuousFactors:3}
 });
 
+// Exposure planning is a diagnostic allocation, not a power calculation. MTBF
+// runs on productive time, so an observed calendar event rate is preferable to
+// treating its numeric value as elapsed calendar minutes.
+export function recommendedMechanismExposure(simulation,{phase='SCREENING',priorityEquipmentIds,rounds=3,resolution='FAST'}={}){
+  const run=simulation?.dynamicConfig||simulation?.run||{},equipment=simulation?.equipment||[],sourceSeconds=Number(run.durationSeconds)>0?Number(run.durationSeconds):3600;
+  const mode=['SCREENING','PILOT','CONFIRMATION'].includes(phase)?phase:'SCREENING',precision=Object.hasOwn(SCENARIO_RESOLUTION_BUDGETS,resolution)?resolution:'FAST';
+  const index=['FAST','BALANCED','PRECISE'].indexOf(precision),targets=Array.isArray(priorityEquipmentIds)?new Set(priorityEquipmentIds):null;
+  const categories=run.reliabilityCategories||{},statistics=simulation?.results?.batch?.equipmentStatistics||{},metrics=simulation?.results?.equipmentMetrics||{};
+  const scheduled=run.eventsEnabled!==false&&((run.commands||[]).length||resolvePlannedStops({...run,tickSeconds:run.tickSeconds??.25}).events.length);
+  const targetCycles=mode==='SCREENING'?[1,2,3][index]:[2,3,4][index],profiles=[];
+  const baseFloor=mode==='SCREENING'?SCENARIO_RESOLUTION_BUDGETS[precision].explorationSeconds:3600;
+  const capSeconds=mode==='SCREENING'?[7200,14400,28800][index]:[14400,28800,43200][index];
+  if(run.reliabilityEnabled!==false)for(const e of equipment){
+    if(e.type==='CONVEYOR'||e.processData?.role==='CONVEYOR'||e.processData?.productApplies===false||targets&&!targets.has(e.id))continue;
+    const split=e.processData?.equipment?.stopInputs,hasSplit=split&&['minor','major'].some(k=>split[k]);
+    const inputs=hasSplit?['minor','major'].filter(k=>categories[k]!==false).map(kind=>({kind,p:split[kind]})):categories.general!==false?[{kind:'general',p:e.noiseProfile?.reliability}]:[];
+    for(const {kind,p} of inputs){
+      if(!(Number.isFinite(p?.mtbfMinutes)&&p.mtbfMinutes>0&&Number.isFinite(p?.mttrMinutes)&&p.mttrMinutes>0))continue;
+      const field=kind==='general'?'failureCount':kind+'FailureCount',secondsField=kind==='general'?'failureSeconds':kind+'FailureSeconds';
+      const count=statistics[e.id]?.[field]?.mean??metrics[e.id]?.[field],failureSeconds=statistics[e.id]?.[secondsField]?.mean??metrics[e.id]?.[secondsField];
+      const modeledUnavailability=p.mttrMinutes/(p.mtbfMinutes+p.mttrMinutes),observedFraction=Number.isFinite(failureSeconds)?failureSeconds/sourceSeconds:null;
+      // Explicit priorities retain a sparse but important mechanism. Without a
+      // mechanism plan, omit negligible modes that would lengthen every search.
+      if(!targets&&modeledUnavailability<.02&&!(observedFraction>=.01))continue;
+      const observed=Number.isFinite(count)&&count>0,calendarCycleSeconds=observed?sourceSeconds/count:60*(p.mtbfMinutes+p.mttrMinutes);
+      profiles.push({equipmentId:e.id,stopClass:kind.toUpperCase(),mtbfMinutes:p.mtbfMinutes,mttrMinutes:p.mttrMinutes,
+        calendarCycleSeconds,eventRateBasis:observed?'OBSERVED_BASE_CALENDAR_COUNT':'MODELED_RENEWAL_APPROXIMATION',
+        requestedSeconds:Math.max(3*p.mttrMinutes*60,targetCycles*calendarCycleSeconds)});
+    }
+  }
+  const requestedSeconds=profiles.length?Math.ceil(Math.max(baseFloor,...profiles.map(p=>p.requestedSeconds))/300)*300:baseFloor;
+  const full=mode==='CONFIRMATION'||scheduled,selectedSeconds=full?sourceSeconds:Math.min(sourceSeconds,capSeconds,requestedSeconds);
+  const exposureLimited=profiles.some(p=>p.requestedSeconds>selectedSeconds+1e-6);
+  const enriched=profiles.map(p=>({...p,expectedCalendarEpisodesPerReplication:selectedSeconds/p.calendarCycleSeconds,expectedCalendarEpisodesAcrossDesignReplications:selectedSeconds/p.calendarCycleSeconds*Math.max(1,rounds),exposureTargetMet:p.requestedSeconds<=selectedSeconds+1e-6}));
+  return {policy:'MECHANISM_EXPOSURE_V1',phase:mode,resolution:precision,sourceSeconds,requestedSeconds,seconds:selectedSeconds,capSeconds:full?sourceSeconds:Math.min(sourceSeconds,capSeconds),
+    observedMechanisms:enriched,priorityEquipmentIds:targets?[...targets]:null,targetCyclesPerReplication:targetCycles,replications:Math.max(1,rounds),exposureLimited,
+    status:scheduled?'SCHEDULED_FULL_HORIZON':mode==='CONFIRMATION'?'ORIGINAL_HORIZON':exposureLimited?'EXPOSURE_TARGET_LIMITED':profiles.length?'MECHANISM_AWARE_WINDOW':'NO_MATERIAL_FAILURE_MODE',
+    initialStatePolicy:'PRESERVE_SOURCE_STARTUP_AND_INVENTORY',warmupApplied:false,fullHorizonRequiredForApproval:true,
+    interpretation:'Calendar event counts, when available, approximate exposure to observed mechanisms. Otherwise MTBF plus MTTR is only a renewal approximation: productive-time failure clocks, blocking and interactions can reduce actual event frequency. This allocation neither establishes statistical power nor guarantees enough failures. Short windows cannot approve a full-horizon improvement; retain source startup and confirm finalists on the original horizon.'};
+}
+
+function mechanismBoundedCandidates(budget,baseSeconds,selectedSeconds,requiredDesignPoints=16){
+  const floor=Math.min(budget.maxCandidates,Math.max(8,Number.isInteger(requiredDesignPoints)?requiredDesignPoints:16));
+  return Math.min(budget.maxCandidates,Math.max(floor,Math.floor(budget.maxCandidates*Math.min(1,baseSeconds/Math.max(1,selectedSeconds)))));
+}
+
+// A display/planning descriptor only. Source readiness, pilot-based replication
+// allocation and collisions are resolved by scenarioFullHorizonConfirmationPlan
+// immediately before the real final experiment, never by replaying this object.
+function provisionalScenarioFullRun(run){
+  const numericalResolution=['FAST','BALANCED','PRECISE'].includes(run.numericalResolution)?run.numericalResolution:'PRECISE';
+  return {...run,durationMode:'FIXED',seed:((Number.isInteger(run.seed)?run.seed:1)+2000003)%2147483647,rounds:null,numericalResolution,
+    scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1',scenarioControlEvidenceVersion:1,comparisonBasis:'FULL_ORIGINAL_CALENDAR_NEW_SEEDS',
+    provisional:true,requiresFullConfirmationPlan:true,roundsPendingPilot:true,seedCollisionCheckPending:true};
+}
+
 // Bounded search windows retain the original calendar whenever it contains
 // scheduled events. Rare, material failure modes extend confirmation exposure.
-export function combinedScenarioSearchPlan(run,equipment=[],resolution='FAST'){
+export function combinedScenarioSearchPlan(run,equipment=[],resolution='FAST',context={}){
   const numericalResolution=Object.hasOwn(SCENARIO_RESOLUTION_BUDGETS,resolution)?resolution:'FAST';
   const budget=SCENARIO_RESOLUTION_BUDGETS[numericalResolution];
-  const profile=scenarioSearchProfile('MEDIUM',{automaticBasic:true,numericalResolution},{run,equipment});
-  const horizon=basicScenarioConfirmationHorizon(run,equipment),sourceSeconds=Number(run.durationSeconds)||3600;
+  const profile=scenarioSearchProfile('MEDIUM',{automaticBasic:true,numericalResolution},{...context,run,equipment});
+  const horizon=basicScenarioConfirmationHorizon(run,equipment,context),sourceSeconds=Number(run.durationSeconds)||3600;
   const scheduled=horizon.reason==='SCHEDULED_CONDITIONS';
   const clean={...run,durationMode:'FIXED',scenarioControlEvidenceVersion:1};
   for(const key of ['shiftSeconds','shiftHours','shiftCount','effectiveRuntimeTargetSeconds'])delete clean[key];
-  const pilotSeconds=scheduled?sourceSeconds:Math.min(sourceSeconds,horizon.seconds);
-  return {policy:'BOUNDED_CAPEX_SEARCH_V1',...budget,numericalResolution,maxFinalists:4,confirmationHorizon:horizon,
+  const exposure=recommendedMechanismExposure({dynamicConfig:run,equipment,results:context.results},{phase:'PILOT',priorityEquipmentIds:context.priorityEquipmentIds,resolution:numericalResolution});
+  const pilotSeconds=scheduled?sourceSeconds:Math.min(sourceSeconds,Math.max(horizon.seconds,exposure.seconds));
+  return {policy:'BOUNDED_MECHANISM_SEARCH_V2',...budget,maxCandidates:profile.maxCandidates,numericalResolution,maxFinalists:4,confirmationHorizon:horizon,
+    mechanismExposure:{screening:profile.mechanismExposure,pilot:exposure},requiredDesignPoints:context.requiredDesignPoints??16,
+    experimentalBudgetLimited:Number.isInteger(context.requiredDesignPoints)&&context.requiredDesignPoints>profile.maxCandidates,
+    fullHorizonRequiredForApproval:true,
     explorationRun:{...clean,durationSeconds:scheduled?sourceSeconds:Math.min(sourceSeconds,profile.explorationSeconds),rounds:3,numericalResolution,scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1'},
     pilotRun:{...clean,durationSeconds:pilotSeconds,rounds:3,seed:(Number(run.seed)+500009)%2147483647,numericalResolution,scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1'},
-    confirmationRun:{...clean,durationSeconds:pilotSeconds,seed:(Number(run.seed)+1000003)%2147483647,numericalResolution:'PRECISE',scenarioFidelity:'PHYSICAL_PRECISE_V1'}};
+    confirmationRun:{...clean,durationSeconds:pilotSeconds,seed:(Number(run.seed)+1000003)%2147483647,numericalResolution:'PRECISE',scenarioFidelity:'PHYSICAL_PRECISE_V1'},
+    finalConfirmationRun:provisionalScenarioFullRun({...run,durationSeconds:sourceSeconds})};
 }
 
 export function scenarioSearchProfile(level,settings,context) {
@@ -62,6 +124,12 @@ export function scenarioSearchProfile(level,settings,context) {
   }
   if(settings?.automaticBasic===true){const budget=SCENARIO_RESOLUTION_BUDGETS[settings.numericalResolution]||SCENARIO_RESOLUTION_BUDGETS.FAST;selected={...selected,...budget,confirmationSeconds:1800,maxWithoutImprovement:budget.maxCandidates,passes:budget.neighborPasses,maxFactors:3,finalists:3,fullHorizonFinalists:2,hardCandidateLimit:true,automaticBasic:true,basicTimeLimitMs:budget.maxExplorationMs};}
   const run=context?.run,equipment=context?.equipment;
+  if(selected.automaticBasic&&run&&Array.isArray(equipment)){
+    const mechanismExposure=recommendedMechanismExposure({dynamicConfig:run,equipment,results:context.results},{priorityEquipmentIds:context.priorityEquipmentIds,resolution:settings.numericalResolution||'FAST'});
+    const maxCandidates=mechanismBoundedCandidates(selected,selected.explorationSeconds,mechanismExposure.seconds,context.requiredDesignPoints);
+    return {...selected,explorationSeconds:mechanismExposure.seconds,maxCandidates,mechanismExposure,horizonBasis:'PRIORITIZED_MECHANISM_EXPOSURE',
+      experimentalBudgetLimited:Number.isInteger(context.requiredDesignPoints)&&context.requiredDesignPoints>maxCandidates};
+  }
   if(!run||run.reliabilityEnabled===false||!Array.isArray(equipment))return selected;
   const categories=run.reliabilityCategories||{};
   const mtbf=equipment.filter(e=>e.type!=='CONVEYOR').flatMap(e=>{
@@ -93,8 +161,8 @@ export function scenarioScreeningEligibility(run,equipment=[]){
   if(product&&equipment.some(e=>product.equipment?.[e.id]?.applies===false))return {supported:false,reason:'PRODUCT_BYPASS'};
   return {supported:true,reason:null};
 }
-export function basicScenarioConfirmationHorizon(run,equipment=[]){
-  const configured=Math.max(1800,Number(run?.durationSeconds)||0);
+export function basicScenarioConfirmationHorizon(run,equipment=[],context={}){
+  const configured=Number(run?.durationSeconds)>0?Number(run.durationSeconds):1800;
   const scheduled=run?.eventsEnabled!==false&&((run?.commands||[]).length||resolvePlannedStops({...run,tickSeconds:run?.tickSeconds??.25}).events.length);
   if(scheduled)return {seconds:configured,configuredSeconds:configured,reason:'SCHEDULED_CONDITIONS'};
   let seconds=Math.min(configured,3600),reason=seconds<3600?'SHORT_SOURCE_HORIZON':'ONE_HOUR';
@@ -102,6 +170,7 @@ export function basicScenarioConfirmationHorizon(run,equipment=[]){
     const categories=run?.reliabilityCategories||{};
     for(const e of equipment){
       if(e.type==='CONVEYOR'||e.processData?.role==='CONVEYOR')continue;
+      if(Array.isArray(context.priorityEquipmentIds)&&!context.priorityEquipmentIds.includes(e.id))continue;
       const split=e.processData?.equipment?.stopInputs,r=e.noiseProfile?.reliability;
       const profiles=split?['minor','major'].filter(k=>categories[k]!==false).map(k=>split[k]):categories.general!==false?[r]:[];
       // Extend only for a material modeled downtime mechanism. A long MTBF
@@ -175,8 +244,8 @@ export function planBasicScenarioSearch(targets,{tier='ZERO',maxFactors=3,screen
     screeningPackages:ranked.slice(0,Math.max(0,Math.min(16,screeningLimit))),eligible:source.length,eligiblePackages:ranked.length,omitted:Math.max(0,source.length-changes.length),omittedPackages:ranked.length-packages.length,
     interpretation:'A bounded shortlist evaluates complete intervention packages and selected factorial combinations. Preliminary isolated screens can inform the shortlist; physical confirmation and original-horizon verification remain separate.'};
 }
-export function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings,equipment) {
-  const profile=scenarioSearchProfile(level,settings,{run,equipment});
+export function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings,equipment,context={}) {
+  const profile=scenarioSearchProfile(level,settings,{...context,run,equipment});
   // Independent What-If horizons; replay configuration and scheduled commands stay intact.
   const copy={...run,durationMode:'FIXED',durationSeconds:confirmation==='validation'?Math.max(1800,Number(run.durationSeconds)||0):confirmation?profile.confirmationSeconds:profile.explorationSeconds,rounds};
   delete copy.shiftSeconds;delete copy.shiftHours;delete copy.shiftCount;
@@ -184,16 +253,19 @@ export function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings
   // What-If compares complete equal calendar horizons and records that choice.
   delete copy.effectiveRuntimeTargetSeconds;
   if(settings?.automaticBasic===true){
-    const horizon=basicScenarioConfirmationHorizon(run,equipment||[]);
+    const horizon=basicScenarioConfirmationHorizon(run,equipment||[],context);
     const scheduled=horizon.reason==='SCHEDULED_CONDITIONS';
     const sourceSeconds=Number(run.durationSeconds)||3600;
     const window=seconds=>scheduled?sourceSeconds:Math.min(sourceSeconds,seconds);
     delete copy.scenarioWarmupSeconds;
     copy.numericalResolution=settings.numericalResolution||'FAST';copy.scenarioFidelity='PHYSICAL_'+copy.numericalResolution+'_V1';copy.scenarioControlEvidenceVersion=1;
-    if(confirmation==='validation'||confirmation==='diagnosis'){
-      copy.durationSeconds=confirmation==='validation'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(900);
+    const exposure=recommendedMechanismExposure({dynamicConfig:run,equipment:equipment||[],results:context.results},{phase:confirmation==='original'?'CONFIRMATION':['ranking','validation'].includes(confirmation)?'PILOT':'SCREENING',priorityEquipmentIds:context.priorityEquipmentIds,rounds,resolution:copy.numericalResolution});
+    copy.mechanismExposure=exposure;
+    copy.fullHorizonRequiredForApproval=true;
+    if(confirmation==='validation'||confirmation==='diagnosis'||confirmation==='original'){
+      copy.durationSeconds=confirmation==='original'?sourceSeconds:confirmation==='validation'?window(Math.max(horizon.seconds,exposure.seconds)):window(Math.max(900,exposure.seconds));
       copy.scenarioFidelity='PHYSICAL_PRECISE_V1';copy.numericalResolution='PRECISE';
-    }else copy.durationSeconds=confirmation==='ranking'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds)):window(confirmation==='doe'||confirmation==='refinement'?Math.min(3600,2*profile.explorationSeconds):profile.explorationSeconds);
+    }else copy.durationSeconds=confirmation==='ranking'?(scheduled?sourceSeconds:Math.max(window(3600),horizon.seconds,exposure.seconds)):window(confirmation==='doe'||confirmation==='refinement'?Math.max(exposure.seconds,Math.min(3600,2*profile.explorationSeconds)):profile.explorationSeconds);
     return copy;
   }
 
@@ -203,13 +275,13 @@ export function scenarioSearchRun(run,level,confirmation=false,rounds=3,settings
 // The intermediate screen selects where to spend simulation time; it never
 // certifies a gain. Selection and independent confirmation retain the full day.
 export function planScenarioFinalistRanking(run,level,candidateCount,options={}) {
-  const settings=scenarioSearchSettings(options.searchSettings),profile=scenarioSearchProfile(level,settings,{run,equipment:options.equipment}),fullRun=scenarioSearchRun(run,level,'validation',3,settings,options.equipment);
+  const settings=scenarioSearchSettings(options.searchSettings),profile=scenarioSearchProfile(level,settings,{...options,run,equipment:options.equipment}),fullRun=scenarioSearchRun(run,level,'validation',3,settings,options.equipment,options);
   const limit=Math.max(1,Math.min(candidateCount,Number.isInteger(options.fullHorizonFinalists)?options.fullHorizonFinalists:profile.fullHorizonFinalists));
-  const screenRun=scenarioSearchRun(run,level,settings.automaticBasic?'physical-screen':true,3,settings,options.equipment);
+  const screenRun=scenarioSearchRun(run,level,settings.automaticBasic?'physical-screen':true,3,settings,options.equipment,options);
   if(settings.automaticBasic){
-    const horizon=basicScenarioConfirmationHorizon(run,options.equipment||[]),rankRun=scenarioSearchRun(run,level,'ranking',3,settings,options.equipment);
+    const horizon=basicScenarioConfirmationHorizon(run,options.equipment||[],options),rankRun=scenarioSearchRun(run,level,'ranking',3,settings,options.equipment,options);
     const staged=candidateCount>1;
-    return {policy:'ZERO_PHYSICAL_RANKING_V1',staged,reason:staged?'SOURCE_SEED_PHYSICAL_RANKING':'ONE_FINALIST',screenRun,fullRun:rankRun,confirmationRun:fullRun,confirmationHorizon:horizon,fullHorizonFinalists:Math.min(2,candidateCount),screeningSeedOffset:0,rankingSeedOffset:0,confirmationSeedOffset:1000003,interpretation:'Matched physical '+(settings.numericalResolution||'FAST')+' experiments and independent PRECISE confirmation; no fluid model. Original-horizon verification is separate.'};
+    return {policy:'ZERO_PHYSICAL_RANKING_V1',staged,reason:staged?'SOURCE_SEED_PHYSICAL_RANKING':'ONE_FINALIST',screenRun,fullRun:rankRun,confirmationRun:fullRun,finalConfirmationRun:provisionalScenarioFullRun(run),fullHorizonRequiredForApproval:true,confirmationHorizon:horizon,fullHorizonFinalists:Math.min(2,candidateCount),screeningSeedOffset:0,rankingSeedOffset:0,confirmationSeedOffset:1000003,interpretation:'Matched physical '+(settings.numericalResolution||'FAST')+' experiments and independent PRECISE intermediate confirmation; no fluid model. Final confirmation uses the original horizon and numerical resolution with new paired seeds and pilot-based replications.'};
   }
   // A short prefix does not represent an entire shift/calendar/product program.
   // Keep every finalist when the run has explicit changes over time.
@@ -328,13 +400,16 @@ export function planScenarioConfirmation(base,candidate,methodology={},options={
   const baseSeeds=base.roundMetrics.map(row=>row.seed),candidateSeeds=candidate.roundMetrics.map(row=>row.seed);
   if(!scenarioValidConfirmationPilotSeeds(baseSeeds)||!scenarioValidConfirmationPilotSeeds(candidateSeeds)||baseSeeds.length!==candidateSeeds.length||baseSeeds.some(seed=>!candidateSeeds.includes(seed)))return {rounds:null,status:'INVALID_PILOT_REPLICATIONS',policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};
   const settings=methodology?.replications||{};
-  const replicationOptions={minRounds:options.automaticBasic?6:settings.minimum??3,maxRounds:options.automaticBasic?Math.max(6,Math.min(12,settings.maximum??6)):settings.maximum??30,
+  const resolution=Object.hasOwn(SCENARIO_RESOLUTION_BUDGETS,options.numericalResolution)?options.numericalResolution:'FAST';
+  const automaticCaps={FAST:6,BALANCED:9,PRECISE:12},automaticMinimum={FAST:3,BALANCED:4,PRECISE:6};
+  const maxRounds=options.automaticBasic?Math.max(3,Math.min(automaticCaps[resolution],settings.maximum??automaticCaps[resolution])):settings.maximum??30;
+  const replicationOptions={minRounds:options.automaticBasic?Math.min(maxRounds,Math.max(3,settings.minimum??automaticMinimum[resolution])):settings.minimum??3,maxRounds,
     confidenceLevel:settings.confidenceLevel??.95,relativePrecision:settings.relativePrecision??.005};
   if(settings.absolutePrecision!==undefined)replicationOptions.absolutePrecision=settings.absolutePrecision;
   const plan=planScenarioReplications(base,candidate,replicationOptions);
   let minimumPracticalGain;
   try{minimumPracticalGain=scenarioPracticalGain({throughput:plan.baselineMeanThroughput,unitOfFlow:base.unitOfFlow},methodology||{});}catch(error){return {...plan,rounds:null,status:error.message||'INVALID_CONFIRMATION_OBJECTIVE',policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION'};}
-  return {...plan,...(options.automaticBasic?{automaticBasic:true,basicReplicationCap:replicationOptions.maxRounds}:{}),policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION',comparisonDurationSeconds:base.durationSeconds,comparisonUnitOfFlow:base.unitOfFlow,
+  return {...plan,...(options.automaticBasic?{automaticBasic:true,basicReplicationCap:replicationOptions.maxRounds,precisionAllocationResolution:resolution}:{}),policy:'FIXED_SAMPLE_INDEPENDENT_CONFIRMATION',comparisonDurationSeconds:base.durationSeconds,comparisonUnitOfFlow:base.unitOfFlow,
     pilotRole:'FINALIST_RANKING_ONLY',minimumPracticalGain,
     interpretation:'Sample size is fixed using separate pilot seeds. A capped plan may not achieve the requested precision; input and model uncertainty are not estimated by replication.'};
 }
@@ -353,7 +428,10 @@ export function scenarioPracticalGain(base,methodology={}) {
 
 export function assessScenarioConfirmation(base,candidate,plan,methodology={}) {
   const planIssue=scenarioConfirmationPlanIssue(plan,methodology);
-  const evidenceIssue=plan?.automaticBasic&&(base?.scenarioFidelity!=='PHYSICAL_PRECISE_V1'||candidate?.scenarioFidelity!=='PHYSICAL_PRECISE_V1')?'BASIC_PRECISE_CONFIRMATION_REQUIRED':scenarioComparisonEvidenceIssue(base,candidate,plan);
+  const fullClaimed=plan?.fullHorizonPolicy!==undefined||plan?.fullHorizonSourceInputSignature!==undefined||plan?.expectedFidelity!==undefined;
+  const fullIssue=fullClaimed?scenarioFullHorizonFidelityIssue(base,candidate,plan):null;
+  const fidelityIssue=fullClaimed?fullIssue!==null:plan?.automaticBasic&&(base?.scenarioFidelity!=='PHYSICAL_PRECISE_V1'||candidate?.scenarioFidelity!=='PHYSICAL_PRECISE_V1');
+  const evidenceIssue=fidelityIssue?'BASIC_PRECISE_CONFIRMATION_REQUIRED':scenarioComparisonEvidenceIssue(base,candidate,plan);
   const statisticalEvidence=scenarioPairedSummary(base,candidate,{confidenceLevel:plan?.confidenceLevel??methodology?.replications?.confidenceLevel??.95});
   const threshold=planIssue?null:plan.minimumPracticalGain,throughput=statisticalEvidence.metrics?.throughput,oee=statisticalEvidence.metrics?.oee;
   const pilotSeeds=Array.isArray(plan?.pilotSeeds)?plan.pilotSeeds:[];
@@ -364,12 +442,40 @@ export function assessScenarioConfirmation(base,candidate,plan,methodology={}) {
   const nonRegression=Number.isFinite(oee?.mean)&&oee.mean>=-1e-9;
   const passed=!!(complete&&nonRegression&&(inference?throughput.lower>threshold:descriptive&&throughput.mean>threshold));
   const halfWidth=inference?(throughput.upper-throughput.lower)/2:null;
-  return {passed,kind:inference?'PAIRED_CONFIDENCE_INTERVAL':descriptive?'DESCRIPTIVE_REPRODUCTION':'INFERENCE_UNAVAILABLE',
+  return {passed,...(fullClaimed?{fullHorizonEvidence:{valid:fullIssue===null,reason:fullIssue,expectedFidelity:plan.expectedFidelity}}:{}),kind:inference?'PAIRED_CONFIDENCE_INTERVAL':descriptive?'DESCRIPTIVE_REPRODUCTION':'INFERENCE_UNAVAILABLE',
     reason:planIssue||evidenceIssue||(!independent?'INDEPENDENT_SEEDS_REQUIRED':!complete?'INCOMPLETE_CONFIRMATION':!nonRegression?'OEE_REGRESSION':passed?null:inference?'PRACTICAL_GAIN_NOT_ESTABLISHED':'INFERENCE_UNAVAILABLE'),
     threshold,statisticalEvidence,oeeGuard:{observedMeanDelta:oee?.mean??null,passed:nonRegression,statisticalNonInferiorityEstablished:false},precision:{targetHalfWidth:plan?.targetHalfWidth??null,achievedHalfWidth:halfWidth,
       met:halfWidth===null||!Number.isFinite(plan?.targetHalfWidth)||plan.targetHalfWidth<=0?null:halfWidth<=plan.targetHalfWidth,plannedRounds:plan?.rounds??null,requiredRounds:plan?.requiredRounds??null,capped:plan?.capped===true},
     interpretation:descriptive?'The gain repeated without observed variance; no confidence interval or statistical certainty is claimed.':
       'Paired independent confirmation applies to the simulated model and recorded conditions; it does not establish intervention feasibility, economic value or plant validation.'};
+}
+
+function scenarioFullHorizonFidelityIssue(base,candidate,plan){
+  if(plan.fullHorizonPolicy!=='FULL_HORIZON_NEW_SEEDS_V1'||typeof plan.fullHorizonSourceInputSignature!=='string')return 'FULL_HORIZON_SOURCE_REQUIRED';
+  let source;
+  try{
+    source=JSON.parse(plan.fullHorizonSourceInputSignature);
+    if(!Array.isArray(source?.equipment)||!source.equipment.length||source.run?.engineId!=='ST_CURRENT'||typeof source.unitOfFlow!=='string')return 'INVALID_FULL_HORIZON_SOURCE';
+    function canonical(value){if(Array.isArray(value))return value.map(canonical);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])]));return value;}
+    const rebuilt=JSON.parse(canonicalSimulationInputSignature({case:{equipment:source.equipment,unitOfFlow:source.unitOfFlow},run:source.run}));
+    if(JSON.stringify(canonical(source))!==JSON.stringify(canonical(rebuilt)))return 'FULL_HORIZON_SOURCE_VERSION_OR_SIGNATURE_MISMATCH';
+  }catch(_){return 'INVALID_FULL_HORIZON_SOURCE';}
+  const run=source.run;
+  if(!(Number.isFinite(run.durationSeconds)&&run.durationSeconds>0)||run.effectiveRuntimeTargetSeconds!==undefined||run.durationSeconds!==plan.comparisonDurationSeconds||base?.durationSeconds!==run.durationSeconds||candidate?.durationSeconds!==run.durationSeconds)return 'FULL_HORIZON_CALENDAR_MISMATCH';
+  const resolution=run.numericalResolution??'PRECISE',fidelity='PHYSICAL_'+resolution+'_V1';
+  if(!PHYSICAL_SCENARIO_FIDELITIES.has(fidelity)||plan.expectedFidelity!==fidelity||base?.scenarioFidelity!==fidelity||candidate?.scenarioFidelity!==fidelity)return 'FULL_HORIZON_SOURCE_FIDELITY_MISMATCH';
+  const unit=value=>{const key=String(value||'units').toLowerCase();return key==='bottle'?'bottles':key==='case'?'cases':key;};
+  const reference=scenarioObjectiveReference({equipment:source.equipment,unitOfFlow:source.unitOfFlow},run);
+  if(!reference.available||unit(plan.comparisonUnitOfFlow)!==reference.unitOfFlow||unit(base?.unitOfFlow)!==reference.unitOfFlow||unit(candidate?.unitOfFlow)!==reference.unitOfFlow)return 'FULL_HORIZON_SOURCE_UNIT_MISMATCH';
+  const formatted=Array.isArray(run.productCatalog)&&run.productCatalog.some(product=>product.id===(run.initialFormatId??run.initialProductId));
+  if(formatted&&[base,candidate].some(value=>value.formatSignature!==reference.formatSignature))return 'FULL_HORIZON_SOURCE_FORMAT_MISMATCH';
+  if(!Number.isSafeInteger(run.seed)||!Number.isSafeInteger(run.rounds)||run.rounds<1||!Number.isInteger(plan.rounds)||plan.rounds<3||plan.rounds>12)return 'INVALID_FULL_HORIZON_SEEDS_OR_SAMPLE';
+  const seedModulus=2147483647,normalize=value=>value>>>0;
+  const oldSeeds=new Set();for(const offset of [0,50003,100003,500009,1000003])for(let i=0;i<12;i++)oldSeeds.add(normalize((run.seed+offset)%seedModulus+i));
+  for(const value of [base,candidate]){
+    if(!Array.isArray(value.roundMetrics)||value.roundMetrics.some(row=>!Number.isInteger(row.seed)||oldSeeds.has(normalize(row.seed))||((normalize(row.seed)-normalize(run.seed)+4294967296)%4294967296)<run.rounds))return 'FULL_HORIZON_NEW_SEEDS_REQUIRED';
+  }
+  return null;
 }
 
 function scenarioValidConfirmationPilotSeeds(seeds) {
@@ -423,15 +529,58 @@ export function scenarioOriginalVerificationPlan(simulation){
   if(run.effectiveRuntimeTargetSeconds!==undefined)return {ready:false,reason:'VARIABLE_CALENDAR_RUNTIME_TARGET'};
   const duration=result.durationSeconds,rows=result.batch?.rows||(run.rounds===1?[result]:[]);
   if(run.durationSeconds!==duration||!Array.isArray(rows)||rows.length!==run.rounds)return {ready:false,reason:'SOURCE_HORIZON_MISMATCH'};
-  const roundMetrics=rows.map(row=>({seed:row.seed,durationSeconds:row.durationSeconds??duration,outputCount:row.summary?.outputCount,oee:row.summary?.lineOeePercent,throughput:row.summary?.outputCount/(row.durationSeconds??duration)*60}));
-  const mean=key=>roundMetrics.reduce((sum,r)=>sum+r[key]/roundMetrics.length,0);
-  const baseline={durationSeconds:duration,unitOfFlow:result.unitOfFlow||readiness.unitOfFlow,roundMetrics,oee:mean('oee'),throughput:mean('throughput'),overflowUnits:result.batch?.statistics?.totalOverflowUnits?.mean??result.summary?.totalOverflowUnits??null,cacheSource:'SAVED_ORIGINAL_SIMULATION',scenarioFidelity:'ORIGINAL_PHYSICAL_RUN'};
-  const issue=scenarioComparisonEvidenceIssue(baseline,baseline);
+  const rawBaseline={...extractScenarioObjectiveMetrics({...result,unitOfFlow:result.unitOfFlow||readiness.unitOfFlow}),cacheSource:'SAVED_ORIGINAL_SIMULATION',scenarioFidelity:'ORIGINAL_PHYSICAL_RUN'};
+  const issue=scenarioComparisonEvidenceIssue(rawBaseline,rawBaseline);
   if(issue)return {ready:false,reason:issue};
   const reportedOee=result.batch?.statistics?.lineOeePercent?.mean??result.summary?.lineOeePercent;
   const reportedThroughput=result.batch?.statistics?.throughputPerMinute?.mean??(result.batch?.statistics?.outputCount?.mean??result.summary?.outputCount)/duration*60;
-  if(!Number.isFinite(reportedOee)||!Number.isFinite(reportedThroughput)||Math.abs(reportedOee-baseline.oee)>1e-6||Math.abs(reportedThroughput-baseline.throughput)>1e-6*Math.max(1,baseline.throughput))return {ready:false,reason:'SOURCE_AGGREGATE_MISMATCH'};
-  return {ready:true,run,inputUnit:provenance.unitOfFlow,baseline,sourceInputSignature:result.inputSignature};
+  if(!Number.isFinite(reportedOee)||!Number.isFinite(reportedThroughput)||Math.abs(reportedOee-rawBaseline.oee)>1e-6||Math.abs(reportedThroughput-rawBaseline.throughput)>1e-6*Math.max(1,rawBaseline.throughput))return {ready:false,reason:'SOURCE_AGGREGATE_MISMATCH'};
+  const reference=scenarioObjectiveReference({...simulation,unitOfFlow:provenance.unitOfFlow},run,{unitOfFlow:rawBaseline.unitOfFlow});
+  const baseline=normalizeScenarioObjective(rawBaseline,reference);
+  if(!baseline.objectiveNormalization?.available)return {ready:false,reason:baseline.objectiveNormalization?.reason||'OBJECTIVE_REFERENCE_UNAVAILABLE'};
+  return {ready:true,run:{...run,scenarioObjectiveReference:reference},inputUnit:provenance.unitOfFlow,baseline,sourceInputSignature:result.inputSignature};
+}
+
+// The original source establishes calendar, numerical fidelity and the fixed
+// objective reference. Its saved outcomes are NOT the baseline for this new
+// experiment: both configurations must be simulated on the new paired seeds.
+export function scenarioFullHorizonConfirmationPlan(simulation,pilotPlan,{rounds,seedOffset=2000003}={}){
+  const policy='FULL_HORIZON_NEW_SEEDS_V1',source=scenarioOriginalVerificationPlan(simulation);
+  const fail=reason=>({ready:false,policy,reason});
+  if(!source.ready)return fail(source.reason||'SOURCE_NOT_READY');
+  const requestedRounds=rounds??pilotPlan?.rounds;
+  if(!Number.isInteger(requestedRounds)||requestedRounds<3)return fail('FULL_HORIZON_REPLICATION_PLAN_REQUIRED');
+  if(!Number.isSafeInteger(seedOffset)||seedOffset<=0||seedOffset>2147483647)return fail('INVALID_FULL_HORIZON_SEED_OFFSET');
+  const count=Math.min(12,requestedRounds),sourceSeed=Number(source.run.seed);
+  if(!Number.isInteger(sourceSeed))return fail('INVALID_SOURCE_SEED');
+  const seedModulus=2147483647,normalize=value=>value>>>0,used=new Set((source.baseline.roundMetrics||[]).map(r=>normalize(r.seed)));
+  // Reserve every stream range used by the current and legacy short stages,
+  // including intervals that the caller has not yet attached to pilotPlan.
+  for(const offset of [0,50003,100003,500009,1000003]){
+    const start=(sourceSeed+offset)%seedModulus;
+    for(let i=0;i<12;i++)used.add(normalize(start+i));
+  }
+  for(const key of ['pilotSeeds','confirmationSeeds','seedIds','excludedSeeds'])if(Array.isArray(pilotPlan?.[key]))for(const seed of pilotPlan[key])if(Number.isInteger(seed))used.add(normalize(seed));
+  if(Number.isInteger(pilotPlan?.run?.seed))for(let i=0;i<Math.min(12,pilotPlan.run.rounds||count);i++)used.add(normalize(pilotPlan.run.seed+i));
+  const initialOffset=Math.max(1000015,seedOffset);let seed=(sourceSeed+initialOffset)%seedModulus,attempt=0;
+  while(attempt++<1024){
+    if(seed+count>=seedModulus)seed=0;
+    if(Array.from({length:count},(_,i)=>seed+i).every(value=>!used.has(normalize(value))))break;
+    seed++;
+  }
+  if(attempt>1024)return fail('INDEPENDENT_SEED_RANGE_UNAVAILABLE');
+  const numericalResolution=['FAST','BALANCED','PRECISE'].includes(source.run.numericalResolution)?source.run.numericalResolution:'PRECISE';
+  const run={...source.run,rounds:count,seed,numericalResolution,scenarioFidelity:'PHYSICAL_'+numericalResolution+'_V1',scenarioControlEvidenceVersion:1,
+    comparisonBasis:'FULL_ORIGINAL_CALENDAR_NEW_SEEDS',fullHorizonRequiredForApproval:true};
+  const confirmationPlan=pilotPlan?{...pilotPlan,rounds:count,comparisonDurationSeconds:run.durationSeconds,comparisonUnitOfFlow:source.baseline.unitOfFlow,
+    requiredRounds:null,plannedHalfWidth:null,capped:pilotPlan.capped===true||requestedRounds>count,
+    fullHorizonPolicy:policy,fullHorizonSourceInputSignature:source.sourceInputSignature,expectedFidelity:run.scenarioFidelity,allocationPilotDurationSeconds:pilotPlan.comparisonDurationSeconds??null,
+    precisionTransfer:'NOT_GUARANTEED_AT_DIFFERENT_HORIZON'}:null;
+  return {ready:true,policy,reason:null,run,inputUnit:source.inputUnit,sourceInputSignature:source.sourceInputSignature,
+    originalDurationSeconds:source.run.durationSeconds,sourceSeed,requestedSeedOffset:seedOffset,seedOffset:(seed-sourceSeed+seedModulus)%seedModulus,
+    confirmationSeeds:Array.from({length:count},(_,i)=>seed+i),confirmationPlan,requestedRounds,replicationCap:12,replicationAllocationCapped:requestedRounds>count,
+    baselineMustBeRerun:true,comparisonUsesSavedBaseline:false,precisionGuaranteed:false,
+    interpretation:'Run the unchanged base and every finalist on these same new seeds, original calendar horizon and original physical numerical resolution. Saved source metrics establish provenance and the fixed ideal only; they are never substituted for the new baseline. Replication count is a bounded allocation from the separate pilot, not a guarantee of full-horizon precision. Reuse a measured baseline only for this exact run and objective reference.'};
 }
 export function assessScenarioOriginalVerification(simulation,candidate,changes){
   const plan=scenarioOriginalVerificationPlan(simulation),policy='MATCHED_ORIGINAL_HORIZON_V1';

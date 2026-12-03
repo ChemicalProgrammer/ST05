@@ -91,7 +91,7 @@ el complemento del OEE.
 
 El promedio de cada desencadenante usa todas las rondas, incluso las que
 tuvieron ese origen sin transmitir una pérdida a la referencia. Pareto ordena
-los minutos exclusivos de referencia y calcula porcentaje y acumulado. El 85%
+los minutos exclusivos de referencia y calcula porcentaje y acumulado. El 80%
 define los primeros experimentos, no descarta definitivamente las demás causas.
 Una causa breve que deja un efecto largo puede adelantarse a una falla local
 más larga sin impacto observado en la referencia. Cero impacto tampoco prueba

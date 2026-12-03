@@ -13,6 +13,7 @@ test('resolution controls candidate budgets, exposure and numerical fidelity in 
   const plan=combinedScenarioSearchPlan(original,[],resolution),settings={automaticBasic:true,numericalResolution:resolution};
   budgets.push(plan.maxCandidates);windows.push(plan.explorationRun.durationSeconds);
   assert.equal(plan.explorationRun.numericalResolution,resolution);assert.equal(plan.pilotRun.durationSeconds,3600);assert.equal(plan.confirmationRun.durationSeconds,3600);assert.equal(plan.confirmationRun.numericalResolution,'PRECISE');
+  assert.equal(plan.finalConfirmationRun.seed,original.seed+2000003);assert.equal(plan.finalConfirmationRun.numericalResolution,original.numericalResolution);assert(plan.finalConfirmationRun.provisional&&plan.finalConfirmationRun.requiresFullConfirmationPlan);
   assert.equal(scenarioSearchProfile('MEDIUM',settings).maxCandidates,plan.maxCandidates);
   assert.equal(scenarioSearchRun(original,'MEDIUM',false,3,settings,[]).durationSeconds,plan.explorationRun.durationSeconds);
  }
@@ -22,7 +23,7 @@ test('resolution controls candidate budgets, exposure and numerical fidelity in 
 test('search windows respect shorter sources, material rare failures and scheduled events',()=>{
  const short=combinedScenarioSearchPlan({...original,durationSeconds:120},[],'FAST');assert.equal(short.explorationRun.durationSeconds,120);assert.equal(short.confirmationRun.durationSeconds,120);
  const rare=combinedScenarioSearchPlan({...original,reliabilityEnabled:true},[{id:'machine',type:'FILLER',noiseProfile:{reliability:{mtbfMinutes:120,mttrMinutes:10}}}],'FAST');
- assert.equal(rare.confirmationRun.durationSeconds,7200);assert.equal(rare.confirmationHorizon.reason,'MATERIAL_RARE_FAILURE');
+ assert.equal(rare.confirmationRun.durationSeconds,14400);assert.equal(rare.confirmationHorizon.reason,'MATERIAL_RARE_FAILURE');assert(rare.mechanismExposure.pilot.exposureLimited);assert.equal(rare.finalConfirmationRun.durationSeconds,original.durationSeconds);
  const scheduled=combinedScenarioSearchPlan({...original,commands:[{}]},[],'FAST');assert.equal(scheduled.explorationRun.durationSeconds,original.durationSeconds);assert.equal(scheduled.confirmationRun.durationSeconds,original.durationSeconds);
  assert.equal(combinedScenarioSearchPlan({...original,eventsEnabled:false,commands:[{}]},[],'FAST').explorationRun.durationSeconds,300);
 });
@@ -37,7 +38,15 @@ async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,
  const r={},sim={id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
  const label={textContent:''};
  const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}if(synergy){const ids=new Set(gs.flatMap(g=>g.changes.map(c=>c.equipmentId)));oee=50+(ids.has('site0')?2:0)+(ids.has('site1')?3:0)+(ids.has('site0')&&ids.has('site1')?4:0);}return {oee,throughput:oee,overflowUnits:overflowConfirmation&&units>0&&run.seed===original.seed+1000003?1:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
- const search={...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'})};
+ // This control-flow fixture stubs physical measurements. Its source has no
+ // numerical completion evidence, so model the production planner's contract
+ // explicitly rather than calling source-readiness on that deliberately empty
+ // object or silently falling back to old saved-seed outcomes.
+ const search={...api,originalPlan:()=>({ready:true,run:original,baseline:metrics([],original),inputUnit:'bottles'}),
+  objectiveReference:(_sim,run)=>({available:true,schema:'SCENARIO_OBJECTIVE_REFERENCE_V1',policy:'BASELINE_FIXED_IDEAL_OUTPUT_V1',durationSeconds:run.durationSeconds,unitOfFlow:'bottles',referenceId:'reference',idealOutput:run.durationSeconds/60*100,formatSignature:'fixture'}),
+  fullConfirmationPlan:(_sim,pilotPlan,{rounds=pilotPlan.rounds}={})=>({ready:true,policy:'FULL_HORIZON_NEW_SEEDS_V1',baselineMustBeRerun:true,comparisonUsesSavedBaseline:false,
+   run:{...original,rounds:Math.min(12,rounds),seed:original.seed+2000003,scenarioFidelity:'PHYSICAL_PRECISE_V1',scenarioControlEvidenceVersion:1},
+   confirmationPlan:{...pilotPlan,rounds:Math.min(12,rounds),comparisonDurationSeconds:original.durationSeconds,comparisonUnitOfFlow:'bottles',requiredRounds:null,plannedHalfWidth:null}})};
  const explorer={evaluate:async(model,_changes,cancelled,_offset,run,onProgress)=>{
   calls.push({groups:model.groups||[],run:{...run}});
   for(const f of [0,.2,.5,1]){now+=secondsPerBatch*250;onProgress(f,Math.floor(f*run.rounds),run.rounds);snapshots.push({label:explorer.combinedWorkflow?.workflow.batch?.detail||'',f});if(cancelStage&&explorer.combinedWorkflow?.workflow.batch?.detail?.includes(cancelStage))stopping=true;if(cancelled())throw Error('BATCH_CANCELLED');}
@@ -53,11 +62,14 @@ for(const resolution of ['FAST','BALANCED','PRECISE'])test('combined '+resolutio
  assert(out.methodology.exploration.testedCandidates<=({FAST:24,BALANCED:48,PRECISE:96}[resolution]));
  assert(out.methodology.finalistSelection.count<=4);assert.equal(out.methodology.finalistSelection.protectedIndependentReferences,3);
  assert.equal(out.methodology.attribution.additionalFullHorizonRuns,0);
- const full=h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds);assert(full.length<=4);assert(full.every(c=>c.run.seed===original.seed&&c.run.rounds===original.rounds));
- assert(h.calls.filter(c=>c.run.seed!==original.seed).every(c=>c.run.durationSeconds<original.durationSeconds));
+ const full=h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds);assert(full.length>=2);assert(full.filter(c=>c.groups.length).length<=4);assert.equal(full.filter(c=>!c.groups.length).length,1,'finalists share one freshly measured full-horizon baseline');
+ assert(full.every(c=>c.run.seed===original.seed+2000003&&c.run.rounds===out.methodology.confirmation[0].plan.rounds));assert(full.every(c=>c.run.rounds>=3&&c.run.rounds<=12));
+ assert(h.calls.filter(c=>c.run.seed!==original.seed+2000003).every(c=>c.run.durationSeconds<original.durationSeconds));
+ const usedShortSeeds=new Set(out.methodology.confirmation.flatMap(c=>[...c.plan.pilotSeeds,...c.candidate.roundMetrics.map(r=>r.seed)]));assert(full.every(c=>Array.from({length:c.run.rounds},(_,i)=>c.run.seed+i).every(seed=>!usedShortSeeds.has(seed))));
+ assert.equal(out.methodology.fullHorizonConfirmation.policy,'FULL_HORIZON_NEW_SEEDS_V1');assert(out.methodology.fullHorizonConfirmation.sharedSeeds);
  assert(out.methodology.confirmation.every(c=>c.plan.pilotSeeds.every(seed=>!c.candidate.roundMetrics.some(r=>r.seed===seed))));
  const values=h.snapshots.filter(s=>'progress'in s).map(s=>s.progress);assert(values.every((p,i)=>i===0||p>=values[i-1]));assert.equal(values.at(-1),100);
- for(const phase of ['Finalist pilots','Independent confirmation','Original-run verification'])assert(h.snapshots.some(s=>s.label?.includes(phase)&&s.label.includes('Rounds')&&s.f===.5),phase+' reports live round progress');
+ for(const phase of ['Finalist pilots','Independent confirmation','Full-horizon confirmation'])assert(h.snapshots.some(s=>s.label?.includes(phase)&&s.label.includes('Rounds')&&s.f===.5),phase+' reports live round progress');
  assert.equal(h.saves,1);
 });
 
@@ -71,6 +83,11 @@ test('failed short-window confirmation never spends full-horizon verification',a
 
 test('cancellation during a finalist pilot prevents later batches and saving a result',async()=>{
  const h=await combinedFixture({cancelStage:'Finalist pilots'});assert.equal(h.saves,0);assert.equal(h.sim.whatIf.jointOptimization,undefined);assert(!h.calls.some(c=>c.run.seed===original.seed+1000003));
+});
+
+test('cancellation during full-horizon confirmation stops before saving or approving a new result',async()=>{
+ const h=await combinedFixture({cancelStage:'Full-horizon confirmation'});assert.equal(h.saves,0);assert.equal(h.sim.whatIf.jointOptimization,undefined);
+ const full=h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds);assert.equal(full.length,1);assert.equal(full[0].groups.length,0);assert.equal(full[0].run.seed,original.seed+2000003);
 });
 
 

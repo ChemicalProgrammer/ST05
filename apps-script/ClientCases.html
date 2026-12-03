@@ -54,6 +54,7 @@
       if(payload?.metadata&&Object.prototype.hasOwnProperty.call(payload.metadata,'caseAppearance')){state.activeCase.metadata=state.activeCase.metadata||{};state.activeCase.metadata.caseAppearance=cloneJson(payload.metadata.caseAppearance);}
       var item=(state.bootstrap?.cases||[]).find(function(x){return x.id===saved.id;});
       if(item){item.caseAppearance=state.activeCase.metadata?.caseAppearance??null;item.revision=saved.revision;item.name=saved.name;item.updatedAt=saved.updatedAt;item.equipmentCount=saved.equipmentCount??saved.equipment?.length??item.equipmentCount;item.isSimulationReady=item.equipmentCount>=2;if(typeof saved.archived==='boolean')item.archived=saved.archived;}
+      try{localStorage.setItem('st.gallery.palette-saved',JSON.stringify([saved.id,saved.revision,Date.now()]));}catch(ignore){}
     },status:function(status,error){
       state.saving=status==='saving';state.isDirty=status!=='saved';
       syncSaveButton();
@@ -147,6 +148,8 @@
       ['editor-panel', 'run-panel', 'comparison-panel', 'workspace-tabs', 'engine-panel'].forEach(function(id) { toggle(id, false); });
       toggle('cases-panel', Boolean(state.bootstrap));
       shell.sync();
+      renderCases(state.bootstrap?.cases||[]);
+      scheduleGalleryPalettes();
       return true;
     }
 
@@ -817,6 +820,31 @@ function showArchivedCase(record,occupied=false){
     }
 
     function renderCases(cases) { STCaseGallery.render(cases, openCase, requestCaseClone,{loading:state.catalogLoading,deleteCase:requestCaseDeletion,exportCase:requestCaseExport,exportCasePending:id=>exportingCases.has(id),archiveCase:requestCaseArchive,archiveCasePending:id=>archivingCases.has(id)}); }
+    var paletteTimer,paletteSequence=0;
+    function scheduleGalleryPalettes(){
+      clearTimeout(paletteTimer);
+      if(document.hidden||state.activeCase||!state.bootstrap?.settings?.workspaceRootFolderId||!STPreferences.separateCaseColors())return;
+      var sequence=++paletteSequence,session=state.bootstrap,folder=session.settings.workspaceRootFolderId;
+      paletteTimer=setTimeout(function(){
+        if(document.hidden||state.activeCase||state.bootstrap!==session)return;
+        callServer('getGalleryPalettes',[],function(response){
+          if(!response.ok||sequence!==paletteSequence||state.activeCase||state.bootstrap!==session||session.settings.workspaceRootFolderId!==folder)return;
+          const latest=new Map(response.data.map(item=>[item.id,item]));
+          let changed=false;
+          for(const item of session.cases||[]){
+            const remote=latest.get(item.id);
+            if(remote&&Number(remote.revision)>=Number(item.revision||0)&&JSON.stringify(item.caseAppearance??null)!==JSON.stringify(remote.caseAppearance??null)){
+              item.caseAppearance=remote.caseAppearance??null;changed=true;
+            }
+          }
+          if(changed)renderCases(session.cases);
+        });
+      },200);
+    }
+    window.addEventListener('focus',scheduleGalleryPalettes);
+    document.addEventListener('visibilitychange',scheduleGalleryPalettes);
+    window.addEventListener('storage',event=>{if(event.key==='st.gallery.palette-saved')scheduleGalleryPalettes();});
+    window.addEventListener('st-case-colors-policy',scheduleGalleryPalettes);
     var catalogGeneration=0,catalogTimer;
     function cancelCaseCatalog(){
       catalogGeneration++;clearTimeout(catalogTimer);state.catalogLoading=false;

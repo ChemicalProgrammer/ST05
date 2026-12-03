@@ -767,7 +767,7 @@ window.STMinimalMode=(function(){
     show('minimal-run-progress',running&&!runStopRequested);
     if(running&&!runStopRequested){runProgress=Math.max(runProgress,Math.min(100,100*actions.progress()));progress('minimal-run-progress',runProgress);}
     var runButton=el('minimal-run');runButton.hidden=false;
-    runButton.disabled=starting?runStopRequested:lock||state.saving||!sim;
+    runButton.disabled=starting?runStopRequested:lock||state.saving||!sim||!!window.STSimulation2D?.isRunning?.();
     var priorRunLabel=runButton.textContent;actionLabel(runButton,tr(starting?(runStopRequested?'Stopping…':'Stop'):r?'Restart simulation':'Run simulation'),starting?'stop':r?'refresh':'play');
     if(priorRunLabel!==runButton.textContent)window.STMotion?.reveal(runButton);
     runButton.title=tr(starting?'Stop simulation':r?'Restart simulation':'Run simulation');
@@ -828,7 +828,7 @@ window.STMinimalMode=(function(){
     sync(state);return runStopTask;
   }
   async function startRun(){
-    if(busy()||!state.activeCase)return;
+    if(busy()||!state.activeCase||window.STSimulation2D?.isRunning?.())return;
     var sim=owner();if(!sim)return;
     if(!applyDuration()||!applyRounds())return;
     // Let the canonical editor and physical engine validate corrected values.
@@ -1909,7 +1909,22 @@ window.STMinimalMode=(function(){
   }
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
+    let twoDimensionalPrefix=0;
+    const clear2DPrefix=()=>{twoDimensionalPrefix=0;};
+    window.addEventListener('blur',clear2DPrefix);
+    document.addEventListener('keyup',event=>{if(!event.ctrlKey||!event.shiftKey)clear2DPrefix();},true);
+    window.addEventListener('st-simulation2d-running-change',()=>sync(state));
     document.addEventListener('keydown',event=>{
+      if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&!event.isComposing&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){
+        if(['Digit2','Numpad2'].includes(event.code)){
+          event.preventDefault();if(!event.repeat)twoDimensionalPrefix=Date.now();return;
+        }
+        if(twoDimensionalPrefix&&Date.now()-twoDimensionalPrefix<2000&&event.code==='KeyD'){
+          event.preventDefault();if(!event.repeat)window.dispatchEvent(new Event('st-toggle-basic-2d'));
+          return;
+        }
+      }
+      clear2DPrefix();
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key?.toLowerCase()==='e'&&isMinimal()&&state.activeCase&&(!document.querySelector('dialog[open]')||el('minimal-event-catalogue')?.open)){
         event.preventDefault();
         if(!event.repeat)toggleEventCatalogue();

@@ -445,12 +445,27 @@ window.STMinimalMode=(function(){
   }
   function renderObservationCatalog(host,es){
     const entries=window.STScenarioSearch?.eventCatalog;if(!entries?.length)return;
-    const details=node('details',null,'diagnosis-catalog'),title=es?'Catálogo de fenómenos y alcance de detección':'Phenomenon catalogue and detection coverage';details.append(node('summary',title));
+    const title=es?'Catálogo de eventos comunes':'Common event catalogue';
     const support={STATE:es?'Estado instrumentado':'Instrumented state',STATE_GATE:es?'Estado y compuerta; origen puede quedar sin resolver':'State and gate; origin may remain unresolved',PATTERN:es?'Patrón temporal instrumentado':'Instrumented temporal pattern',PATTERN_COUNT:es?'Conteo de patrón instrumentado':'Instrumented pattern count',NOT_INSTRUMENTED:es?'No instrumentado; no se diagnostica automáticamente':'Not instrumented; no automatic diagnosis',STATIC_HYPOTHESIS:es?'Hipótesis estática; requiere contraste de capacidad':'Static hypothesis; requires capacity comparison',PARTIAL_COUNTER:es?'Contador parcial; sólo descartes modelados':'Partial counter; modeled discards only'};
-    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-catalog-table');table.setAttribute('aria-label',title);
+    const wrapper=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table diagnosis-catalog-table');table.setAttribute('aria-label',title);
     setupDiagnosisColumns(wrapper,table,es?['Fenómeno','Detección','Evidencia necesaria','Posible solución']:['Phenomenon','Detection','Required evidence','Possible solution'],es,[20,21,34,25]);const body=table.createTBody();
     for(const entry of entries){const event=observationEvent(entry.id,es),row=body.insertRow();for(const text of [event.label,support[entry.support]||entry.support,event.evidence,event.solution])row.append(node('td',text));}
-    wrapper.append(table);details.append(wrapper);host.append(details);
+    wrapper.append(table);host.append(wrapper);
+  }
+  function toggleEventCatalogue(){
+    const existing=el('minimal-event-catalogue');
+    if(existing?.open){existing.close();return;}
+    const es=document.documentElement.lang==='es';
+    const dialog=node('dialog',null,'minimal-table-dialog');dialog.id='minimal-event-catalogue';
+    const heading=node('header',null,'dialog-heading'),title=node('h2',local('Common event catalogue','Catálogo de eventos comunes'));
+    title.id='minimal-event-catalogue-title';dialog.setAttribute('aria-labelledby',title.id);
+    const close=node('button',null,'ghost icon-button');close.type='button';close.title=local('Close','Cerrar');
+    close.setAttribute('aria-label',close.title);window.STIcons.button(close,'x');close.onclick=()=>dialog.close();
+    heading.append(title,close);
+    const body=node('div',null,'dialog-body');renderObservationCatalog(body,es);
+    dialog.append(heading,body);document.body.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    dialog.showModal();close.focus();
   }
   function causalObservationTable(sim,diag){
     if(!diag)return null;
@@ -981,7 +996,7 @@ window.STMinimalMode=(function(){
     if(!rows?.length&&record)rows=[[local('Saved result','Resultado guardado'),describeTraceGroups(owner(),record.groups.filter(g=>g.enabled)), 'OEE '+number(record.oee,3)+'%',local('The step history was not saved for this search.','Esta búsqueda se guardó sin historial de pasos.')]];
     if(!rows?.length)return false;
     if(!traceDialog){
-      traceDialog=node('dialog');traceDialog.style.cssText='width:min(82rem,94vw);max-width:94vw;max-height:88vh;padding:0;overflow:hidden;box-sizing:border-box';
+      traceDialog=node('dialog',null,'minimal-table-dialog');traceDialog.style.cssText='width:min(82rem,94vw);max-width:94vw;max-height:88vh;padding:0;overflow:hidden;box-sizing:border-box';
       traceDialog.setAttribute('aria-labelledby','minimal-search-trace-title');
       const title=node('h2');title.id='minimal-search-trace-title';
       const close=node('button');close.type='button';close.onclick=()=>traceDialog.close();
@@ -1893,6 +1908,11 @@ window.STMinimalMode=(function(){
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
     document.addEventListener('keydown',event=>{
+      if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key?.toLowerCase()==='e'&&isMinimal()&&state.activeCase&&(!document.querySelector('dialog[open]')||el('minimal-event-catalogue')?.open)){
+        event.preventDefault();
+        if(!event.repeat)toggleEventCatalogue();
+        return;
+      }
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){
         const key=event.key?.toLowerCase();
         if(key==='o'||key==='i'){

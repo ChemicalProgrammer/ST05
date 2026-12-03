@@ -148,6 +148,20 @@ var STConfigurationEditor=(function(){
   function validate(text,current){
     var parsed=JSON.parse(text,function(key,value){if(['__proto__','constructor','prototype'].includes(key))throw Error('Unsafe JSON key: '+key);return value;});
     if(!object(parsed))throw Error('Configuration must be a JSON object.');
+    if(parsed.schema==='linelab-qr-v1'){
+      if(parsed.kind!=='configuration'||!object(parsed.data))throw Error('This QR contains results or a summary. Import its complete case configuration.');
+      parsed=parsed.data;
+    }
+    var snapshotImport=false;
+    if(parsed.schemaVersion!==undefined||parsed.simulations!==undefined){
+      if(parsed.schemaVersion!=='1.0')throw Error('Unsupported case configuration version.');
+      if(!Array.isArray(parsed.simulations)||parsed.simulations.length!==1||!object(parsed.simulations[0]))throw Error('Import a single active simulation configuration, not an entire case with several simulations.');
+      var selected=parsed.simulations[0];
+      if(parsed.activeSimulationId&&parsed.activeSimulationId!==selected.id)throw Error('The case active simulation is missing from this configuration.');
+      if(!object(selected.dynamicConfig))throw Error('A case configuration requires its complete dynamicConfig.');
+      parsed={schema:'st-line-configuration-v1',case:{unitOfFlow:parsed.unitOfFlow,metadata:parsed.metadata||{}},simulation:Object.assign({},selected,{engineConfig:parsed.engineConfig||{}})};
+      snapshotImport=true;
+    }
     if(parsed.schema&&parsed.schema!=='st-line-configuration-v1')throw Error('Unsupported configuration schema: '+parsed.schema);
     if(parsed.importMode!==undefined&&(!['DRAFT','VALIDATED'].includes(parsed.importMode)||parsed.schema!=='st-line-configuration-v1'))throw Error('importMode requires st-line-configuration-v1 and must be DRAFT or VALIDATED.');
     var draftImport=parsed.importMode==='DRAFT';
@@ -160,12 +174,18 @@ var STConfigurationEditor=(function(){
     if(draftImport&&!object(source.dynamicConfig))throw Error('A draft import requires its complete dynamicConfig.');
     // Drafts are complete input snapshots. They must not inherit another case's
     // runtime target, products, commands or calendar while awaiting review.
-    var run=Object.assign({},draftImport?{}:current.simulation.dynamicConfig,source.dynamicConfig||{}),formatCatalog;
+    var run=Object.assign({},draftImport||snapshotImport?{}:current.simulation.dynamicConfig,source.dynamicConfig||{}),formatCatalog;
     if(Object.prototype.hasOwnProperty.call(source.dynamicConfig||{},'initialFormatId'))run.initialProductId=run.initialFormatId;
     else if(Object.prototype.hasOwnProperty.call(source.dynamicConfig||{},'initialProductId'))run.initialFormatId=run.initialProductId;
     if(parsed.case?.metadata?.formatCatalog||parsed.case?.metadata?.products){
       formatCatalog=SimulatorEngine.mergeFormatCatalogs(SimulatorEngine.normalizeFormatCatalog(current.case.metadata||{},current.simulation.equipment),SimulatorEngine.normalizeFormatCatalog(parsed.case.metadata,source.equipment||current.simulation.equipment));
       run.productCatalog=SimulatorEngine.resolvePackingFormats(formatCatalog);
+    }
+    // INDEFINITE was the saved code for an elapsed-time limit, not an
+    // unbounded simulation. Preserve that horizon using the current FIXED UI.
+    if(run.durationMode==='INDEFINITE'){
+      run.durationMode='FIXED';
+      if(object(run.durationOptions))run.durationOptions=Object.assign({},run.durationOptions,{method:'FIXED',amount:run.durationSeconds,unit:'SECONDS'});
     }
     if(run.tickSeconds!==0.25)throw Error('tickSeconds must be 0.25 in this interface.');
     if(!['FIXED','SHIFTS'].includes(run.durationMode)||!Number.isInteger(run.rounds)||run.rounds<1||run.rounds>100)throw Error('Use durationMode FIXED or SHIFTS and rounds from 1 to 100.');

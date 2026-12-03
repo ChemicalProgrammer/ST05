@@ -33,6 +33,10 @@ Usa `--font-ui` en la interfaz y `--font-mono` para código o JSON. Distingue je
 
 Prefiere `gap` en grillas y contenedores flexibles. Usa márgenes lógicos para bloques independientes y padding para interiores. Quita márgenes duplicados del primer y último hijo cuando el contenedor ya aporta espacio. Un bloque oculto o vacío debe ceder su espacio. Reutiliza la altura de controles, los radios y los bordes del sistema.
 
+## Detalles de errores en diálogos
+
+El botón global de errores conserva el mensaje y la traza de un error pendiente aunque se cierre el diálogo de origen. Cerrar un diálogo de detalles mediante su control o el evento nativo de cierre debe resolverlo y liberar la cola, permitiendo abrirlo de nuevo. Si el diálogo falla al crearse, la cola también debe quedar disponible. Un mensaje eliminado debe quitar su contador global, incluso si se pulsa el botón antes del siguiente ciclo de actualización del DOM.
+
 ## Visibilidad según la configuración física
 
 V-Graph y las Subsecciones de simulación permanecen ocultos mientras no exista una línea física válida. Se comprueban la secuencia máquina–conveyor–máquina, velocidades, geometría y sensores con el validador del motor y los valores actuales del editor. La regla se aplica en Basic y Advance, al crear, abrir o cambiar de caso/simulación y al editar, agregar, borrar o reordenar equipos.

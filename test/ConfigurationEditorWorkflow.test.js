@@ -371,3 +371,19 @@ test('the physical review heading follows the current language without changing 
     assert.equal(h.dialog.open,true);assert.equal(h.calls.applied.length,0);
   }finally{h.close();}
 });
+
+test('QR single-simulation case configuration imports into the active editor without inheriting a previous run',async()=>{
+ const h=harness();try{
+  const incoming=configuration(),record={schemaVersion:'1.0',id:'imported-case',name:'Recovered case',unitOfFlow:incoming.case.unitOfFlow,metadata:incoming.case.metadata,engineConfig:{},activeSimulationId:'imported-simulation',equipment:incoming.simulation.equipment,simulations:[{...incoming.simulation,id:'imported-simulation',name:'Simulation A'}]};
+  record.simulations[0].dynamicConfig.durationMode='INDEFINITE';record.simulations[0].dynamicConfig.durationSeconds=86400;record.simulations[0].dynamicConfig.rounds=7;record.simulations[0].dynamicConfig.durationOptions={method:'INDEFINITE',amount:1440,unit:'MINUTES'};
+  h.current.simulation.dynamicConfig.effectiveRuntimeTargetSeconds=999;h.current.simulation.dynamicConfig.plannedStops=[{invalid:true}];
+  const before=copy(h.current);
+  for(const data of [record,{schema:'linelab-qr-v1',kind:'configuration',scope:'ACTIVE_SIMULATION',data:record}]){
+   h.get('open-json-import').click();h.select(selectedFile(JSON.stringify(data)));await h.settle();h.get('configuration-apply').click();
+   assert.equal(h.dialog.open,false);const applied=h.calls.applied.at(-1);assert.deepEqual(applied.equipment,incoming.simulation.equipment.map(e=>({...e,processData:e.processData||{}})));assert.equal(applied.dynamicConfig.durationSeconds,86400);assert.equal(applied.dynamicConfig.rounds,7);assert.equal(applied.dynamicConfig.durationMode,'FIXED');assert.equal(applied.dynamicConfig.durationOptions.method,'FIXED');assert.equal(applied.dynamicConfig.effectiveRuntimeTargetSeconds,undefined);assert.equal(applied.dynamicConfig.plannedStops,undefined);
+  }
+  assert.deepEqual(h.current,before);assert.deepEqual(h.calls.validationErrors,[]);
+  assert.throws(()=>h.w.STConfigurationEditor.validate(JSON.stringify({...record,simulations:[record.simulations[0],{...record.simulations[0],id:'other'}]}),h.current),/single active simulation/);
+  assert.throws(()=>h.w.STConfigurationEditor.validate(JSON.stringify({schema:'linelab-qr-v1',kind:'overview',data:{oee:67}}),h.current),/complete case configuration/);
+ }finally{h.close();}
+});

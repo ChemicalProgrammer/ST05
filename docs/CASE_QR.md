@@ -10,6 +10,8 @@ La cantidad de QR depende de los bytes después de comprimir. Un caso pequeño p
 
 **Descargar JSON** para las categorías de configuración entrega directamente el caso, sin la envoltura de transporte QR. La recuperación desde QR también entrega el caso directamente cuando el contenido es una configuración. Acepta JSON formateado, partes `LLQR1:` o las mismas partes sin ese prefijo. Las partes comprimidas se reúnen antes de descomprimir y se verifican con SHA-256; una parte aislada de un conjunto incompleto produce un error de partes faltantes.
 
+El importador estándar de configuración acepta el JSON de caso de una sola simulación generado por esta opción, además del formato `st-line-configuration-v1` y su envoltura QR. Se aplican equipos y parámetros a la simulación abierta; se conservan su identidad y las restricciones de unidades y ajustes compartidos del caso. Los casos con varias simulaciones requieren exportar sólo la activa. El código heredado `INDEFINITE` se interpreta como el límite de tiempo `FIXED`, conservando duración y semilla. Una configuración completa no hereda calendarios ni objetivos de tiempo efectivo del caso receptor.
+
 No se crea ni se reemplaza un caso abierto al leer un QR. La importación del archivo recuperado sigue el flujo normal de LineLab.
 
 ## Verificación

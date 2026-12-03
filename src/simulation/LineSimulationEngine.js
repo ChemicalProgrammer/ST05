@@ -627,10 +627,25 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
       if(!runtime.eventChains){
         runtime.eventChains=createEventChainObserver(resolveLineOeeReference(runtime.equipment)?.id);
         runtime.chainMachines=runtime.equipment.filter(e=>!isConveyorEquipment(e)).map(e=>({id:e.id,source:e}));
-        runtime.chainZones=runtime.zones.map(z=>({id:z.id,equipmentId:z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId,downstreamId:z.downstreamControlEquipmentId,source:z}));
+        runtime.chainZones=runtime.zones.map(z=>({id:z.id,equipmentId:z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId,downstreamId:z.downstreamControlEquipmentId,counts:{},source:z}));
       }
-      for(const m of runtime.chainMachines)m.state=m.source.availabilityState;
-      for(const z of runtime.chainZones){const inventory=getZoneInventory(z.source);z.blockedGate=z.source.backupActive||inventory>=z.source.capacityUnits-1e-8;z.emptyGate=inventory<=1e-8||z.source.hasPrimeSensor&&z.source.primeSignalState==='CLEAR';}
+      for(const m of runtime.chainMachines){m.state=m.source.availabilityState;m.stamp=m.state==='FAILURE'?m.source.failureHistory?.episodes.length:undefined;m.scrapBottles=m.source.macroScrap?.actualBottles;}
+      for(const z of runtime.chainZones){
+        const zone=z.source,o=zone.observer,inventory=getZoneInventory(zone),full=inventory>=zone.capacityUnits-1e-8;
+        z.blockedGate=zone.backupActive||full;z.emptyGate=inventory<=1e-8||zone.hasPrimeSensor&&zone.primeSignalState==='CLEAR';
+        const up=getEquipment(runtime,z.upstreamId),down=getEquipment(runtime,z.downstreamId),at=runtime.virtualSecond;
+        z.releaseWaiting=!!(zone.backupActive&&zone.backupSignalState==='CLEAR'&&zone.backupClearCandidateSeconds>0&&getZoneEntrySpace(zone)>=1);
+        const backup=o?.pendingBackup||o?.lastBackup;
+        z.commandStamp=zone.backupTriggeredAtVirtualSecond;
+        z.pulseStop=!!(zone.backupActive&&!full&&backup?.signal==='PULSING'&&backup.commandSecond===z.commandStamp);
+        z.primeWaitingWithProduct=!!(down?.availabilityState==='WAITING_FOR_PRIME'&&zone.hasPrimeSensor&&zone.primeSignalState==='CLEAR'&&zone.waitingUnits>=1);
+        z.patterns=(full&&['FAILURE','MICRO_STOP'].includes(down?.availabilityState)||inventory<=1e-8&&['FAILURE','MICRO_STOP'].includes(up?.availabilityState)?1:0)
+          |(z.pulseStop?2:0)|(o?.overflow.open&&zone.backupActive?4:0)|(o?.lastReblock?.reblockedSecond>=at?8:0)|(z.releaseWaiting?16:0)|(o?.lastPrimeEmpty?.emptySecond>=at?32:0)|(z.primeWaitingWithProduct?64:0);
+        if(o?.refillWithoutRecovery>(z.lastRefillWithoutRecovery||0))z.patterns|=128;
+        z.lastRefillWithoutRecovery=o?.refillWithoutRecovery||0;
+        z.counts.F10=o?.reblockedBeforeOneUnit||0;z.counts.F12=o?.earlyEmptyAfterPrime||0;z.counts.F17=o?.refillWithoutRecovery||0;
+        z.overflowUnits=zone.overflowUnits;
+      }
       observeEventChains(runtime.eventChains,{second:runtime.virtualSecond,tickSeconds:runtime.run.tickSeconds,machines:runtime.chainMachines,zones:runtime.chainZones});
     }
     if(runtime.product){

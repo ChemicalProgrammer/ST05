@@ -113,19 +113,19 @@ window.STSettings = (function() {
           downstreamId:z.downstreamControlEquipmentId,countsPerHour,observation};
       });
     }
-    const rounds=observationRows(simulation).map(row=>{
+    let rounds=observationRows(simulation).map(row=>{
       const durationSeconds=row.durationSeconds??result.durationSeconds;
       return {round:row.round,seed:row.seed,durationSeconds,conveyors:conveyors(row.conveyorResults||[],durationSeconds),eventChains:row.eventChains||undefined};
     });
     if(!rounds.some(row=>row.conveyors.length)){
       const single=conveyors(Object.values(result.accumulationZoneMetrics||{}),result.durationSeconds);
-      if(!rounds.length&&(single.length||result.eventChains))return {...header(),rounds:[{round:1,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single,eventChains:result.eventChains||undefined}]};
-      if(single.length&&!rounds.some(r=>r.eventChains))return {...header(),rounds:[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}]};
+      if(!rounds.length&&(single.length||result.eventChains))rounds=[{round:1,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single,eventChains:result.eventChains||undefined}];
+      else if(single.length&&!rounds.some(r=>r.eventChains))rounds=[{round:null,seed:result.seed,durationSeconds:result.durationSeconds,conveyors:single}];
     }
     function header(){
       const controlDiagnosis=complete?window.STScenarioSearch?.controlDiagnostics(result,simulation.equipment,simulation.dynamicConfig):null;
       const diagnosisTable=window.STMinimalMode?.diagnosisTable(simulation,controlDiagnosis,record);
-      return {controlDiagnosis,diagnosisTable:diagnosisTable||undefined,diagnosisCoverage:{simulationComplete:complete,scope:complete?'SIMULATION_AND_STATIC':'STATIC_ONLY',hasSavedResult:!!simulation.results?.summary,temporalChainsComplete:diagnosisTable?.causal?.complete===true,observedChainRounds:diagnosisTable?.causal?.observedRounds||0,expectedChainRounds:diagnosisTable?.causal?.expectedRounds||result.replicationStatus?.rounds||result.batch?.rounds||1},schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
+      return {eventCatalogVersion:window.STScenarioSearch?.eventCatalogVersion,eventCatalog:window.STScenarioSearch?.eventCatalog,controlDiagnosis,diagnosisTable:diagnosisTable||undefined,diagnosisCoverage:{simulationComplete:complete,scope:complete?'SIMULATION_AND_STATIC':'STATIC_ONLY',hasSavedResult:!!simulation.results?.summary,temporalChainsComplete:diagnosisTable?.causal?.complete===true,incidentPolicy:diagnosisTable?.causal?.incidentPolicy||null,incidentDetailsComplete:rounds.length>0&&rounds.every(r=>r.eventChains?.incidentCoverage?.complete===true),observedChainRounds:diagnosisTable?.causal?.observedRounds||0,expectedChainRounds:diagnosisTable?.causal?.expectedRounds||result.replicationStatus?.rounds||result.batch?.rounds||1},schema:'ST_CONVEYOR_OBSERVER_V1',caseId:record?.id,simulationId:simulation.id,simulationName:simulation.name,
         engineId:result.engineId,completedAt:result.completedAt,earlyEmptyWindowSeconds:5,
         units:{time:'simulated seconds',inventory:'native conveyor packages',reblockOutput:'upstream output units'},
         coverage:complete?'Machine statistics and instrumented physical zones. Machine exposure and failure counts span all observed replications.':'Static engineering recommendations. Completed-run observation coverage is unavailable; inspect the saved numerical results for any partial evidence.'};

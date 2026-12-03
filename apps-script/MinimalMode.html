@@ -366,6 +366,50 @@ window.STMinimalMode=(function(){
     }
   }
   const causalObservationWidths=[20,32,14,17,17];
+  function observationEvent(id,es){
+    const entry=window.STScenarioSearch?.eventCatalog?.find(e=>e.id===id);
+    return entry?{...entry,label:id+' · '+(es?entry.es:entry.en),evidence:es?entry.evidenceEs:entry.evidenceEn,solution:es?entry.solutionEs:entry.solutionEn}:{label:({U03:es?'Origen sin resolver':'Unresolved origin',U02:es?'Orígenes concurrentes':'Concurrent origins',U_STOP:es?'Paro ordenado / sin clasificar':'Commanded / unclassified stop'})[id]||id,evidence:es?'La evidencia no identifica una causa física única.':'Evidence does not identify a unique physical cause.',solution:es?'Revisar las señales y contrastar la hipótesis.':'Review signals and test the hypothesis.'};
+  }
+  function observationRole(role,es){
+    const labels={TRIGGER:['Trigger','Desencadenante'],PROPAGATED:['Propagated effect','Efecto propagado'],MECHANISM:['Mechanism','Mecanismo'],CONTROL_HYPOTHESIS:['Control hypothesis','Hipótesis de control'],RECOVERY:['Recovery','Recuperación'],SCHEDULED:['Scheduled','Programado'],QUALITY:['Product discard','Descarte'],UNRESOLVED:['Unresolved','Sin resolver'],CONCURRENT:['Concurrent origins','Orígenes concurrentes']};
+    return labels[role]?.[es?1:0]||role;
+  }
+  function renderIncidentObservations(host,rounds,sim,es){
+    const histories=(rounds||[]).filter(r=>r.eventChains?.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1');
+    if(!histories.length){host.append(node('p',es?'Estos resultados no contienen incidentes numerados. Vuelve a ejecutar la simulación base para obtener el catálogo temporal.':'These results have no numbered incidents. Rerun the base simulation to obtain the temporal catalogue.'));return;}
+    const name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
+    const entries=histories.flatMap(round=>(round.eventChains.incidents||[]).map(incident=>({round,incident})));
+    const title=es?'Incidentes y observaciones relacionadas':'Incidents and related observations';host.append(node('h4',title));
+    host.append(node('p',es?'Cada incidente conserva el desencadenante observado, sus efectos y la recuperación. La pérdida de referencia aparece una sola vez en el encabezado del incidente; los minutos locales de sus filas se pueden solapar. Los orígenes concurrentes se registran aparte, sin repartirles la misma pérdida completa.':'Each incident retains the observed trigger, its effects and recovery. Reference loss appears once in the incident header; local row minutes can overlap. Concurrent origins are recorded separately without assigning the full same loss to each origin.'));
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-incidents-table');table.setAttribute('aria-label',title);
+    setupDiagnosisColumns(wrapper,table,es?['Evento','Equipo','Papel en la cadena','Evidencia / causa propuesta','Posible solución','Medida local']:['Event','Equipment','Chain role','Evidence / proposed cause','Possible solution','Local measure'],es,[15,13,13,25,23,11]);
+    let shown=0,detailRows=0;
+    for(const {round,incident:i} of entries){
+      const observations=i.observations||[];if(shown>=50||detailRows+observations.length>240)break;
+      shown++;detailRows+=observations.length;
+      const body=table.createTBody();body.dataset.incidentId=i.id;body.dataset.round=round.round;
+      const row=body.insertRow(),cell=node('th');cell.colSpan=6;cell.scope='rowgroup';
+      cell.textContent=(es?'Ronda ':'Round ')+round.round+' / '+(es?'semilla ':'seed ')+round.seed+' · '+i.id+' · '+name(i.equipmentId)+' · '+observationEvent(i.catalogId,es).label+' · '+observationRole(i.role,es)+' · '+number(i.startSecond/60,3)+'–'+number(i.endSecond/60,3)+' min · '+(es?'Pérdida exclusiva en referencia: ':'Exclusive reference loss: ')+number(i.referenceLossSeconds/60,3)+' min'+(i.parentIncidentIds?.length?' · '+(es?'Incidentes relacionados: ':'Related incidents: ')+i.parentIncidentIds.join(', '):'');row.append(cell);
+      for(const o of observations){const detail=body.insertRow(),event=observationEvent(o.catalogId,es);
+        const measure=o.measure==='SECONDS'?number(o.seconds/60,3)+' min':o.measure==='COUNT'?String(o.count)+(es?' episodios':' episodes'):number(o.units,2)+(o.measure==='BOTTLES'?(es?' botellas':' bottles'):(es?' unidades del conveyor':' conveyor units'));
+        for(const text of [event.label,name(o.equipmentId),observationRole(o.role,es),event.evidence,event.solution,measure])detail.append(node('td',text));
+      }
+      if(i.observationDetailsTruncated){const td=node('td',es?'Detalle del incidente limitado; los acumulados del catálogo conservan toda la observación.':'Incident detail limited; catalogue totals retain the full observation.');td.colSpan=6;body.insertRow().append(td);}
+      enableDiagnosisSelection(body);
+    }
+    wrapper.append(table);host.append(wrapper);
+    host.append(node('p',(es?'Se muestran ':'Showing ')+shown+(es?' de ':' of ')+entries.length+(es?' incidentes guardados. El JSON conserva el detalle guardado y los acumulados del catálogo.':' saved incidents. JSON retains the saved detail and catalogue totals.')));
+    if(histories.some(r=>r.eventChains.incidentCoverage?.complete===false))host.append(node('p',es?'El registro de incidentes alcanzó su límite. Pareto y los acumulados siguen cubriendo toda la corrida; el detalle visible es parcial.':'The incident log reached its limit. Pareto and totals still cover the full run; visible detail is partial.'));
+  }
+  function renderObservationCatalog(host,es){
+    const entries=window.STScenarioSearch?.eventCatalog;if(!entries?.length)return;
+    const details=node('details',null,'diagnosis-catalog'),title=es?'Catálogo de fenómenos y alcance de detección':'Phenomenon catalogue and detection coverage';details.append(node('summary',title));
+    const support={STATE:es?'Estado instrumentado':'Instrumented state',STATE_GATE:es?'Estado y compuerta; origen puede quedar sin resolver':'State and gate; origin may remain unresolved',PATTERN:es?'Patrón temporal instrumentado':'Instrumented temporal pattern',PATTERN_COUNT:es?'Conteo de patrón instrumentado':'Instrumented pattern count',NOT_INSTRUMENTED:es?'No instrumentado; no se diagnostica automáticamente':'Not instrumented; no automatic diagnosis',STATIC_HYPOTHESIS:es?'Hipótesis estática; requiere contraste de capacidad':'Static hypothesis; requires capacity comparison',PARTIAL_COUNTER:es?'Contador parcial; sólo descartes modelados':'Partial counter; modeled discards only'};
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-catalog-table');table.setAttribute('aria-label',title);
+    setupDiagnosisColumns(wrapper,table,es?['Fenómeno','Detección','Evidencia necesaria','Posible solución']:['Phenomenon','Detection','Required evidence','Possible solution'],es,[20,21,34,25]);const body=table.createTBody();
+    for(const entry of entries){const event=observationEvent(entry.id,es),row=body.insertRow();for(const text of [event.label,support[entry.support]||entry.support,event.evidence,event.solution])row.append(node('td',text));}
+    wrapper.append(table);details.append(wrapper);host.append(details);
+  }
   function causalObservationTable(sim,diag){
     if(!diag)return null;
     const es=document.documentElement.lang==='es',t=(en,sp)=>es?sp:en;
@@ -374,7 +418,7 @@ window.STMinimalMode=(function(){
     if(!referenceId&&!diag.eventChainRounds)return null;
     const pareto=window.STScenarioSearch?.prioritizeLosses?.({referenceId,equipment:diag.machines||[]},diag);
     const complete=pareto?.causalComplete===true;
-    const labelState=state=>({FAILURE:t('Failure','Falla'),MICRO_STOP:t('Microstop','Microparo'),PLANNED_STOP:t('Planned stop','Paro planificado'),EMERGENCY_STOP:t('Emergency stop','Paro de emergencia'),PAUSED:t('Pause','Pausa'),STOPPED:t('Stopped','Detenido'),STARVED:t('Starvation','Falta de alimentación'),WAITING_FOR_PRIME:t('Waiting for prime','Espera de prime'),BLOCKED:t('Blocking','Bloqueo'),BACKUP_STOP:t('Backup stop','Paro por backup'),BACKUP_STOPPING:t('Backup stopping','Paro en curso por backup')})[state]||state;
+    const labelState=state=>/^F\d\d$/.test(state)?observationEvent(state,es).label:({FAILURE:t('Failure','Falla'),MICRO_STOP:t('Microstop','Microparo'),PLANNED_STOP:t('Planned stop','Paro planificado'),EMERGENCY_STOP:t('Emergency stop','Paro de emergencia'),PAUSED:t('Pause','Pausa'),STOPPED:t('Stopped','Detenido'),STARVED:t('Starvation','Falta de alimentación'),WAITING_FOR_PRIME:t('Waiting for prime','Espera de prime'),BLOCKED:t('Blocking','Bloqueo'),BACKUP_STOP:t('Backup stop','Paro por backup'),BACKUP_STOPPING:t('Backup stopping','Paro en curso por backup')})[state]||state;
     const rootLabel=key=>{const i=key.lastIndexOf(':');return i<0?key:name(key.slice(0,i))+' · '+labelState(key.slice(i+1));};
     const unknown=t('Unresolved origin','Origen sin resolver'),competing=t('Competing origins','Orígenes concurrentes');
     const rows=complete?pareto.chains.map(c=>({key:c.key,
@@ -382,11 +426,11 @@ window.STMinimalMode=(function(){
       relationship:(c.links?.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; ')||(c.equipmentId===referenceId?t('Reference equipment own stop','Paro propio del equipo de referencia'):t('No identified propagation path','Sin ruta de propagación identificada')))+(c.key==='COMPETING_ORIGINS'?' · '+c.origins.map(rootLabel).join('; '):'')+(c.continuedSeconds?' · '+t('Persistent effect: ','Efecto persistente: ')+number(c.continuedSeconds,2)+' s':''),
       originSeconds:c.equipmentId?c.originSeconds:null,referenceSeconds:c.seconds,share:c.share,cumulativeShare:c.cumulativeShare,
       priority:c.primary?t('First experiments','Primeros experimentos'):t('Retained for later','Se conserva para después'),primary:c.primary,
-      evidence:c.key==='UNRESOLVED'?unknown:c.key==='COMPETING_ORIGINS'?competing:t('Connected-gate hypothesis','Hipótesis por compuertas conectadas')
+      evidence:c.key==='UNRESOLVED'?unknown:c.key==='COMPETING_ORIGINS'?competing:c.role==='CONTROL_HYPOTHESIS'?t('Control hypothesis','Hipótesis de control'):t('Connected-gate hypothesis','Hipótesis por compuertas conectadas')
     })):[];
     return {complete,referenceId,referenceName:name(referenceId)||'—',observedRounds:pareto?.observedRounds||0,expectedRounds:diag.rounds||1,
       totalReferenceSeconds:complete?pareto.totalSeconds:null,coverage:pareto?.coverage||.85,historyTruncated:!!pareto?.historyTruncated,
-      title:t('Event chains and priority','Cadenas de eventos y prioridad'),
+      incidentPolicy:pareto?.incidentPolicy,title:t('Incident origins and Pareto priority','Desencadenantes de incidentes y prioridad de Pareto'),
       headers:es?['Origen propuesto','Relación / evidencia','Duración del origen','Pérdida en referencia','Prioridad']:['Proposed origin','Relationship / evidence','Origin duration','Reference loss','Priority'],
       note:complete?t('Mean simulated seconds per round. Each constrained instant at the reference is counted once. These are propagation hypotheses, not demonstrated plant causes or OEE contributions. Running speed loss, ramps and reference planned stops are outside this accounting.','Segundos simulados medios por ronda. Cada instante restringido de la referencia se cuenta una sola vez. Son hipótesis de propagación, no causas demostradas en planta ni aportes de OEE. Esta cuenta no incluye pérdidas de velocidad en marcha, rampas ni paradas planificadas de la referencia.'):
         t('Complete comparable temporal-chain evidence is unavailable across rounds. Local observations and saved intervals remain available. Rerun old results with the current continuous engine to observe event relationships.','No hay evidencia temporal completa y comparable entre rondas. Se conservan las observaciones locales y los intervalos disponibles. Vuelve a ejecutar los resultados antiguos con el motor continuo actual para observar las relaciones entre eventos.'),
@@ -402,7 +446,7 @@ window.STMinimalMode=(function(){
     const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-causal-table');table.setAttribute('aria-label',data.title);
     setupDiagnosisColumns(wrapper,table,data.headers,es,causalObservationWidths);const body=table.createTBody();
     for(const finding of data.rows){const row=body.insertRow();
-      for(const text of [finding.origin,finding.relationship+' · '+finding.evidence,Number.isFinite(finding.originSeconds)?number(finding.originSeconds,2)+' s':'—',number(finding.referenceSeconds,2)+' s ('+number(finding.share*100,1)+'%)',finding.priority+' · '+(es?'acumulado ':'cumulative ')+number(finding.cumulativeShare*100,1)+'%'])row.append(node('td',text));
+      for(const text of [finding.origin,finding.relationship+' · '+finding.evidence,Number.isFinite(finding.originSeconds)?number(finding.originSeconds/60,3)+' min':'—',number(finding.referenceSeconds/60,3)+' min ('+number(finding.share*100,1)+'%)',finding.priority+' · '+(es?'acumulado ':'cumulative ')+number(finding.cumulativeShare*100,1)+'%'])row.append(node('td',text));
     }
     enableDiagnosisSelection(body);wrapper.append(table);host.append(wrapper);
     const primary=data.rows.filter(r=>r.primary),coverage=primary.reduce((sum,r)=>sum+r.share,0);
@@ -422,7 +466,7 @@ window.STMinimalMode=(function(){
       const row=body.insertRow(),origins=(h.origins||[]).map(key=>{const i=key.lastIndexOf(':');return i<0?key:name(key.slice(0,i))+' · '+({FAILURE:es?'Falla':'Failure',MICRO_STOP:es?'Microparo':'Microstop',PLANNED_STOP:es?'Paro planificado':'Planned stop',STOPPED:es?'Detenido':'Stopped',PAUSED:es?'Pausa':'Paused',EMERGENCY_STOP:es?'Paro de emergencia':'Emergency stop'}[key.slice(i+1)]||key.slice(i+1));}).join('; ');
       const state={FAILURE:es?'Falla':'Failure',MICRO_STOP:es?'Microparo':'Microstop',STARVED:es?'Falta de alimentación':'Starved',WAITING_FOR_PRIME:es?'Espera de prime':'Waiting for prime',BLOCKED:es?'Bloqueo':'Blocked',BACKUP_STOP:es?'Paro por backup':'Backup stop',BACKUP_STOPPING:es?'Paro en curso':'Stopping'}[h.referenceState]||h.referenceState;
       const relation=h.relation==='COMPETING_ORIGINS'?(es?'Orígenes concurrentes':'Competing origins'):h.relation==='UNRESOLVED'?(es?'Sin resolver':'Unresolved'):h.relation==='CONTINUED_GATE'?(es?'Efecto persistente':'Persistent effect'):(es?'Hipótesis conectada':'Connected hypothesis');
-      for(const text of [String(round.round??'—')+' / '+String(round.seed??'—'),number(h.startSecond,2)+'–'+number(h.endSecond,2),state,origins||'—',relation+(h.links?.length?' · '+h.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):'')])row.append(node('td',text));
+      for(const text of [String(round.round??'—')+' / '+String(round.seed??'—')+(h.incidentId?' · '+h.incidentId:''),number(h.startSecond,2)+'–'+number(h.endSecond,2),state,origins||'—',relation+(h.links?.length?' · '+h.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):'')])row.append(node('td',text));
     }
     enableDiagnosisSelection(body);wrapper.append(table);details.append(wrapper);host.append(details);
   }
@@ -566,6 +610,8 @@ window.STMinimalMode=(function(){
     const es=data.language==='es';
     host.replaceChildren();
     renderCausalObservations(host,data.causal,es);
+    renderIncidentObservations(host,rounds,sim,es);
+    renderObservationCatalog(host,es);
     renderObservationIntervals(host,rounds,sim,es);
     host.append(node('h4',es?'Observaciones locales y recomendaciones':'Local observations and recommendations'));
     host.append(node('p',es?'Los tiempos por equipo pueden solaparse y no deben sumarse como pérdida de línea. Las recomendaciones de V-Graph son estimaciones estáticas para probar.':'Equipment times can overlap and must not be added as line loss. V-Graph recommendations are static estimates to test.'));
@@ -815,17 +861,18 @@ window.STMinimalMode=(function(){
     panel.append(table);
     const p=workflow.pareto;if(!p)return;
     const name=id=>owner()?.equipment?.find(e=>e.id===id)?.name||id;
-    const stateName=id=>({FAILURE:local('Failure','Falla'),MICRO_STOP:local('Microstop','Microparo'),MICROSTOP:local('Microstop','Microparo'),STARVATION:local('Starvation','Falta de suministro'),BLOCKING:local('Blocking','Bloqueo')})[id]||id;
+    const stateName=id=>/^F\d\d$/.test(id)?observationEvent(id,document.documentElement.lang==='es').label:({FAILURE:local('Failure','Falla'),MICRO_STOP:local('Microstop','Microparo'),MICROSTOP:local('Microstop','Microparo'),STARVATION:local('Starvation','Falta de suministro'),BLOCKING:local('Blocking','Bloqueo')})[id]||id;
     const factorLabel=r=>typeof optimizationParameter==='function'?optimizationParameter(r.path,r.path).filter(s=>s!=='—').join(' · '):r.path;
     const details=node('details',null,'minimal-pareto-details');details.open=true;
     details.append(node('summary',local('Pareto conclusions','Conclusiones de Pareto')));
     details.append(node('p',local('Reference','Referencia')+': '+(name(p.referenceId)||'—')+' · '+local('Target coverage','Cobertura objetivo')+': '+Math.round(p.coverage*100)+'% · '+local('Observed rounds','Rondas observadas')+': '+p.observedRounds+'/'+p.expectedRounds));
     details.append(node('p',p.causalComplete?local('Ranking uses exclusive constrained time at the reference, averaged across rounds. Each instant counts once. Running speed loss, ramps and planned/reference administrative stops are outside this Pareto. Connected gates support a propagation hypothesis; they do not prove a unique cause.','La prioridad usa el tiempo exclusivo en estados restringidos del equipo de referencia, promediado entre rondas. Cada instante se cuenta una vez. Este Pareto no incluye pérdidas de velocidad en marcha, rampas ni paradas planificadas o administrativas de la referencia. Las conexiones y compuertas activas respaldan una hipótesis de propagación; no prueban una causa única.'):local('These results lack complete event-chain evidence. This Pareto uses aggregate reference states. Rerun the base simulation to observe temporal relationships.','Estos resultados no tienen evidencia completa de cadenas de eventos. Este Pareto usa estados acumulados de la referencia. Vuelve a ejecutar la simulación base para observar relaciones temporales.')));
+    if(p.incidentPolicy)details.append(node('p',local('Repeated interruptions have distinct incident IDs. We rank their exclusive reference minutes by origin, not by the earliest timestamp or the sum of equipment minutes. An explicit control restriction can start a later incident. Concurrent and unresolved minutes remain separate. See Observations for IDs, signals and the detection catalogue.','Las interrupciones repetidas tienen identificadores distintos. Se agrupan sus minutos exclusivos en referencia por desencadenante, no por la primera marca de tiempo ni por la suma de minutos de equipos. Una restricción explícita de control puede iniciar un incidente posterior. Los minutos concurrentes y sin resolver quedan separados. En Observaciones se pueden revisar los identificadores, las señales y el catálogo de detección.')));
     const t=node('table',null,'equipment-editor-table'),h=t.createTHead().insertRow(),b=t.createTBody();
-    for(const label of [local('Origin / state','Origen / estado'),local('Propagation hypothesis','Hipótesis de propagación'),local('Origin s','Origen s'),local('Reference s','Referencia s'),'%',local('Cumulative %','Acumulado %'),local('Priority / evidence','Prioridad / evidencia')])h.append(node('th',label));
+    for(const label of [local('Origin / state','Origen / estado'),local('Propagation hypothesis','Hipótesis de propagación'),local('Origin min','Origen min'),local('Reference min','Referencia min'),'%',local('Cumulative %','Acumulado %'),local('Priority / evidence','Prioridad / evidencia')])h.append(node('th',label));
     const rows=p.causalComplete?p.chains:p.states;
     for(const c of rows){const row=b.insertRow();const relation=c.key==='UNRESOLVED'?local('Unresolved','Sin resolver'):c.key==='COMPETING_ORIGINS'?local('Competing origins','Orígenes concurrentes'):local('Connected gate','Compuerta conectada');
-      for(const value of [c.equipmentId?name(c.equipmentId)+' · '+stateName(c.state):stateName(c.kind)||relation,c.links?.length?c.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):(c.members||[]).map(name).join(', ')||'—',p.causalComplete?number(c.originSeconds,2):'—',number(c.seconds,2),number(c.share*100,1),number(c.cumulativeShare*100,1),(c.primary?local('First experiments','Primeros experimentos'):local('Retained for later','Se conserva para después'))+' · '+relation+(c.continuedSeconds?' · '+local('continued effect','efecto persistente')+' '+number(c.continuedSeconds,2)+' s':'')])row.append(node('td',value));
+      for(const value of [c.equipmentId?name(c.equipmentId)+' · '+stateName(c.state):stateName(c.kind)||relation,c.links?.length?c.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):(c.members||[]).map(name).join(', ')||'—',p.causalComplete&&c.equipmentId?number(c.originSeconds/60,3):'—',number(c.seconds/60,3),number(c.share*100,1),number(c.cumulativeShare*100,1),(c.primary?local('First experiments','Primeros experimentos'):local('Retained for later','Se conserva para después'))+' · '+relation+(c.continuedSeconds?' · '+local('continued effect','efecto persistente')+' '+number(c.continuedSeconds/60,3)+' min':'')])row.append(node('td',value));
     }
     details.append(t);
     const primary=rows.filter(c=>c.primary),covered=primary.reduce((sum,c)=>sum+c.share,0);
@@ -835,6 +882,7 @@ window.STMinimalMode=(function(){
     if(p.causalComplete){
       details.append(node('p',local('Origins with no observed reference impact','Orígenes sin impacto observado en la referencia')+': '+p.untransmittedOrigins.length+' · '+local('This alone does not establish that the buffer absorbed them.','Esto por sí solo no demuestra que el buffer los haya absorbido.')));
       if(p.historyTruncated)details.append(node('p',local('The detailed transition history reached its limit; aggregate accounting covers all observed ticks.','El historial detallado de transiciones alcanzó su límite; los totales conservan todos los instantes observados.')));
+      if(p.incidentDetailTruncated)details.append(node('p',local('Saved incident detail is partial; Pareto still covers the full observed run.','El detalle guardado de incidentes es parcial; Pareto sigue cubriendo toda la corrida observada.')));
     }
     for(const c of rows.filter(c=>c.primary)){
       const recs=p.recommendations.filter(r=>p.causalComplete?r.lossChains?.includes(c.key):r.lossStates?.includes(c.kind));

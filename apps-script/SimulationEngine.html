@@ -1727,20 +1727,55 @@ function advancePackagePositions(items,length,productLength,packedPitch,speed,se
 }
 
 
+// Detection contracts, not a list of asserted root causes. No detector may
+// manufacture material, jam or quality telemetry from a generic machine state.
+const OBSERVER_EVENT_CATALOG_VERSION='LINE_EVENT_CATALOG_V1';
+const OBSERVER_EVENT_CATALOG=[
+ ['F01','Own failure','Falla propia','STATE','TRIGGER','FAILURE state and a new failure episode.','Estado FAILURE y episodio de falla nuevo.','Review reliability and repair; compare a specified replacement.','Revisar confiabilidad y reparación; contrastar un reemplazo especificado.'],
+ ['F02','Own microstop','Microparo propio','STATE','TRIGGER','MICRO_STOP state; distinct from minor reliability failures.','Estado MICRO_STOP; distinto de las fallas de categoría menor.','Find the repetitive local interruption.','Identificar la interrupción local repetitiva.'],
+ ['F03','Missing material or consumable','Falta de material o consumible','NOT_INSTRUMENTED','TRIGGER','Requires an explicit supply or consumable signal. STARVED alone is insufficient.','Requiere señal explícita de suministro o consumible. STARVED no es suficiente.','Check supply and replenishment.','Comprobar abastecimiento y reposición.'],
+ ['F04','External outlet unavailable','Salida externa no disponible','NOT_INSTRUMENTED','TRIGGER','Requires an external discharge or pallet-removal signal.','Requiere señal externa de descarga o retirada de tarimas.','Check removal capacity and availability.','Comprobar capacidad y disponibilidad de retirada.'],
+ ['F05','Starvation','Falta de alimentación','STATE_GATE','PROPAGATED','STARVED or WAITING_FOR_PRIME; connected material/permission gates support propagation, otherwise the origin remains unresolved.','STARVED o WAITING_FOR_PRIME; las compuertas conectadas respaldan propagación, de lo contrario el origen queda sin resolver.','Review the supply origin, prime and usable reserve.','Revisar origen del suministro, prime y reserva útil.'],
+ ['F06','Blocking','Bloqueo','STATE_GATE','PROPAGATED','BLOCKED or backup stop; connected receiving/control gates support propagation, otherwise the origin remains unresolved.','BLOCKED o paro backup; las compuertas conectadas respaldan propagación, de lo contrario el origen queda sin resolver.','Review downstream restriction, accumulation and backup controls.','Revisar restricción posterior, acumulación y control backup.'],
+ ['F07','Reserve exhausted during interruption','Reserva agotada durante interrupción','PATTERN','MECHANISM','Full/empty buffer while the adjacent supplying/receiving machine is internally unavailable. Does not prove insufficient installed length.','Buffer lleno/vacío mientras el equipo adyacente no está disponible por causa propia. No demuestra longitud instalada insuficiente.','Test usable length with sensor positions, delays and speeds.','Probar longitud útil junto con posiciones, retardos y velocidades.'],
+ ['F08','Backup command from a passage pulse','Orden backup por pulso de paso','PATTERN','CONTROL_HYPOTHESIS','Recorded PULSING backup command, active backup and buffer not full.','Orden backup registrada como PULSING, backup activo y buffer no lleno.','Compare detection delay with package/gap duration and stopping reserve.','Comparar retardo de detección con paso/hueco y reserva de paro.'],
+ ['F09','Overflow with an active stop command','Desbordamiento con orden de paro activa','PATTERN','MECHANISM','Recorded overflow while the backup stop command is active; retain detection/command reserve evidence separately.','Desbordamiento registrado con orden de paro backup activa; conservar evidencia de reserva en detección/orden por separado.','Test earlier detection, stop response and usable reserve.','Probar detección anticipada, respuesta de paro y reserva útil.'],
+ ['F10','Reblocking before one unit','Rebloqueo antes de una unidad','PATTERN_COUNT','MECHANISM','Recorded restart followed by blocking before one upstream output unit.','Reinicio registrado seguido de bloqueo antes de una unidad de salida anterior.','Test release hysteresis and timing.','Probar histéresis y temporización de liberación.'],
+ ['F11','Release timer with entry space','Retardo de liberación con espacio','PATTERN','CONTROL_HYPOTHESIS','Active backup, CLEAR beam, at least one entry slot and a running release timer. This does not prove the delay is excessive.','Backup activo, haz CLEAR, espacio para una unidad y temporizador de liberación en curso. No demuestra que el retardo sea excesivo.','Compare safe release conditions and delay.','Comparar condiciones seguras de liberación y retardo.'],
+ ['F12','Empty shortly after prime restart','Vacío poco después de arrancar por prime','PATTERN_COUNT','MECHANISM','Recorded empty-feed episode within the existing five-second post-flow diagnostic window.','Vacío registrado dentro de la ventana diagnóstica existente de cinco segundos tras comenzar el flujo.','Check supply rate and required restart reserve.','Comprobar suministro y reserva necesaria al arrancar.'],
+ ['F13','Prime wait with accessible product','Espera de prime con producto accesible','PATTERN','CONTROL_HYPOTHESIS','WAITING_FOR_PRIME, clear prime and at least one package in the available discharge queue.','WAITING_FOR_PRIME, prime libre y al menos una unidad en la cola disponible de descarga.','Check prime permission and physical infeed access.','Comprobar permiso prime y acceso físico a la entrada.'],
+ ['F14','Insufficient transport capacity','Capacidad de transporte insuficiente','STATIC_HYPOTHESIS','MECHANISM','Needs a format-consistent comparison of conveying capacity and demand; instantaneous packet flow is insufficient.','Requiere comparar capacidad de transporte y demanda en el mismo formato; el flujo instantáneo de paquetes no basta.','Check speed, pitch and transfer capacity.','Comprobar velocidad, paso y capacidad de transferencia.'],
+ ['F15','Mechanical jam or slip','Atasco mecánico o patinaje','NOT_INSTRUMENTED','TRIGGER','Requires motion/product or fault telemetry. Inventory states alone do not prove a jam.','Requiere telemetría de movimiento/producto o falla. Los estados de inventario no prueban un atasco.','Inspect transfer, guides and product movement.','Inspeccionar transferencia, guías y movimiento del producto.'],
+ ['F16','Insufficient operating capacity','Capacidad operativa insuficiente','STATIC_HYPOTHESIS','TRIGGER','Requires comparable demand, operating rate and installed capacity, not just blocking/starvation time.','Requiere demanda, velocidad operativa y capacidad instalada comparables; no sólo tiempos de bloqueo o falta de alimentación.','Compare line balance and admissible capacity.','Comparar balance y capacidad admisible.'],
+ ['F17','Refill without inventory recovery','Saturación sin recuperación de inventario','PATTERN_COUNT','MECHANISM','Recorded consecutive full episodes without falling below 90% capacity.','Saturaciones consecutivas registradas sin bajar del 90% de capacidad.','Test recovery margin, failures and accumulation together.','Probar conjuntamente margen de recuperación, fallas y acumulación.'],
+ ['F18','Restart or ramp','Reinicio o rampa','STATE','RECOVERY','STARTING/RAMPING_UP or productive stopping transition; local exposure only.','STARTING/RAMPING_UP o transición productiva de paro; sólo exposición local.','Separate required stabilization from adjustable delay/ramp.','Separar estabilización necesaria de retardo/rampa ajustable.'],
+ ['F19','Scheduled stop','Parada programada','STATE','SCHEDULED','PLANNED_STOP. Its own reference time is outside the downtime Pareto contract.','PLANNED_STOP. Su tiempo propio en referencia queda fuera del contrato de Pareto de paros.','Review preparation, coordination and restart.','Revisar preparación, coordinación y reinicio.'],
+ ['F20','Modeled product discard','Descarte de producto modelado','PARTIAL_COUNTER','QUALITY','Uses actual modeled macrostop scrap or overflow counters; other quality defects are not instrumented.','Usa contadores reales de merma por macroparo o desbordamiento; otros defectos no están instrumentados.','Review the recorded discard mechanism.','Revisar el mecanismo de descarte registrado.']
+].map(([id,en,es,support,role,evidenceEn,evidenceEs,solutionEn,solutionEs])=>({id,en,es,support,role,evidenceEn,evidenceEs,solutionEn,solutionEs}));
+function observerCatalogEvent(id){return OBSERVER_EVENT_CATALOG.find(e=>e.id===id);}
+function observerStateEvent(state){
+ return ({FAILURE:'F01',MICRO_STOP:'F02',STARVED:'F05',WAITING_FOR_PRIME:'F05',BLOCKED:'F06',BACKUP_STOP:'F06',BACKUP_STOPPING:'F18',STARTING:'F18',RAMPING_UP:'F18',PLANNED_STOP:'F19'})[state]||null;
+}
+// Bits are runtime evidence supplied by the conveyor observer, never guesses.
+const OBSERVER_PATTERN_BITS={F07:1,F08:2,F09:4,F10:8,F11:16,F12:32,F13:64,F17:128};
+function observerPatternEvents(mask){return Object.entries(OBSERVER_PATTERN_BITS).filter(([,bit])=>mask&bit).map(([id])=>id);}
+
+
 // Passive, tick-aligned evidence. Connections and active material/control gates
 // support a propagation hypothesis, not proof of a unique physical root cause.
 const chainIntrinsicStates = new Set(['FAILURE','MICRO_STOP','PLANNED_STOP','EMERGENCY_STOP','PAUSED','STOPPED']);
 const chainBlockedStates = new Set(['BLOCKED','BACKUP_STOP','BACKUP_STOPPING']);
 const chainStarvedStates = new Set(['STARVED','WAITING_FOR_PRIME']);
 function chainConstrained(state){return chainIntrinsicStates.has(state)||chainBlockedStates.has(state)||chainStarvedStates.has(state);}
-function createEventChainObserver(referenceId,{historyLimit=128}={}){
-  return {referenceId,historyLimit,observedSeconds:0,referenceLossSeconds:0,previous:new Map(),roots:new Map(),buckets:new Map(),history:[],historyDropped:0,lastSignature:null};
+function createEventChainObserver(referenceId,{historyLimit=128,incidentLimit=128,observationLimit=16}={}){
+  return {referenceId,historyLimit,incidentLimit,observationLimit,incidentSerial:0,incidents:[],incidentsDropped:0,lossGroups:new Map(),catalogTotals:new Map(),activeContexts:new Map(),lastScrap:new Map(),lastOverflow:new Map(),observedSeconds:0,referenceLossSeconds:0,previous:new Map(),roots:new Map(),buckets:new Map(),history:[],historyDropped:0,lastSignature:null};
 }
 function observeEventChains(observer,{second,tickSeconds,machines,zones}){
-  const unchanged=observer.gateStates?.length===zones.length&&machines.length===observer.previous.size&&machines.every(m=>observer.previous.get(m.id)?.state===m.state)&&zones.every((z,i)=>observer.gateStates[i]===(Number(z.blockedGate)*2+Number(z.emptyGate)));
-  if(unchanged){chargeEventChainInterval(observer,second,tickSeconds);return;}
-  observer.gateStates=zones.map(z=>Number(z.blockedGate)*2+Number(z.emptyGate));
-  const nodes=new Map(machines.map(m=>[m.id,{id:m.id,state:m.state,causes:new Map(),members:new Set([m.id]),links:new Map(),continued:false}]));
+  const unchanged=observer.gateStates?.length===zones.length&&machines.length===observer.previous.size&&machines.every(m=>{const previous=observer.previous.get(m.id);return previous?.state===m.state&&previous.stamp===m.stamp;})&&zones.every((z,i)=>chainGatesUnchanged(observer.gateStates[i],z));
+  if(unchanged){chargeEventChainInterval(observer,second,tickSeconds);chargeCatalogQuantities(observer,machines,zones,second);return;}
+  flushChainIncidentTime(observer);
+  observer.gateStates=zones.map(z=>({bits:chainGateBits(z),commandStamp:z.commandStamp,F10:z.counts?.F10||0,F12:z.counts?.F12||0,F17:z.counts?.F17||0}));
+  const nodes=new Map(machines.map(m=>[m.id,{id:m.id,state:m.state,stamp:m.stamp,causes:new Map(),tokens:new Map(),members:new Set([m.id]),links:new Map(),continued:false}]));
   for(const node of nodes.values()){
     const prev=observer.previous.get(node.id);
     if(chainIntrinsicStates.has(node.state)){
@@ -1748,15 +1783,30 @@ function observeEventChains(observer,{second,tickSeconds,machines,zones}){
       let root=observer.roots.get(key);
       if(!root){root={key,equipmentId:node.id,state:node.state,originSeconds:0,episodes:0,referenceSeconds:0};observer.roots.set(key,root);}
 
-      if(prev?.state!==node.state)root.episodes++;
+      const same=prev?.state===node.state&&prev.stamp===node.stamp;
+      if(!same)root.episodes++;
       node.causes.set(key,root);
+      const token=same?prev.ownToken:createChainIncident(observer,{key,equipmentId:node.id,state:node.state,catalogId:observerStateEvent(node.state)||'U_STOP',role:node.state==='PLANNED_STOP'?'SCHEDULED':'TRIGGER'},second);
+      node.ownToken=token;node.tokens.set(token.id,token);
+
     }
+  }
+  for(const z of zones){
+    const up=nodes.get(z.upstreamId),down=nodes.get(z.downstreamId);
+    const candidate=z.releaseWaiting?{node:up,id:'F11'}:z.pulseStop?{node:up,id:'F08'}:z.primeWaitingWithProduct?{node:down,id:'F13'}:null;
+    if(!candidate||!candidate.node||candidate.node.ownToken||!chainConstrained(candidate.node.state))continue;
+    const node=candidate.node,prev=observer.previous.get(node.id),key=(z.equipmentId||z.id)+':'+candidate.id;
+    const same=prev?.controlKey===key&&(candidate.id!=='F08'||prev.controlStamp===z.commandStamp);
+    let root=observer.roots.get(key);if(!root){root={key,equipmentId:z.equipmentId||z.id,state:candidate.id,originSeconds:0,episodes:0,referenceSeconds:0};observer.roots.set(key,root);}
+    if(!same)root.episodes++;
+    node.ownToken=same?prev.ownToken:createChainIncident(observer,{key,equipmentId:root.equipmentId,state:candidate.id,catalogId:candidate.id,role:'CONTROL_HYPOTHESIS'},second);
+    node.controlKey=key;node.controlStamp=z.commandStamp;node.causes.set(key,root);node.tokens.set(node.ownToken.id,node.ownToken);
   }
   const edges=[];
   for(const z of zones){
     const up=nodes.get(z.upstreamId),down=nodes.get(z.downstreamId);if(!up||!down||up===down)continue;
-    if(chainBlockedStates.has(up.state)&&z.blockedGate)edges.push({from:down,to:up,zone:z.equipmentId||z.id});
-    if(chainStarvedStates.has(down.state)&&z.emptyGate)edges.push({from:up,to:down,zone:z.equipmentId||z.id});
+    if(!up.controlKey&&chainBlockedStates.has(up.state)&&z.blockedGate)edges.push({from:down,to:up,zone:z.equipmentId||z.id});
+    if(!down.controlKey&&chainStarvedStates.has(down.state)&&z.emptyGate)edges.push({from:up,to:down,zone:z.equipmentId||z.id});
   }
   // Preserve provenance only across an uninterrupted symptom and its SAME gate.
   // An origin may already have recovered while the material/control effect lasts.
@@ -1764,6 +1814,7 @@ function observeEventChains(observer,{second,tickSeconds,machines,zones}){
     const prev=observer.previous.get(edge.to.id);
     if(prev?.state===edge.to.state&&prev.gates?.includes(edge.zone)){
       for(const [key,root] of prev.causes)edge.to.causes.set(key,root);
+      for(const [key,token] of prev.tokens)edge.to.tokens.set(key,token);
       for(const member of prev.members)edge.to.members.add(member);
       for(const [key,link] of prev.links)edge.to.links.set(key,link);
       edge.to.continued=prev.causes.size>0;
@@ -1777,6 +1828,7 @@ function observeEventChains(observer,{second,tickSeconds,machines,zones}){
     for(const {from,to} of edges){
       if(!chainConstrained(from.state))continue;
       for(const [key,root] of from.causes)if(!to.causes.has(key)){to.causes.set(key,root);changed=true;}
+      for(const [key,token] of from.tokens)if(!to.tokens.has(key)){to.tokens.set(key,token);changed=true;}
       for(const member of from.members)if(!to.members.has(member)){to.members.add(member);changed=true;}
       for(const [key,link] of from.links)if(!to.links.has(key)){to.links.set(key,link);changed=true;}
       to.continued ||= from.continued;
@@ -1784,29 +1836,33 @@ function observeEventChains(observer,{second,tickSeconds,machines,zones}){
     if(!changed)break;
   }
   const reference=nodes.get(observer.referenceId);
-  if(reference)reference.continued=[...reference.causes.values()].some(root=>nodes.get(root.equipmentId)?.state!==root.state);
+  if(reference)reference.continued=[...reference.tokens.values()].some(token=>![...nodes.values()].some(n=>n.ownToken===token));
+  prepareChainIncidents(observer,nodes,edges,zones,second);
   observer.previous=nodes;
-  observer.activeRoots=[...nodes.values()].filter(n=>chainIntrinsicStates.has(n.state)).map(n=>n.causes.get(n.id+':'+n.state));
+  observer.activeRoots=[...new Map([...nodes.values()].filter(n=>n.ownToken).map(n=>[n.ownToken.key,n.causes.get(n.ownToken.key)])).values()];
+  observer.activeOriginIncidents=[...new Map([...nodes.values()].filter(n=>n.ownToken).map(n=>[n.ownToken.id,n.ownToken])).values()];
   prepareEventChainInterval(observer,second);
   chargeEventChainInterval(observer,second,tickSeconds);
+  chargeCatalogQuantities(observer,machines,zones,second);
 }
 function prepareEventChainInterval(observer,second){
-  observer.activeBucket=null;observer.activeHistory=null;observer.activeReferenceRoot=null;
+  observer.activeBucket=null;observer.activeHistory=null;observer.activeReferenceRoot=null;observer.activeLossIncident=null;
   const reference=observer.previous.get(observer.referenceId);
-  if(reference&&(reference.state==='FAILURE'||reference.state==='MICRO_STOP'||chainBlockedStates.has(reference.state)||chainStarvedStates.has(reference.state))){
+  if(reference&&(reference.state==='FAILURE'||reference.state==='MICRO_STOP'||reference.state!=='BACKUP_STOPPING'&&chainBlockedStates.has(reference.state)||chainStarvedStates.has(reference.state))){
     const keys=[...reference.causes.keys()].sort();
-    const relation=keys.length===1?(reference.continued?'CONTINUED_GATE':'CONNECTED_GATE'):keys.length>1?'COMPETING_ORIGINS':'UNRESOLVED';
-    const key=keys.length===1?keys[0]:relation;
+    const count=reference.tokens.size;
+    const relation=count===1?(reference.continued?'CONTINUED_GATE':'CONNECTED_GATE'):count>1?'COMPETING_ORIGINS':'UNRESOLVED';
+    const key=count===1?keys[0]:relation;
     let bucket=observer.buckets.get(key);
-    if(!bucket){bucket={key,relation,equipmentId:keys.length===1?reference.causes.get(keys[0]).equipmentId:null,state:keys.length===1?reference.causes.get(keys[0]).state:null,seconds:0,continuedSeconds:0,members:new Set(),links:new Map(),origins:new Set(),firstSecond:second,lastSecond:second};observer.buckets.set(key,bucket);}
-    observer.activeBucket=bucket;observer.activeContinued=reference.continued;
+    if(!bucket){bucket={key,relation,equipmentId:count===1?reference.causes.get(keys[0]).equipmentId:null,state:count===1?reference.causes.get(keys[0]).state:null,seconds:0,continuedSeconds:0,members:new Set(),links:new Map(),origins:new Set(),firstSecond:second,lastSecond:second};observer.buckets.set(key,bucket);}
+    observer.activeBucket=bucket;observer.activeContinued=reference.continued;observer.activeLossIncident=reference.incident;
     for(const member of reference.members)bucket.members.add(member);
     for(const [key,link] of reference.links)bucket.links.set(key,link);
     for(const root of keys)bucket.origins.add(root);
-    if(keys.length===1)observer.activeReferenceRoot=reference.causes.get(keys[0]);
-    const signature=key+':'+reference.state+':'+relation+':'+[...reference.members].sort().join(',');
+    if(count===1)observer.activeReferenceRoot=reference.causes.get(keys[0]);
+    const signature=(reference.incident?.id||'')+':'+key+':'+reference.state+':'+relation+':'+[...reference.members].sort().join(',');
     if(signature===observer.lastSignature&&observer.lastRecorded&&observer.history.length)observer.activeHistory=observer.history[observer.history.length-1];
-    else if(observer.history.length<observer.historyLimit){observer.lastRecorded=true;observer.history.push({startSecond:second,endSecond:second,referenceState:reference.state,key,relation,members:[...reference.members],links:[...reference.links.values()],origins:keys});}
+    else if(observer.history.length<observer.historyLimit){observer.lastRecorded=true;observer.history.push({startSecond:second,endSecond:second,referenceState:reference.state,incidentId:reference.incident?.id,originIncidentIds:[...reference.tokens.keys()],key,relation,members:[...reference.members],links:[...reference.links.values()],origins:keys});}
     else {observer.lastRecorded=false;observer.historyDropped++;}
     if(observer.lastRecorded)observer.activeHistory=observer.history[observer.history.length-1];
     observer.lastSignature=signature;
@@ -1816,6 +1872,9 @@ function prepareEventChainInterval(observer,second){
 function chargeEventChainInterval(observer,second,tickSeconds){
   for(const root of observer.activeRoots)root.originSeconds+=tickSeconds;
   observer.observedSeconds+=tickSeconds;
+  // Stable states share one interval. Charge its catalogue detail on the next
+  // transition or snapshot, avoiding per-observation work on every engine tick.
+  observer.pendingIncidentSeconds=(observer.pendingIncidentSeconds||0)+tickSeconds;observer.pendingIncidentEnd=second+tickSeconds;
   if(observer.activeBucket){
     observer.referenceLossSeconds+=tickSeconds;
     observer.activeBucket.seconds+=tickSeconds;observer.activeBucket.lastSecond=second+tickSeconds;
@@ -1826,10 +1885,127 @@ function chargeEventChainInterval(observer,second,tickSeconds){
 }
 function snapshotEventChains(observer){
   if(!observer)return undefined;
+  flushChainIncidentTime(observer);
   return {schema:'LINE_EVENT_CHAINS_V1',referenceId:observer.referenceId,observedSeconds:observer.observedSeconds,referenceLossSeconds:observer.referenceLossSeconds,
+    catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',
+    incidentCoverage:{limit:observer.incidentLimit,recorded:observer.incidents.length,omitted:observer.incidentsDropped,complete:observer.incidentsDropped===0&&observer.incidents.every(i=>!i.observationDetailsTruncated),observationLimit:observer.observationLimit},
+    incidents:observer.incidents.map(i=>({...i,parentIncidentIds:i.parentIncidentIds.slice(),observations:[...i.observations.values()].map(o=>({...o}))})),
+    lossGroups:[...observer.lossGroups.values()].map(g=>({...g,members:[...g.members],links:[...g.links.values()].map(l=>({...l})),origins:[...g.origins]})),
+    catalogObservations:[...observer.catalogTotals.values()].map(o=>({...o})),
     roots:[...observer.roots.values()].map(r=>({...r})),buckets:[...observer.buckets.values()].map(b=>({...b,members:[...b.members],links:[...b.links.values()].map(l=>({...l})),origins:[...b.origins]})),
-    history:observer.history.map(h=>({...h,members:h.members.slice(),links:h.links.map(l=>({...l})),origins:h.origins.slice()})),historyLimit:observer.historyLimit,historyTruncated:observer.historyDropped>0,
+    history:observer.history.map(h=>({...h,originIncidentIds:h.originIncidentIds?.slice(),members:h.members.slice(),links:h.links.map(l=>({...l})),origins:h.origins.slice()})),historyLimit:observer.historyLimit,historyTruncated:observer.historyDropped>0,
     interpretation:'Exclusive constrained-state time of the reference; excludes running speed loss, ramps and planned/reference administrative stops. A connected gate supports a hypothesis. Continued effects retain provenance only while the same gate and symptom persist. Competing and unresolved time is counted once, never assigned in full to several origins. Zero reference impact does not by itself prove buffer absorption.'};
+}
+
+function chainGateBits(z){return (z.blockedGate?1:0)|(z.emptyGate?2:0)|((z.patterns||0)<<2)|(z.releaseWaiting?1024:0)|(z.pulseStop?2048:0)|(z.primeWaitingWithProduct?4096:0);}
+function chainGatesUnchanged(previous,z){return previous.bits===chainGateBits(z)&&previous.commandStamp===z.commandStamp&&previous.F10===(z.counts?.F10||0)&&previous.F12===(z.counts?.F12||0)&&previous.F17===(z.counts?.F17||0);}
+function createChainIncident(observer,origin,second,parents=[]){
+  const incident={id:'I'+String(++observer.incidentSerial).padStart(6,'0'),...origin,parentIncidentIds:parents,startSecond:second,endSecond:second,originEndSecond:second,originSeconds:0,referenceLossSeconds:0,observations:new Map(),observationDetailsTruncated:false};
+  if(observer.incidents.length<observer.incidentLimit)observer.incidents.push(incident);else observer.incidentsDropped++;
+  if(!observer.lossGroups.has(origin.key))observer.lossGroups.set(origin.key,{...origin,seconds:0,originSeconds:0,episodes:0,continuedSeconds:0,members:new Set(),links:new Map(),origins:new Set(),firstSecond:second,lastSecond:second});
+  observer.lossGroups.get(origin.key).episodes++;
+  return incident;
+}
+function chainIncidentObservation(observer,incident,equipmentId,catalogId,role,measure='SECONDS',second=0){
+  const key=equipmentId+':'+catalogId+':'+role+':'+measure,globalKey=key;
+  let total=observer.catalogTotals.get(globalKey);
+  if(!total){total={equipmentId,catalogId,role,measure,seconds:0,count:0,units:0};observer.catalogTotals.set(globalKey,total);}
+  let row=incident.observations.get(key);
+  if(!row&&incident.observations.size<observer.observationLimit){row={equipmentId,catalogId,role,measure,seconds:0,count:0,units:0,firstSecond:second,lastSecond:second};incident.observations.set(key,row);}
+  else if(!row)incident.observationDetailsTruncated=true;
+  return {key:incident.id+':'+key,total,row,incident};
+}
+function prepareChainIncidents(observer,nodes,edges,zones,second){
+  const contexts=new Map(),active=[],keys=new Set();
+  function context(key,origin,parents=[]){
+    let incident=contexts.get(key)||observer.activeContexts.get(key);
+    if(!incident)incident=createChainIncident(observer,origin,second,parents);
+    contexts.set(key,incident);return incident;
+  }
+  // A recovery observation may retain its immediately preceding incident. It
+  // never becomes a new stop cause merely because the machine is ramping.
+  for(const node of nodes.values())if(['STARTING','RAMPING_UP','BACKUP_STOPPING'].includes(node.state)&&!node.tokens.size){
+    const prev=observer.previous.get(node.id);
+    if(prev?.tokens.size)for(const [id,token] of prev.tokens)node.recoveryTokens=(node.recoveryTokens||new Map()).set(id,token);
+    else if(prev?.recoveryTokens)node.recoveryTokens=prev.recoveryTokens;
+  }
+  // Unknown connected effects share an incident, without inventing an origin.
+  const unseen=new Set([...nodes.values()].filter(n=>chainConstrained(n.state)&&!n.tokens.size&&!n.recoveryTokens?.size).map(n=>n.id));
+  while(unseen.size){
+    const stack=[unseen.values().next().value],members=[];unseen.delete(stack[0]);
+    while(stack.length){const id=stack.pop();members.push(nodes.get(id));for(const edge of edges){const other=edge.from.id===id?edge.to.id:edge.to.id===id?edge.from.id:null;if(other&&unseen.delete(other))stack.push(other);}}
+    const previous=[...new Set(members.map(n=>{const prev=observer.previous.get(n.id);return prev?.state===n.state?prev.incident:null;}).filter(i=>i?.role==='UNRESOLVED'))];
+    const key='UNKNOWN:'+members.map(n=>n.id).sort().join(',');
+    const incident=previous.length===1?previous[0]:context(key,{key:'UNRESOLVED',catalogId:'U03',role:'UNRESOLVED',equipmentId:null,state:null},previous.map(i=>i.id));
+    contexts.set(key,incident);for(const node of members)node.incident=incident;
+  }
+  for(const node of nodes.values()){
+    const tokens=node.tokens.size?node.tokens:node.recoveryTokens;
+    if(tokens?.size===1)node.incident=tokens.values().next().value;
+    else if(tokens?.size>1){const parents=[...tokens.keys()].sort();node.incident=context('CONCURRENT:'+parents.join(','),{key:'COMPETING_ORIGINS',catalogId:'U02',role:'CONCURRENT',equipmentId:null,state:null},parents);}
+    const catalogId=observerStateEvent(node.state)||(node.ownToken?'U_STOP':null);
+    if(catalogId&&!node.incident)node.incident=context('LOCAL:'+node.id+':'+catalogId,{key:node.id+':'+catalogId,catalogId,role:'RECOVERY',equipmentId:node.id,state:node.state});
+    if(!node.incident||!catalogId)continue;
+    const role=node.controlKey?'PROPAGATED':node.ownToken?(catalogId==='F19'?'SCHEDULED':'TRIGGER'):catalogId==='F18'?'RECOVERY':node.incident.role==='UNRESOLVED'?'UNRESOLVED':'PROPAGATED';
+    active.push(chainIncidentObservation(observer,node.incident,node.id,catalogId,role,'SECONDS',second));
+    if(node.controlKey)active.push(chainIncidentObservation(observer,node.incident,node.ownToken.equipmentId,node.ownToken.catalogId,'CONTROL_HYPOTHESIS','SECONDS',second));
+  }
+  for(const z of zones){
+    const up=nodes.get(z.upstreamId),down=nodes.get(z.downstreamId);
+    for(const catalogId of observerPatternEvents(z.patterns||0)){
+      const relevant=['F12','F13'].includes(catalogId)?down:up;
+      let incident=relevant?.incident;
+      if(!incident)incident=context('PATTERN:'+(z.equipmentId||z.id)+':'+catalogId,{key:(z.equipmentId||z.id)+':'+catalogId,catalogId,role:'MECHANISM',equipmentId:z.equipmentId||z.id,state:catalogId});
+      // Control origins are already timed at their controlling node.
+      if(relevant?.controlKey&&relevant.ownToken.catalogId===catalogId)continue;
+      const measure=['F10','F12','F17'].includes(catalogId)?'COUNT':'SECONDS';
+      const item=chainIncidentObservation(observer,incident,z.equipmentId||z.id,catalogId,'MECHANISM',measure,second);
+      item.count=measure==='COUNT'?Math.max(0,(z.counts?.[catalogId]||0)-(observer.patternCounters?.get(z.id)?.[catalogId]||0)):1;
+      active.push(item);
+    }
+  }
+  const oldKeys=observer.observationKeys||new Set();
+  for(const item of active){if(keys.has(item.key))continue;keys.add(item.key);if(item.total.measure==='COUNT'||!oldKeys.has(item.key)){const count=item.count??1;item.total.count+=count;if(item.row)item.row.count+=count;}}
+  observer.activeObservations=active.filter((item,i)=>active.findIndex(other=>other.key===item.key)===i);
+  observer.observationKeys=keys;observer.activeContexts=contexts;
+  observer.patternCounters=new Map(zones.map(z=>[z.id,{...z.counts}]));
+}
+function chargeChainIncidents(observer,second,tickSeconds){
+  for(const incident of observer.activeOriginIncidents||[]){incident.originSeconds+=tickSeconds;incident.originEndSecond=second+tickSeconds;observer.lossGroups.get(incident.key).originSeconds+=tickSeconds;}
+  for(const item of observer.activeObservations||[]){
+    item.incident.endSecond=second+tickSeconds;
+    if(item.total.measure==='SECONDS'){item.total.seconds+=tickSeconds;if(item.row)item.row.seconds+=tickSeconds;}
+    if(item.row)item.row.lastSecond=second+tickSeconds;
+  }
+  const incident=observer.activeLossIncident;if(!incident)return;
+  incident.referenceLossSeconds+=tickSeconds;incident.endSecond=second+tickSeconds;
+  const group=observer.lossGroups.get(incident.key),ref=observer.previous.get(observer.referenceId);
+  group.seconds+=tickSeconds;group.lastSecond=second+tickSeconds;
+  if(ref.continued)group.continuedSeconds+=tickSeconds;
+  for(const id of ref.members)group.members.add(id);
+  for(const [key,link] of ref.links)group.links.set(key,link);
+  for(const key of ref.causes.keys())group.origins.add(key);
+}
+function flushChainIncidentTime(observer){
+  const seconds=observer.pendingIncidentSeconds||0;if(!seconds)return;
+  chargeChainIncidents(observer,observer.pendingIncidentEnd-seconds,seconds);observer.pendingIncidentSeconds=0;
+}
+function chargeCatalogQuantities(observer,machines,zones,second){
+  chargeCatalogQuantity(observer,machines,observer.lastScrap,'scrapBottles','BOTTLES',second);
+  chargeCatalogQuantity(observer,zones,observer.lastOverflow,'overflowUnits','NATIVE_UNITS',second);
+}
+function chargeCatalogQuantity(observer,items,previous,field,measure,second){
+  for(const item of items){
+    const value=item[field];if(!(value>0)||!Number.isFinite(value))continue;
+    const delta=value-(previous.get(item.id)||0);if(!(delta>0))continue;previous.set(item.id,value);
+    const node=observer.previous.get(item.id)||observer.previous.get(item.upstreamId);
+    let incident=node?.incident;
+    if(!incident)incident=observer.activeContexts.get('QUALITY:'+item.id);
+    if(!incident){incident=createChainIncident(observer,{key:(item.equipmentId||item.id)+':F20',catalogId:'F20',role:'QUALITY',equipmentId:item.equipmentId||item.id,state:'F20'},second);observer.activeContexts.set('QUALITY:'+item.id,incident);}
+    const event=chainIncidentObservation(observer,incident,item.equipmentId||item.id,'F20','QUALITY',measure,second);
+    event.total.units+=delta;if(event.row){event.row.units+=delta;event.row.lastSecond=second;}
+    incident.endSecond=Math.max(incident.endSecond,second);
+  }
 }
 
 
@@ -2454,10 +2630,25 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
       if(!runtime.eventChains){
         runtime.eventChains=createEventChainObserver(resolveLineOeeReference(runtime.equipment)?.id);
         runtime.chainMachines=runtime.equipment.filter(e=>!isConveyorEquipment(e)).map(e=>({id:e.id,source:e}));
-        runtime.chainZones=runtime.zones.map(z=>({id:z.id,equipmentId:z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId,downstreamId:z.downstreamControlEquipmentId,source:z}));
+        runtime.chainZones=runtime.zones.map(z=>({id:z.id,equipmentId:z.ownerEquipmentId,upstreamId:z.upstreamControlEquipmentId,downstreamId:z.downstreamControlEquipmentId,counts:{},source:z}));
       }
-      for(const m of runtime.chainMachines)m.state=m.source.availabilityState;
-      for(const z of runtime.chainZones){const inventory=getZoneInventory(z.source);z.blockedGate=z.source.backupActive||inventory>=z.source.capacityUnits-1e-8;z.emptyGate=inventory<=1e-8||z.source.hasPrimeSensor&&z.source.primeSignalState==='CLEAR';}
+      for(const m of runtime.chainMachines){m.state=m.source.availabilityState;m.stamp=m.state==='FAILURE'?m.source.failureHistory?.episodes.length:undefined;m.scrapBottles=m.source.macroScrap?.actualBottles;}
+      for(const z of runtime.chainZones){
+        const zone=z.source,o=zone.observer,inventory=getZoneInventory(zone),full=inventory>=zone.capacityUnits-1e-8;
+        z.blockedGate=zone.backupActive||full;z.emptyGate=inventory<=1e-8||zone.hasPrimeSensor&&zone.primeSignalState==='CLEAR';
+        const up=getEquipment(runtime,z.upstreamId),down=getEquipment(runtime,z.downstreamId),at=runtime.virtualSecond;
+        z.releaseWaiting=!!(zone.backupActive&&zone.backupSignalState==='CLEAR'&&zone.backupClearCandidateSeconds>0&&getZoneEntrySpace(zone)>=1);
+        const backup=o?.pendingBackup||o?.lastBackup;
+        z.commandStamp=zone.backupTriggeredAtVirtualSecond;
+        z.pulseStop=!!(zone.backupActive&&!full&&backup?.signal==='PULSING'&&backup.commandSecond===z.commandStamp);
+        z.primeWaitingWithProduct=!!(down?.availabilityState==='WAITING_FOR_PRIME'&&zone.hasPrimeSensor&&zone.primeSignalState==='CLEAR'&&zone.waitingUnits>=1);
+        z.patterns=(full&&['FAILURE','MICRO_STOP'].includes(down?.availabilityState)||inventory<=1e-8&&['FAILURE','MICRO_STOP'].includes(up?.availabilityState)?1:0)
+          |(z.pulseStop?2:0)|(o?.overflow.open&&zone.backupActive?4:0)|(o?.lastReblock?.reblockedSecond>=at?8:0)|(z.releaseWaiting?16:0)|(o?.lastPrimeEmpty?.emptySecond>=at?32:0)|(z.primeWaitingWithProduct?64:0);
+        if(o?.refillWithoutRecovery>(z.lastRefillWithoutRecovery||0))z.patterns|=128;
+        z.lastRefillWithoutRecovery=o?.refillWithoutRecovery||0;
+        z.counts.F10=o?.reblockedBeforeOneUnit||0;z.counts.F12=o?.earlyEmptyAfterPrime||0;z.counts.F17=o?.refillWithoutRecovery||0;
+        z.overflowUnits=zone.overflowUnits;
+      }
       observeEventChains(runtime.eventChains,{second:runtime.virtualSecond,tickSeconds:runtime.run.tickSeconds,machines:runtime.chainMachines,zones:runtime.chainZones});
     }
     if(runtime.product){
@@ -6692,12 +6883,14 @@ function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
   for(const state of states){state.primary=cumulative<coverage;state.share=state.seconds/total;cumulative+=state.share;state.cumulativeShare=cumulative;}
   const observations=controls?.eventChainRounds||[],available=observations.filter(o=>o?.schema==='LINE_EVENT_CHAINS_V1'&&o.referenceId===diagnosis?.referenceId);
   const causalComplete=available.length>0&&available.length===(controls?.rounds||observations.length)&&available.every(o=>Number.isFinite(o.observedSeconds)&&o.observedSeconds>0&&(!controls?.durationSeconds||Math.abs(o.observedSeconds-controls.durationSeconds)<Math.max(1e-6,controls.durationSeconds*1e-7)));
+  const incidentAccounting=causalComplete&&available.every(o=>o.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1'&&Array.isArray(o.lossGroups));
+  const groups=o=>incidentAccounting?o.lossGroups:o.buckets||[];
   const chains=[];let observedSeconds=0,historyTruncated=false;
   if(causalComplete){
     const grouped=new Map();
     for(const o of available){
       observedSeconds+=o.observedSeconds/available.length;historyTruncated ||= o.historyTruncated;
-      for(const b of o.buckets){
+      for(const b of groups(o).filter(b=>b.seconds>0)){
         let row=grouped.get(b.key);
         if(!row){row={...b,seconds:0,continuedSeconds:0,originSeconds:0,episodes:0,members:new Set(),links:new Map(),origins:new Set()};grouped.set(b.key,row);}
         row.seconds+=b.seconds/available.length;row.continuedSeconds+=b.continuedSeconds/available.length;
@@ -6706,7 +6899,7 @@ function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
 
       }
     }
-    for(const row of grouped.values())for(const o of available){const root=o.roots.find(r=>r.key===row.key);row.originSeconds+=(root?.originSeconds||0)/available.length;row.episodes+=(root?.episodes||0)/available.length;}
+    for(const row of grouped.values())for(const o of available){const root=(incidentAccounting?o.lossGroups:o.roots||[]).find(r=>r.key===row.key);row.originSeconds+=(root?.originSeconds||0)/available.length;row.episodes+=(root?.episodes||0)/available.length;}
     chains.push(...[...grouped.values()].map(r=>({...r,members:[...r.members],links:[...r.links.values()],origins:[...r.origins]})).sort((a,b)=>b.seconds-a.seconds));
     const chainTotal=chains.reduce((sum,r)=>sum+r.seconds,0);let fraction=0;
     for(const r of chains){r.primary=fraction<coverage;r.share=chainTotal?r.seconds/chainTotal:0;fraction+=r.share;r.cumulativeShare=fraction;}
@@ -6716,10 +6909,10 @@ function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
   const recommendations=(controls?.recommendations||[]).map(r=>{
     const z=zoneById.get(r.equipmentId),i=machines.findIndex(m=>m.equipmentId===(z?.downstreamId||r.equipmentId));
     const related=states.filter(s=>s.kind==='FAILURE'||s.kind==='MICROSTOP'?r.equipmentId===diagnosis.referenceId:s.kind==='STARVATION'?i<=index:i>=index);
-    const linked=chains.filter(c=>c.equipmentId===r.equipmentId||z&&c.members.includes(r.equipmentId));
+    const linked=chains.filter(c=>c.equipmentId===r.equipmentId||(c.origins||[]).some(key=>key.startsWith(r.equipmentId+':'))||z&&c.members.includes(r.equipmentId));
     return {...r,lossPriority:causalComplete?linked.reduce((n,c)=>n+(c.primary?c.seconds:0),0):related.reduce((n,s)=>n+(s.primary?s.seconds:0),0),lossStates:related.map(s=>s.kind),lossChains:linked.map(c=>c.key)};
   }).sort((a,b)=>b.lossPriority-a.lossPriority);
-  return {chains,causalComplete,observedRounds:available.length,expectedRounds:controls?.rounds||1,observedSeconds,historyTruncated,untransmittedOrigins:causalComplete?available.flatMap((o,i)=>o.roots.filter(r=>!o.buckets.some(b=>b.origins.includes(r.key))).map(r=>({...r,round:i+1}))):[],policy:causalComplete?'REFERENCE_CHAIN_PARETO_V2':'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:causalComplete?chains.reduce((n,c)=>n+c.seconds,0):total,referenceStateSeconds:total,states,recommendations,
+  return {chains,causalComplete,incidentPolicy:incidentAccounting?'INCIDENT_ORIGIN_EXCLUSIVE_V1':null,catalogVersion:incidentAccounting?available[0].catalogVersion:null,incidentDetailTruncated:available.some(o=>o.incidentCoverage?.complete===false),observedRounds:available.length,expectedRounds:controls?.rounds||1,observedSeconds,historyTruncated,untransmittedOrigins:causalComplete?available.flatMap((o,i)=>(o.roots||[]).filter(r=>!groups(o).some(b=>b.seconds>0&&(b.origins||[]).includes(r.key))).map(r=>({...r,round:i+1}))):[],policy:causalComplete?'REFERENCE_CHAIN_PARETO_V2':'REFERENCE_LOSS_PARETO_V1',referenceId:diagnosis?.referenceId,coverage,totalSeconds:causalComplete?chains.reduce((n,c)=>n+c.seconds,0):total,referenceStateSeconds:total,states,recommendations,
     attribution:causalComplete?'CONNECTED_GATES_HYPOTHESES':'REFERENCE_STATES_ONLY_CAUSAL_CHAINS_UNVERIFIED',remainingCausesRetained:true,
     interpretation:'85% allocates the first experiments, not an exclusion rule. Propagated equipment losses and absorbed buffer occupancy are not added to reference loss. Aggregate observations do not establish root causes.'};
 }
@@ -7451,7 +7644,7 @@ function scenarioControlDiagnostics(result,equipment=[],config={}){
       add('MEDIUM','BACKUP_POSITION','processData.accumulation.backupSensorPositionMm',backupEvidence,'Test backup position with the proposed extension.','Probar la posición del backup junto con la ampliación.');
     }
   }
-  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,eventChainRounds:(rows.length?rows:[result]).map(r=>r.eventChains?{...r.eventChains,history:undefined}:null),interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
+  return {version:1,observerSchema:1,durationSeconds:duration,rounds,machines,zones,recommendations,eventChainRounds:(rows.length?rows:[result]).map(r=>r.eventChains?{...r.eventChains,history:undefined,incidents:undefined}:null),interpretation:'Repeated starts, passage pulses and propagated blocking are diagnostic indicators, not established plant failure causes.'};
 }
 function scenarioIsPhysicalControl(change){
   return change?.originTier==='ZERO'&&!change.external&&!change.analysisOnly&&/\.(blockedTimeDelaySeconds|clearTimeDelaySeconds|backupSensorPositionMm|lpPrimeMm|conveyorSpeedMmPerSecond|conveyorSpeedFactorPercent|downstreamRampUpSeconds|startupTimeSeconds)$/.test(change.path||'');
@@ -8560,7 +8753,7 @@ window.SimulatorEngine = {
   analyzeLinePerformance: analyzeLinePerformance,diagnoseLineEfficiency:diagnoseLineEfficiency
 };
 window.STScenarioDOE = {design:createScenarioDOE,analyze:analyzeScenarioDOE,anova:analyzeScenarioANOVA};
-window.STScenarioSearch = {contributionReference:scenarioContributionReference,createWorkflow:createScenarioWorkflow,advanceWorkflow:advanceScenarioWorkflow,finishWorkflow:finishScenarioWorkflow,pilotCandidates:selectCombinedPilotCandidates,candidateRejection:scenarioCandidateRejection,combinedPlan:combinedScenarioSearchPlan,robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
+window.STScenarioSearch = {eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION,contributionReference:scenarioContributionReference,createWorkflow:createScenarioWorkflow,advanceWorkflow:advanceScenarioWorkflow,finishWorkflow:finishScenarioWorkflow,pilotCandidates:selectCombinedPilotCandidates,candidateRejection:scenarioCandidateRejection,combinedPlan:combinedScenarioSearchPlan,robustCandidate:selectRobustScenarioCandidate,prioritizeLosses:prioritizeScenarioLosses,surfacePlan:scenarioResponseSurfacePlan,continuousChanges:scenarioContinuousChanges,curvature:scenarioCurvatureEvidence,fitSurface:fitScenarioResponseSurface,sensitivityPlan:scenarioSensitivityPlan,zeroAllowed:zeroFlowChangeAllowed,zeroOFAT:planZeroFlowOFAT,zeroSelect:selectZeroFlowFactors,zeroDesign:zeroFlowDesign,zeroRefine:zeroFlowRefinement,controlDiagnostics:scenarioControlDiagnostics,controlProbes:planScenarioControlProbes,rankPhysicalPackages:rankScenarioPhysicalPackages,basicPlan:planBasicScenarioSearch,originalPlan:scenarioOriginalVerificationPlan,verifyOriginal:assessScenarioOriginalVerification,progressiveFinalists:selectProgressiveBasicFinalists,packageDesign:designScenarioPackages,screenFlow:screenFlowFactors,reliabilityTargets:searchReliabilityTargets,settings:scenarioSearchSettings,settingsSignature:scenarioSearchSettingsSignature,profiles:SCENARIO_SEARCH_PROFILES,profile:scenarioSearchProfile,run:scenarioSearchRun,rankingPlan:planScenarioFinalistRanking,selectFinalists:selectScenarioFinalists,needsMore:scenarioConfirmationNeedsMore,pairedEvidence:scenarioPairedEvidence,planConfirmation:planScenarioConfirmation,confirm:assessScenarioConfirmation,pairedSummary:scenarioPairedSummary,practicalGain:scenarioPracticalGain};
 window.STScenarios = {highPlan:simulation=>planScenarios(simulation,{highOnly:true,capacitySites:new Set((scenarioControlDiagnostics(simulation.results,simulation.equipment,simulation.dynamicConfig)?.recommendations||[]).filter(r=>r.kind==='CAPACITY').map(r=>r.equipmentId))}),mediumPlan:simulation=>planScenarios(simulation,{mediumOnly:true}),expandPackages:expandScenarioPackages,equipmentReliability:equipmentReliabilityAssessment,equipmentAnalysis:analyzeEquipmentReliability,plan:simulation=>planScenarios(simulation,{zeroOnly:true}),readiness:scenarioSourceReadiness,methodologyInputs:scenarioTechnicalMethodology,efficiency:diagnoseLineEfficiency,diagnose:diagnoseScenarioLosses,apply:applyScenarioChanges,signature:scenarioSignature,sourceMatches:scenarioSourceMatches,audit:scenarioAudit,fields:SCENARIO_FIELDS,catalog:scenarioVariableCatalog,definitions:SCENARIO_DEFINITIONS,interventions:SCENARIO_INTERVENTIONS,scopeAllows:scenarioScopeAllows,categoryAllows:scenarioCategoryAllows,reliabilitySensitivity:reliabilitySensitivityCandidates,study:buildScenarioStudy,economics:evaluateScenarioEconomics};
 })(window);
 </script>

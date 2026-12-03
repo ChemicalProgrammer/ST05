@@ -3,11 +3,12 @@ import {simulatedEvidence} from './helpers/ScenarioEvidenceFixture.js';
 import {scenarioControlDiagnostics} from '../src/analysis/ScenarioSearch.js';
 import {prioritizeScenarioLosses} from '../src/analysis/ScenarioOptimization.js';
 import {createEventChainObserver,observeEventChains,snapshotEventChains} from '../src/simulation/EventChainObserver.js';
+import {OBSERVER_EVENT_CATALOG,OBSERVER_EVENT_CATALOG_VERSION} from '../src/simulation/ObserverEventCatalog.js';
 const script=name=>fs.readFileSync('apps-script/'+name,'utf8').replace(/^<script>|<\/script>\s*$/g,'');
 const plain=o=>JSON.parse(JSON.stringify(o));
 function setup(){
  const dom=new JSDOM('<!doctype html><html lang="es"><body>'+fs.readFileSync('apps-script/MinimalWorkspace.html','utf8')+'</body></html>',{runScripts:'outside-only'}),w=dom.window;
- w.__ST_TEXT__=key=>key;w.STScenarioSearch={controlDiagnostics:scenarioControlDiagnostics,prioritizeLosses:prioritizeScenarioLosses};
+ w.__ST_TEXT__=key=>key;w.STScenarioSearch={controlDiagnostics:scenarioControlDiagnostics,prioritizeLosses:prioritizeScenarioLosses,eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION};
  w.eval(script('MinimalMode.html').replace('return {renderSearchWorkflow,setupDiagnosisColumns','return {syncDiagnosis,renderLineDiagnosis,setObservationState(value){state=value;},renderSearchWorkflow,setupDiagnosisColumns'));
  w.eval(script('Settings.html'));
  return {dom,w,d:w.document,api:w.STMinimalMode,settings:w.STSettings};
@@ -61,5 +62,29 @@ test('history rendering is bounded, warns about saved coverage and leaves source
   const sim=simWithChain(),row=sim.results.eventChains.history[0];sim.results.eventChains.history=Array.from({length:128},(_,i)=>({...row,startSecond:i,endSecond:i+1}));sim.results.eventChains.historyTruncated=true;
   const before=JSON.stringify(sim),data=h.settings.conveyorObservationExport(sim,{id:'case'}),host=h.d.getElementById('minimal-diagnosis-observations');h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);
   assert.equal(host.querySelector('.diagnosis-history-table tbody').rows.length,50);assert.match(host.textContent,/50 de 128/);assert.match(host.textContent,/los totales siguen cubriendo/);assert.equal(JSON.stringify(sim),before);
+ }finally{h.dom.window.close();}
+});
+
+test('incident table groups equipment effects, reports reference minutes once and exports detection contracts',()=>{
+ const h=setup();try{
+  const sim=simWithChain(),data=h.settings.conveyorObservationExport(sim,{id:'case'}),host=h.d.getElementById('minimal-diagnosis-observations');
+  h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);
+  const table=host.querySelector('.diagnosis-incidents-table');assert(table);assert.equal(table.tBodies.length,2);
+  assert.match(table.tBodies[0].rows[0].textContent,/I000001/);assert.match(table.tBodies[0].rows[0].textContent,/Pérdida exclusiva en referencia: 0.05 min/);
+  assert.equal((table.tBodies[0].textContent.match(/Pérdida exclusiva/g)||[]).length,1);
+  assert.match(table.tBodies[0].textContent,/F01 · Falla propia/);assert.match(table.tBodies[0].textContent,/F05 · Falta de alimentación/);assert.match(table.tBodies[0].textContent,/Efecto propagado/);
+  assert.equal(host.querySelector('.diagnosis-catalog-table tbody').rows.length,20);assert.match(host.querySelector('.diagnosis-catalog-table').textContent,/No instrumentado/);
+  assert.equal(data.eventCatalogVersion,OBSERVER_EVENT_CATALOG_VERSION);assert.equal(data.eventCatalog.length,20);assert.equal(data.diagnosisCoverage.incidentPolicy,'INCIDENT_ORIGIN_EXCLUSIVE_V1');assert(data.diagnosisCoverage.incidentDetailsComplete);
+  assert.equal(data.controlDiagnosis.eventChainRounds[0].incidents,undefined);assert(data.rounds[0].eventChains.incidents.length);
+  h.d.documentElement.lang='en';const english=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,english.diagnosisTable,english.rounds,sim);assert.match(host.querySelector('.diagnosis-catalog-table').textContent,/Not instrumented/);assert.match(host.querySelector('.diagnosis-incidents-table').textContent,/Exclusive reference loss/);
+ }finally{h.dom.window.close();}
+});
+
+test('legacy histories do not acquire invented incident IDs and truncated logs retain an explicit warning',()=>{
+ const h=setup();try{
+  const sim=simWithChain(),host=h.d.getElementById('minimal-diagnosis-observations');
+  sim.results.eventChains.incidentCoverage.complete=false;let data=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);assert.match(host.textContent,/registro de incidentes alcanzó su límite/);assert.equal(data.diagnosisTable.causal.totalReferenceSeconds,4);
+  delete sim.results.eventChains.incidentPolicy;delete sim.results.eventChains.incidents;delete sim.results.eventChains.lossGroups;
+  data=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);assert.equal(host.querySelector('.diagnosis-incidents-table'),null);assert.match(host.textContent,/no contienen incidentes numerados/);assert(host.querySelector('.diagnosis-causal-table'));assert.equal(data.diagnosisCoverage.incidentPolicy,null);
  }finally{h.dom.window.close();}
 });

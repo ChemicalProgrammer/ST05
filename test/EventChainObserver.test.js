@@ -22,6 +22,7 @@ test('short origin outranks longer symptoms; residual effect, separate interrupt
 test('concurrent connected origins remain ambiguous and reference loss is counted once',()=>{
  const o=createEventChainObserver('R');step(o,0,{A:'FAILURE',B:'MICRO_STOP',R:'STARVED'},[belt('A','R','a'),belt('B','R','b')]);
  const s=snapshotEventChains(o);assert.equal(s.referenceLossSeconds,1);assert.equal(s.buckets[0].key,'COMPETING_ORIGINS');assert.equal(s.buckets[0].origins.length,2);assert(s.roots.every(r=>r.referenceSeconds===0));
+ const p=prioritizeScenarioLosses({referenceId:'R',equipment:[]},{rounds:1,eventChainRounds:[s],recommendations:[{equipmentId:'A',tier:'HIGH'},{equipmentId:'B',tier:'HIGH'}]});assert(p.recommendations.every(r=>r.lossPriority===1));assert.equal(p.totalSeconds,1);
 });
 test('absence of an active gate never implies propagation and history cap preserves all accounting',()=>{
  const o=createEventChainObserver('R',{historyLimit:1});
@@ -36,6 +37,12 @@ test('batch summary retains all round evidence; passive observer preserves numer
  const on=await simulateBatch(input,{summaryOnly:true}),off=await simulateBatch({...input,run:{...input.run,eventChainObservation:false}},{summaryOnly:true});
  assert(on.ok&&off.ok);assert.deepEqual(on.result.summary,off.result.summary);assert.deepEqual(on.result.equipmentMetrics,off.result.equipmentMetrics);
  assert(on.result.batch.rows.every(r=>r.eventChains?.schema==='LINE_EVENT_CHAINS_V1'));assert(off.result.batch.rows.every(r=>!r.eventChains));
+ for(const row of on.result.batch.rows){
+  const chains=row.eventChains,states=row.equipmentMetrics[chains.referenceId].stateAccounting.stateSeconds;
+  const clock=['FAILURE','MICRO_STOP','STARVED','WAITING_FOR_PRIME','BLOCKED','BACKUP_STOP'].reduce((sum,state)=>sum+(states[state]||0),0);
+  assert.equal(chains.referenceLossSeconds,clock);assert.equal(chains.lossGroups.reduce((sum,g)=>sum+g.seconds,0),clock);
+  for(const e of sim.equipment.filter(e=>e.type!=='CONVEYOR'))assert.equal(chains.catalogObservations.filter(v=>v.equipmentId===e.id&&v.catalogId==='F01').reduce((sum,v)=>sum+v.seconds,0),row.equipmentMetrics[e.id].failureSeconds);
+ }
  const controls=scenarioControlDiagnostics(on.result,sim.equipment,sim.dynamicConfig),p=prioritizeScenarioLosses({referenceId:'reference',equipment:[]},controls);assert(p.causalComplete);assert.equal(p.observedRounds,3);
  controls.eventChainRounds[1]=null;assert.equal(prioritizeScenarioLosses({referenceId:'reference',equipment:[]},controls).causalComplete,false);
 });

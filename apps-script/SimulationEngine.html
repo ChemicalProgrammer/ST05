@@ -9586,7 +9586,7 @@ function simulationInputSignature(input){
 async function simulateBrowserBatch(input,options={}){
   const signature=simulationInputSignature(input);
   const response=await calculateBrowserBatch(input,options);
-  if(response.ok){response.result.inputSignature=signature;if(input.run.scenarioFidelity==='PHYSICAL_FAST_V1'||input.run.scenarioFidelity==='PHYSICAL_PRECISE_V1')response.result.scenarioFidelity=input.run.scenarioFidelity;}
+  if(response.ok){response.result.inputSignature=signature;if(PHYSICAL_SCENARIO_FIDELITIES.has(input.run.scenarioFidelity))response.result.scenarioFidelity=input.run.scenarioFidelity;}
   return response;
 }
 window.addEventListener?.('pagehide',()=>{workerPool?.close();workerPool=null;for(const controller of playbackControllers)controller.close();});

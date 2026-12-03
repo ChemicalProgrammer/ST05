@@ -50,7 +50,7 @@ function refreshCaseCatalog_(user,cursor) {
           if(!manifest)continue;
           var fileId=manifest.getId(),modified=caseFileModifiedAt_(manifest),cached=known.get(fileId);
           liveIds.add(fileId);
-          if(!cached||cached.fileModifiedAt!==modified||cached.archived!==(location==='archived'))
+          if(!cached||!Object.prototype.hasOwnProperty.call(cached,'caseAppearance')||cached.fileModifiedAt!==modified||cached.archived!==(location==='archived'))
             queue.push({fileId:fileId,folderName:id,location:location,modifiedAt:modified});
         }
       }

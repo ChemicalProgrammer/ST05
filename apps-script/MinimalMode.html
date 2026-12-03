@@ -1912,6 +1912,14 @@ window.STMinimalMode=(function(){
     el('minimal-import-link').value='';el('minimal-import-status').hidden=true;
     el('minimal-import-dialog').showModal();el('minimal-import-link').focus();
   }
+  function toggleBasicSection(key){
+    const observations=key==='o';
+    if(observations)showBasicDiagnosis=!showBasicDiagnosis;
+    else showIndependentScenarios=!showIndependentScenarios;
+    sync(state);
+    const id=observations?'minimal-diagnosis':'minimal-tier-optimization';
+    if((observations?showBasicDiagnosis:showIndependentScenarios)&&!el(id).hidden)expandForAction(id);
+  }
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
     let twoDimensionalPrefix=0;
@@ -1945,12 +1953,7 @@ window.STMinimalMode=(function(){
         if(key==='o'||key==='i'){
           event.preventDefault();
           if(event.repeat)return;
-          const observations=key==='o';
-          if(observations)showBasicDiagnosis=!showBasicDiagnosis;
-          else showIndependentScenarios=!showIndependentScenarios;
-          sync(state);
-          const id=observations?'minimal-diagnosis':'minimal-tier-optimization';
-          if((observations?showBasicDiagnosis:showIndependentScenarios)&&!el(id).hidden)expandForAction(id);
+          toggleBasicSection(key);
           return;
         }
       }
@@ -1992,6 +1995,6 @@ window.STMinimalMode=(function(){
     };
     window.addEventListener('st-language-change',()=>{tableKey=resultKey='';sync(state);});
   }
-  return {toggleEventCatalogue,renderSearchWorkflow,setupDiagnosisColumns,diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
+  return {toggleBasicSection,showSearchTrace,toggleEventCatalogue,renderSearchWorkflow,setupDiagnosisColumns,diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
 })();
 </script>

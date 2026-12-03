@@ -2222,13 +2222,16 @@ window.STSimulation2D=(function(){
     syncZoom();draw();queueViewSave();
   }
   fullscreenButton.onclick=()=>setFullscreen(!embeddedCamera);
+  function transferPalletManually(){
+    if(panel.closest('.hidden,[hidden]')||document.querySelector('dialog[open]')||!model||machineTypes.get(model.line.at(-1)?.id)!=='PALLETIZER')return false;
+    const {items,right}=equipmentLayout(model.line),output=productionLayout(model.line,items,right);
+    const flow=palletEntryFlow(model.line);
+    palletTransfer({...model.line.at(-1),produced:flow.produced},forkliftRoute(output),true);
+    draw();return true;
+  }
   window.addEventListener('keydown',event=>{
     if(event.key.toLowerCase()==='m'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
-      !panel.closest('.hidden,[hidden]')&&!document.querySelector('dialog[open]')&&
-      !event.target.closest?.('input,textarea,select,[contenteditable="true"]')&&model&&machineTypes.get(model.line.at(-1)?.id)==='PALLETIZER'){
-      const {items,right}=equipmentLayout(model.line),output=productionLayout(model.line,items,right);
-      const flow=palletEntryFlow(model.line);palletTransfer({...model.line.at(-1),produced:flow.produced},forkliftRoute(output),true);event.preventDefault();draw();
-    }
+      !event.target.closest?.('input,textarea,select,[contenteditable="true"]')&&transferPalletManually())event.preventDefault();
     if(event.key==='Escape'&&embeddedCamera&&!document.querySelector('dialog[open]')){
       event.preventDefault();
       setFullscreen(false);
@@ -2299,7 +2302,7 @@ window.STSimulation2D=(function(){
     status();
     draw();
   });
-  return {pause,capture,isRunning:()=>runState==='Running',refreshRunLocks:syncControls,
+  return {transferPalletManually,pause,capture,isRunning:()=>runState==='Running',refreshRunLocks:syncControls,
     hasState:()=>Boolean(viewKey&&model),syncEvents,onEventEditorChange(callback){eventEditorChanged=callback;},unload(){clearScrapVisuals();window.clearTimeout(sensorFadeTimer);sensorFadeTimer=null;sensorVisuals.clear();sensorVisualModel=null;if(viewSaveTimer!==null)checkpoint();window.clearTimeout(viewSaveTimer);viewSaveTimer=null;finishSplit();syncEvents(false);setFullscreen(false);fullscreenCamera=null;window.clearTimeout(viewSaveTimer);viewSaveTimer=null;endDrag();cancelFrame();save=null;key=null;viewKey=null;model=null;defaultRun=null;representative=null;},load(identity,equipment,format,config={},stored,saveRecord,source,formats=[]){
     dynamicBalancingRequested=config.dynamicLineBalancingEnabled===true||equipment.some(item=>item.processData?.accumulation?.speedMode==='DYNAMIC');
     const configuredHours=config.shiftHours??config.durationOptions?.shiftHours??config.shiftSeconds/3600;

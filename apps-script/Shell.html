@@ -3,6 +3,12 @@ window.STShell = function(state,actions) {
   var collapsed=STPreferences.read('sidebar')==='collapsed', toastTimer,lastMotionView;
   // Keep visibility and the entry transition on the same panel mapping.
   var viewPanels={cases:'cases',editor:'editor',products:'products',simulation:'run',simulation2d:'simulation2d',results:'results',realdata:'realdata',whatif:'whatif',comparison:'comparison'};
+  let basic2DRequested=false,original2DPosition=null;
+  window.addEventListener('st-toggle-basic-2d',()=>{
+    if(!state.activeCase||!window.STMinimalMode?.isMinimal())return;
+    basic2DRequested=!basic2DRequested;
+    sync();
+  });
   var simulationToolbar=document.getElementById('simulation-toolbar');
   var caseTitle=document.getElementById('breadcrumb-case'), titleInput=document.getElementById('header-case-name');
   var editingCase=null;
@@ -82,7 +88,22 @@ window.STShell = function(state,actions) {
     document.getElementById('workspace-folder-note').classList.toggle('hidden',!active);
     document.getElementById('show-new-case').disabled=!connected; document.getElementById('create-demo-case').disabled=!connected;
     document.getElementById('whatif-empty').classList.add('hidden');
-    actions.syncSimulation2D?.(view==='simulation2d');
+    const basic2D=active&&window.STMinimalMode?.isMinimal()&&basic2DRequested;
+    const holder=document.getElementById('minimal-simulation2d');
+    const panel2D=document.getElementById('simulation2d-panel');
+    holder.hidden=!basic2D;
+    if(basic2D){
+      if(!original2DPosition){
+        original2DPosition=document.createComment('simulation2d');
+        panel2D.before(original2DPosition);
+        document.getElementById('minimal-simulation2d-content').append(panel2D);
+      }
+      document.getElementById('minimal-simulation2d-title').textContent=document.documentElement.lang==='es'?'Simulación 2D':'Simulation 2D';
+      panel2D.classList.remove('hidden');
+    }else if(original2DPosition){
+      original2DPosition.replaceWith(panel2D);original2DPosition=null;
+    }
+    actions.syncSimulation2D?.(view==='simulation2d'||!!basic2D);
     if(view==='products')STProducts.render();
     if(view==='realdata')STRealData.render(state.activeCase,(state.activeCase.simulations||[]).find(s=>s.id===state.activeSimulationId),state.run.result);
     if(view==='results') STResults.render(state.run.representative||state.run.result,state.activeCase,(state.activeCase.simulations||[]).find(function(s){return s.id===state.activeSimulationId;}));
@@ -144,7 +165,7 @@ window.STShell = function(state,actions) {
     function openShortcuts(){
       if(document.querySelector('dialog[open]'))return;
       const es=document.documentElement.lang==='es';
-      const rows=[["Ctrl / ⌘ + K","Paleta de comandos","Command palette"],["Ctrl / ⌘ + Shift + K","Guía de atajos","Shortcut guide"],["Ctrl + Shift + F","Formulario de fórmulas (Básico)","Calculation formulas (Basic)"],["Ctrl + Shift + O","Mostrar u ocultar Observaciones (Básico)","Toggle observations (Basic)"],["Ctrl + Shift + I","Mostrar u ocultar escenarios independientes (Básico)","Toggle independent scenarios (Basic)"],["Ctrl + Shift + E","Catálogo de eventos comunes (Básico)","Common event catalogue (Basic)"],["Ctrl + Shift + D","Detalle de búsqueda combinada (con historial)","Combined search details (with history)"],["Ctrl + Shift + Q → R","QR del caso. Mantén Ctrl y Shift y pulsa R antes de 2 s.","Case QR. Hold Ctrl and Shift and press R within 2 s."],["Ctrl + Shift + M × 5","Modo de interfaz. Pulsa M cinco veces en 3 s.","Interface mode. Press M five times within 3 s."],["Ctrl / ⌘ + Shift + S","Referencia de diseño","Design reference"],["Ctrl / ⌘ + clic · Shift + clic","Tablas: alternar filas o seleccionar un rango","Tables: toggle rows or select a range"],["↑ / ↓ · Shift + ↑ / ↓ · Enter / Space","Acciones: mover foco, extender selección o seleccionar fila","Actions: move focus, extend selection or select row"],["↑ / ↓ · ← / → · Home","Equipos: reordenar desde el control. Columnas: ajustar o restablecer ancho.","Equipment: reorder from the handle. Columns: resize or reset width."],["Tab / Shift + Tab · Esc · Enter","Navegar, cerrar o confirmar","Navigate, close or confirm"],["↑ / ↓ · Enter","Paleta: recorrer y ejecutar","Palette: navigate and run"],["↑ / ↓ · Home / End · Enter / Space","Unidades: recorrer, saltar y seleccionar. Una letra busca por inicial.","Units: browse, jump and select. Type a letter to find a unit."],["← ↑ ↓ → · Shift + ← ↑ ↓ →","Selector de color: pasos finos o grandes","Colour picker: small or large steps"],["← / → · Home / End","Pestañas de apariencia: cambiar o saltar al extremo","Appearance tabs: switch or jump to either end"],["M · Esc","Simulación 2D: trasladar tarima o salir de vista ampliada","2D simulation: transfer pallet or exit enlarged view"],["← ↑ ↓ → · Home","Divisores 2D: ajustar o centrar","2D dividers: move or centre"],["← / → · Esc","Asistente: ajustar ancho desde el separador o cerrar","Assistant: resize from divider or close"],["← / → · + / −","Conveyor de bienvenida: dirección y velocidad","Welcome conveyor: direction and speed"],["Space · Delete · R · D · Esc","Conveyor enfocado: sujetar/soltar, eliminar, recoger, dominó y reiniciar","Focused conveyor: hold/release, remove, collect, domino and reset"]].map(([keys,spanish,english])=>[keys,es?spanish:english]);
+      const rows=[["Ctrl / ⌘ + K","Paleta de comandos","Command palette"],["Ctrl / ⌘ + Shift + K","Guía de atajos","Shortcut guide"],["Ctrl + Shift + F","Formulario de fórmulas (Básico)","Calculation formulas (Basic)"],["Ctrl + Shift + O","Mostrar u ocultar Observaciones (Básico)","Toggle observations (Basic)"],["Ctrl + Shift + I","Mostrar u ocultar escenarios independientes (Básico)","Toggle independent scenarios (Basic)"],["Ctrl + Shift + E","Catálogo de eventos comunes (Básico)","Common event catalogue (Basic)"],["Ctrl + Shift + 2 → D","Mostrar u ocultar Simulación 2D en Básico. Mantén Ctrl y Shift.","Toggle Basic 2D simulation. Hold Ctrl and Shift."],["Ctrl + Shift + D","Detalle de búsqueda combinada (con historial)","Combined search details (with history)"],["Ctrl + Shift + Q → R","QR del caso. Mantén Ctrl y Shift y pulsa R antes de 2 s.","Case QR. Hold Ctrl and Shift and press R within 2 s."],["Ctrl + Shift + M × 5","Modo de interfaz. Pulsa M cinco veces en 3 s.","Interface mode. Press M five times within 3 s."],["Ctrl / ⌘ + Shift + S","Referencia de diseño","Design reference"],["Ctrl / ⌘ + clic · Shift + clic","Tablas: alternar filas o seleccionar un rango","Tables: toggle rows or select a range"],["↑ / ↓ · Shift + ↑ / ↓ · Enter / Space","Acciones: mover foco, extender selección o seleccionar fila","Actions: move focus, extend selection or select row"],["↑ / ↓ · ← / → · Home","Equipos: reordenar desde el control. Columnas: ajustar o restablecer ancho.","Equipment: reorder from the handle. Columns: resize or reset width."],["Tab / Shift + Tab · Esc · Enter","Navegar, cerrar o confirmar","Navigate, close or confirm"],["↑ / ↓ · Enter","Paleta: recorrer y ejecutar","Palette: navigate and run"],["↑ / ↓ · Home / End · Enter / Space","Unidades: recorrer, saltar y seleccionar. Una letra busca por inicial.","Units: browse, jump and select. Type a letter to find a unit."],["← ↑ ↓ → · Shift + ← ↑ ↓ →","Selector de color: pasos finos o grandes","Colour picker: small or large steps"],["← / → · Home / End","Pestañas de apariencia: cambiar o saltar al extremo","Appearance tabs: switch or jump to either end"],["M · Esc","Simulación 2D: trasladar tarima o salir de vista ampliada","2D simulation: transfer pallet or exit enlarged view"],["← ↑ ↓ → · Home","Divisores 2D: ajustar o centrar","2D dividers: move or centre"],["← / → · Esc","Asistente: ajustar ancho desde el separador o cerrar","Assistant: resize from divider or close"],["← / → · + / −","Conveyor de bienvenida: dirección y velocidad","Welcome conveyor: direction and speed"],["Space · Delete · R · D · Esc","Conveyor enfocado: sujetar/soltar, eliminar, recoger, dominó y reiniciar","Focused conveyor: hold/release, remove, collect, domino and reset"]].map(([keys,spanish,english])=>[keys,es?spanish:english]);
       STDialog.open({title:shortcutTitle(),table:{columns:es?['Teclas','Acción']:['Keys','Action'],rows}});
     }
     function commands(){list.textContent='';var entries=[[__ST_TEXT__('shell.cases'),'folder',actions.home],[__ST_TEXT__('shell.settings'),'settings',STSettings.open]];

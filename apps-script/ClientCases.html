@@ -371,7 +371,15 @@ function showArchivedCase(record,occupied=false){
         const opened=response.data;
         if(sequence!==state.openSequence){if(opened?.token)releaseEditor({id:caseId,token:opened.token});return;}
         if(!response.ok)return showError(response.error);
-        if(opened.access!=='EDIT'){showArchivedCase(opened.record,opened.access==='READ_ONLY');return;}
+        if(opened.access==='READ_ONLY'){
+          const es=document.documentElement.lang==='es';
+          STDialog.open({title:opened.record.name,
+            message:es?'Este caso ya está abierto. ¿Quieres abrirlo en modo de solo lectura?':'This case is already open. Open it in read-only mode?',
+            buttons:[{id:'cancel',label:es?'Cancelar':'Cancel'},{id:'view',label:es?'Abrir en solo lectura':'Open read-only'}]
+          }).then(choice=>{if(choice.action==='view'&&sequence===state.openSequence)showArchivedCase(opened.record,true);});
+          return;
+        }
+        if(opened.access!=='EDIT'){showArchivedCase(opened.record);return;}
         detachEditor();editorLease={id:caseId,token:opened.token};
         leaseTimer=setInterval(renewEditor,60000);
         response.data=opened.record;

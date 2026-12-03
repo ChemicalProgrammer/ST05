@@ -171,21 +171,23 @@ window.STShell = function(state,actions) {
       const nav=lang('Navegación','Navigation'),tools=lang('Herramientas','Tools'),analysis=lang('Análisis y simulación','Analysis and simulation');
       const basic=state.activeCase&&window.STMinimalMode?.isMinimal();
       const entries=[];
-      function add(group,alias,keys,label,icon,run,tags='',available=true){entries.push({group,alias,keys,label,icon,run,tags,available});}
-      add(nav,'CMD','Ctrl / ⌘ + K',lang('Paleta de comandos','Command palette'),'search',openCommands);
-      add(nav,'AT','Ctrl / ⌘ + Shift + K',shortcutTitle(),'info',openShortcuts,'atajos comandos shortcuts commands');
-      add(nav,'CAS','',__ST_TEXT__('shell.cases'),'folder',actions.home);
-      add(nav,'CFG','',__ST_TEXT__('shell.settings'),'settings',STSettings.open);
-      add(tools,'FOR','Ctrl + Shift + F',lang('Formulario de fórmulas','Calculation formulas'),'calculator',()=>STCalculationReference.open(),'formulas oee',basic);
-      add(tools,'EV','Ctrl + Shift + E',lang('Catálogo de eventos comunes','Common event catalogue'),'info',()=>STMinimalMode.toggleEventCatalogue(),'eventos',basic);
-      add(analysis,'OBS','Ctrl + Shift + O',lang('Alternar observaciones','Toggle observations'),'chart',()=>STMinimalMode.toggleBasicSection('o'),'',basic);
-      add(analysis,'IND','Ctrl + Shift + I',lang('Alternar escenarios independientes','Toggle independent scenarios'),'flask',()=>STMinimalMode.toggleBasicSection('i'),'',basic);
-      add(analysis,'2D',basic?'Ctrl + Shift + 2 → D':'',lang('Simulación 2D','2D simulation'),'play',()=>basic?window.dispatchEvent(new Event('st-toggle-basic-2d')):actions.navigate('simulation2d'),'',!!state.activeCase);
-      add(analysis,'DET','Ctrl + Shift + D',lang('Detalle de búsqueda combinada','Combined search details'),'chart',()=>STMinimalMode.showSearchTrace(),'',basic);
-      if(state.activeCase&&!basic){
-        const destinations=[['LIN','editor',__ST_TEXT__('shell.line_setup'),'edit'],['SIM','simulation',__ST_TEXT__('shell.simulation'),'play'],['RES','results',__ST_TEXT__('shell.results'),'chart'],['OPT','whatif',__ST_TEXT__('shell.what_if'),'flask']];
-        if(STPreferences.caseOptions().showRealData)destinations.push(['DAT','realdata',lang('Datos reales','Real data'),'chart']);
-        for(const [alias,view,label,icon] of destinations)add(analysis,alias,'',label,icon,()=>actions.navigate(view));
+      function add(group,alias,names,keys,label,icon,run,tags='',available=true){
+        entries.push({group,alias,names,word:lang(...names),keys,label,icon,run,tags,available});
+      }
+      add(nav,'CMD',['COMANDOS','COMMANDS'],'Ctrl / ⌘ + K',lang('Paleta de comandos','Command palette'),'search',openCommands);
+      add(nav,'AT',['ATAJOS','SHORTCUTS'],'Ctrl / ⌘ + Shift + K',shortcutTitle(),'info',openShortcuts,'atajos comandos shortcuts commands');
+      add(nav,'CAS',['CASOS','CASES'],'',__ST_TEXT__('shell.cases'),'folder',actions.home);
+      add(nav,'CFG',['CONFIG','CONFIG'],'',__ST_TEXT__('shell.settings'),'settings',STSettings.open);
+      add(tools,'FOR',['FORMULAS','FORMULAS'],'Ctrl + Shift + F',lang('Formulario de fórmulas','Calculation formulas'),'calculator',()=>STCalculationReference.open(),'formulas oee',basic);
+      add(tools,'EV',['EVENTOS','EVENTS'],'Ctrl + Shift + E',lang('Catálogo de eventos comunes','Common event catalogue'),'info',()=>STMinimalMode.toggleEventCatalogue(),'eventos',basic);
+      add(analysis,'OBS',['OBSERVACIONES','OBSERVATIONS'],'Ctrl + Shift + O',lang('Alternar observaciones','Toggle observations'),'chart',()=>STMinimalMode.toggleBasicSection('o'),'',basic);
+      add(analysis,'IND',['INDEPENDIENTES','INDEPENDENT'],'Ctrl + Shift + I',lang('Alternar escenarios independientes','Toggle independent scenarios'),'flask',()=>STMinimalMode.toggleBasicSection('i'),'',basic);
+      add(analysis,'2D',['SIM2D','SIM2D'],basic?'Ctrl + Shift + 2 → D':'',lang('Simulación 2D','2D simulation'),'play',()=>basic?window.dispatchEvent(new Event('st-toggle-basic-2d')):actions.navigate('simulation2d'),'',!!state.activeCase);
+      add(analysis,'DET',['DETALLE','DETAIL'],'Ctrl + Shift + D',lang('Detalle de búsqueda combinada','Combined search details'),'chart',()=>STMinimalMode.showSearchTrace(),'',basic);
+      {
+        const destinations=[['LIN',['LINEA','LINE'],'editor',__ST_TEXT__('shell.line_setup'),'edit'],['SIM',['SIMULACION','SIMULATION'],'simulation',__ST_TEXT__('shell.simulation'),'play'],['RES',['RESULTADOS','RESULTS'],'results',__ST_TEXT__('shell.results'),'chart'],['OPT',['OPTIMIZACION','OPTIMIZATION'],'whatif',__ST_TEXT__('shell.what_if'),'flask']];
+        destinations.push(['DAT',['DATOS','DATA'],'realdata',lang('Datos reales','Real data'),'chart']);
+        for(const [alias,names,view,label,icon] of destinations)add(analysis,alias,names,'',label,icon,()=>actions.navigate(view),'',!!state.activeCase&&!basic&&(view!=='realdata'||STPreferences.caseOptions().showRealData));
       }
       return entries;
     }
@@ -194,11 +196,11 @@ window.STShell = function(state,actions) {
       let previous='';
       const rows=commandList().map(c=>{
         const heading=c.group===previous?'':c.group;previous=c.group;
-        return [heading,c.alias,c.keys||'—',c.label];
+        return [c.word+' / '+c.alias,c.keys||'—',c.label,heading];
       });
       const contextual=[["Ctrl / ⌘ + clic · Shift + clic","Tablas: alternar filas o seleccionar un rango","Tables: toggle rows or select a range"],["↑ / ↓ · Shift + ↑ / ↓ · Enter / Space","Acciones: mover foco, extender selección o seleccionar fila","Actions: move focus, extend selection or select row"],["↑ / ↓ · ← / → · Home","Equipos: reordenar desde el control. Columnas: ajustar o restablecer ancho.","Equipment: reorder from the handle. Columns: resize or reset width."],["Tab / Shift + Tab · Esc · Enter","Navegar, cerrar o confirmar","Navigate, close or confirm"],["↑ / ↓ · Enter","Paleta: recorrer y ejecutar","Palette: navigate and run"],["↑ / ↓ · Home / End · Enter / Space","Unidades: recorrer, saltar y seleccionar. Una letra busca por inicial.","Units: browse, jump and select. Type a letter to find a unit."],["← ↑ ↓ → · Shift + ← ↑ ↓ →","Selector de color: pasos finos o grandes","Colour picker: small or large steps"],["← / → · Home / End","Pestañas de apariencia: cambiar o saltar al extremo","Appearance tabs: switch or jump to either end"],["← ↑ ↓ → · Home","Divisores 2D: ajustar o centrar","2D dividers: move or centre"],["← / → · Esc","Asistente: ajustar ancho desde el separador o cerrar","Assistant: resize from divider or close"],["← / → · + / −","Conveyor de bienvenida: dirección y velocidad","Welcome conveyor: direction and speed"],["Space · Delete · R · D · Esc","Conveyor enfocado: sujetar/soltar, eliminar, recoger, dominó y reiniciar","Focused conveyor: hold/release, remove, collect, domino and reset"]];
-      contextual.forEach(([keys,es,en],i)=>rows.push([i?'':lang('Controles contextuales','Contextual controls'),'—',keys,lang(es,en)]));
-      STDialog.open({title:shortcutTitle(),table:{columns:[lang('Grupo','Group'),'Alias',lang('Teclas','Keys'),lang('Acción','Action')],rows}});
+      contextual.forEach(([keys,es,en],i)=>rows.push(['—',keys,lang(es,en),i?'':lang('Controles contextuales','Contextual controls')]));
+      STDialog.open({title:shortcutTitle(),table:{columns:[lang('Comando / alias','Command / alias'),lang('Teclas','Keys'),lang('Acción','Action'),lang('Grupo','Group')],rows}});
     }
     // Exact-only aliases: never include these in the catalogue or search suggestions.
     const directCommands=new Map([['mod',()=>STSettings.openModeDialog()],['mc',()=>STSimulation2D.transferPalletManually()],['dr',()=>STDesignReference.open()],['qr',()=>STCaseQr.open()]]);
@@ -206,17 +208,30 @@ window.STShell = function(state,actions) {
       list.replaceChildren();
       const query=normalizeCommand(input.value),words=query.split(/\s+/);
       let previous='';
-      const entries=commandList().filter(c=>c.available&&words.every(w=>normalizeCommand([c.alias,c.label,c.group,c.tags].join(' ')).includes(w)));
-      const exact=entries.find(c=>normalizeCommand(c.alias)===query);
+      const entries=commandList().filter(c=>c.available&&words.every(w=>normalizeCommand([c.alias,...c.names,c.label,c.group,c.tags].join(' ')).includes(w)));
+      const exact=entries.find(c=>[c.alias,...c.names].some(name=>normalizeCommand(name)===query));
       for(const c of exact?[exact]:entries){
         if(previous!==c.group){const heading=document.createElement('strong');heading.textContent=c.group;list.appendChild(heading);previous=c.group;}
         const b=document.createElement('button');b.type='button';b.className='ghost';b.innerHTML=STIcons.svg(c.icon);
-        b.append(document.createTextNode(c.alias+' · '+c.label));b.onclick=()=>{dialog.close();c.run();};list.appendChild(b);
+        b.append(document.createTextNode(c.word+' / '+c.alias+' · '+c.label));b.onclick=()=>{dialog.close();c.run();};list.appendChild(b);
       }
       if(!entries.length)list.textContent=__ST_TEXT__('shell.no_matching_commands');
     }
     function openCommands(){if(document.getElementById('application').classList.contains('hidden')||document.querySelector('dialog[open]'))return;input.value='';commands();dialog.showModal();input.focus();}
-    input.oninput=commands;
+    let resizeAnimation;
+    function stopResize(){resizeAnimation?.cancel();resizeAnimation=null;}
+    dialog.addEventListener('close',stopResize);
+    input.oninput=function(){
+      const from=parseFloat(getComputedStyle(dialog).height);
+      // During rapid typing, begin at the currently displayed height.
+      stopResize();
+      commands();
+      const to=parseFloat(getComputedStyle(dialog).height);
+      if(dialog.open&&from!==to&&dialog.animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+        resizeAnimation=dialog.animate([{height:from+'px'},{height:to+'px'}],
+          {duration:window.STMotion?.duration('dialog',180)??180,easing:'ease-out'});
+      }
+    };
     input.onkeydown=function(e){if(e.key==='ArrowDown'){e.preventDefault();list.querySelector('button')?.focus();}if(e.key==='Enter'){e.preventDefault();const direct=directCommands.get(normalizeCommand(input.value));if(direct){dialog.close();direct();}else list.querySelector('button')?.click();}};
     list.onkeydown=function(e){if(!['ArrowDown','ArrowUp'].includes(e.key))return;e.preventDefault();var buttons=Array.from(list.querySelectorAll('button')),index=buttons.indexOf(document.activeElement);buttons[(index+(e.key==='ArrowDown'?1:buttons.length-1))%buttons.length]?.focus();};
     document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='k'&&!document.getElementById('application').classList.contains('hidden')){e.preventDefault();if(!e.repeat){if(e.shiftKey)openShortcuts();else openCommands();}}});

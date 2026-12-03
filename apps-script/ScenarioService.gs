@@ -13,8 +13,9 @@ function requireCompletedScenarioSource_(source) {
   return readiness;
 }
 
-function createScenario_(request,user) {
+function createScenario_(request,user,token) {
   return withCaseWriteLock_(function() {
+    requireCaseEditor_(request.caseId,token);
     var owned=getOwnedCaseFile_(request.caseId,user),record=ensureCaseSimulations_(owned.caseData);
     var prepared=prepareScenarioFromRecord_(request,record,user);
     owned.file=persistCaseRecord_(record,owned);if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user);return prepared;

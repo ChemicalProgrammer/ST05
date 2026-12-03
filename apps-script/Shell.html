@@ -89,6 +89,11 @@ window.STShell = function(state,actions) {
     STIcons.decorate(document);
     window.STBasicMode?.sync(state);
     window.STMinimalMode?.sync(state);
+    if(window.STLinePerformance?.syncEquipmentSections){
+      const simulation=(state.activeCase?.simulations||[]).find(s=>s.id===state.activeSimulationId);
+      let preview;try{preview=active?actions.preview?.():[];}catch(_){preview=[];}
+      window.STLinePerformance.syncEquipmentSections(simulation,state.activeCase,preview);
+    }
     STSettings.syncMode();
     var motionView=view+':'+(document.documentElement.dataset.headerView||'');
     if(motionView!==lastMotionView){

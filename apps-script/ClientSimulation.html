@@ -18,6 +18,10 @@
       toggle('run-panel', canRender);
       if (!canRender) return;
       var ready = isRunReady();
+      if(window.STLinePerformance?.syncEquipmentSections){
+        let preview;try{preview=basicEquipmentPreview();}catch(_){preview=[];}
+        ready=window.STLinePerformance.syncEquipmentSections(activePersistentSimulation(),state.activeCase,preview);
+      }
       var previous=activePersistentSimulation();
       var policyNotice=previous?.results&&!maximumSpeedPolicyMatches(previous)?(document.documentElement.lang==='es'?' · Resultado anterior conservado; ejecuta de nuevo con la política de velocidad actual.':' · Previous result retained; run again with the current speed policy.'):'';
       document.getElementById('run-case-meta').textContent = state.activeCase.name + (state.isDirty ? __ST_TEXT__('client.scenario_edits_not_yet_saved_to_drive') : '')+policyNotice;

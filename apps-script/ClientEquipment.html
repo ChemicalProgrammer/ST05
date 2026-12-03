@@ -1150,7 +1150,7 @@ function numericInputValue(input) {
       }catch(error){/* Incomplete editor inputs must not block editing. */}
       window.STEquipmentTable?.refresh();
     }
-    function refreshDesignGraph(){if(state.activeCase){var preview=basicEquipmentPreview();STLinePerformance.render(null,preview);refreshEquipmentReliabilityBadges(preview);}}
+    function refreshDesignGraph(){if(state.activeCase){var preview=basicEquipmentPreview();window.STLinePerformance?.syncEquipmentSections?.(equipmentAnalysisEditorContext(preview),state.activeCase);STLinePerformance.render(null,preview);refreshEquipmentReliabilityBadges(preview);}}
     window.addEventListener('st-language-change',function(){refreshEquipmentReliabilityBadges();});
     function readEquipmentRate(card){
       var input=equipmentField(card,'.equipment-rate');

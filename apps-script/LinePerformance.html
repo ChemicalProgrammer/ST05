@@ -24,6 +24,28 @@ window.STLinePerformance = (function() {
     }
     if(active&&(moved||ownerChanged))render(null,simulation?.equipment||[]);
   }
+  function equipmentConfigurationReady(simulation,record,preview){
+    try{
+      const base=simulation?.equipment||record?.equipment||[];
+      const equipment=preview===undefined?base:preview.map(item=>({...base.find(e=>e.id===item.id),...item}));
+      if(equipment.length<3||equipment.some(e=>!e||typeof e.name!=='string'||!e.name.trim()))return false;
+      // Validate physical inputs with a neutral time horizon. Invalid duration,
+      // rounds, calendar or seed must leave their own editor accessible.
+      const source=simulation?.dynamicConfig||{},run={durationSeconds:1,tickSeconds:.25,sampleEverySeconds:1,seed:1,rounds:1,commands:[],eventsEnabled:false};
+      for(const key of ['engineId','machineDesignEnabled','machineMaximumSpeedEnabled','machineResidenceEnabled','discretePackages','dynamicLineBalancingEnabled','productCatalog','initialFormatId','initialProductId'])if(source[key]!==undefined)run[key]=source[key];
+      const format=window.STProducts?.currentFormat?.();
+      if(format){run.initialFormatId=run.initialProductId=format.id;run.productCatalog=window.STProducts?.formats?.()||run.productCatalog;}
+      if(document.documentElement.dataset.uiMode==='basic')run.machineMaximumSpeedEnabled=false;
+      return window.SimulatorEngine?.validateSimulationInput({case:{...record,equipment},run})?.ok===true;
+    }catch(_){return false;}
+  }
+  function syncEquipmentSections(simulation,record,preview){
+    const ready=equipmentConfigurationReady(simulation,record,preview);
+    for(const id of ['vgraph-profile','minimal-simulation','simulation-duration-controls','simulation-event-section','simulation-playback']){
+      document.getElementById(id)?.classList.toggle('equipment-configuration-missing',!ready);
+    }
+    return ready;
+  }
   function plotHeight(target){
     var viewport=window.innerHeight||document.documentElement.clientHeight||700;
     return basicSectionMounted?Math.max(360,Math.min(520,Math.round(viewport*.55))):Math.max(360,Math.floor(viewport-target.getBoundingClientRect().top-32));
@@ -205,6 +227,6 @@ window.STLinePerformance = (function() {
       tr(__ST_TEXT__('performance.equipment_note'));
     document.getElementById('throughput-method').classList.toggle('hidden',!result||Boolean(result.provisional));
   }
-  return {designProfile,simulationProfile,bottleProfile,render:render,syncBasicSection:syncBasicSection};
+  return {equipmentConfigurationReady,syncEquipmentSections,designProfile,simulationProfile,bottleProfile,render:render,syncBasicSection:syncBasicSection};
 })();
 </script>

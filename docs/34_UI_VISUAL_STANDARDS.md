@@ -33,6 +33,12 @@ Usa `--font-ui` en la interfaz y `--font-mono` para código o JSON. Distingue je
 
 Prefiere `gap` en grillas y contenedores flexibles. Usa márgenes lógicos para bloques independientes y padding para interiores. Quita márgenes duplicados del primer y último hijo cuando el contenedor ya aporta espacio. Un bloque oculto o vacío debe ceder su espacio. Reutiliza la altura de controles, los radios y los bordes del sistema.
 
+## Visibilidad según la configuración física
+
+V-Graph y las Subsecciones de simulación permanecen ocultos mientras no exista una línea física válida. Se comprueban la secuencia máquina–conveyor–máquina, velocidades, geometría y sensores con el validador del motor y los valores actuales del editor. La regla se aplica en Basic y Advance, al crear, abrir o cambiar de caso/simulación y al editar, agregar, borrar o reordenar equipos.
+
+La comprobación usa un horizonte temporal neutro: duración, rondas, semilla o calendario inválidos no deben ocultar los controles donde se corrigen. La clase `equipment-configuration-missing` sólo controla visibilidad; no elimina resultados ni cambia el estado plegado de la Subsección. El HTML inicial incluye esta clase para evitar mostrar secciones vacías antes de cargar la configuración.
+
 ## Componente reutilizable: Subsección (Subsection)
 
 Los indicadores «Step complete» y «Step pending» comparten un lienzo SVG de 24 unidades, tamaño de 1.6em y grosor de 1.8 para contorno y símbolo. El completado usa círculo con check verde y relleno verde claro; el pendiente conserva su triángulo amarillo. El contorno se dibuja en el SVG para escalar junto con el símbolo, sin un borde CSS adicional.

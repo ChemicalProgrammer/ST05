@@ -12,10 +12,11 @@ test('navigation reveals the actual visible workspace panel, including Simulatio
   }
   return nodes.get(id);
  }
- const document={getElementById:get,querySelectorAll:()=>[],documentElement:{lang:'en',dataset:{}}};
+ const document={getElementById:get,querySelectorAll:()=>[],querySelector:()=>get('cases-toolbar'),documentElement:{lang:'en',dataset:{}}};
  const state={activeCase:{id:'c',name:'Test',simulations:[]},bootstrap:{uiMode:'ADVANCE'},run:{},uiView:'simulation'};
  const actions={assistant(){},syncSaveButton(){},syncSimulation2D(visible){calls.push(['2d',visible]);}};
- const window={STBasicMode:{sync(s){document.documentElement.dataset.headerView=s.basicView||s.uiView;}}};
+ const visibility=[];
+ const window={addEventListener(){},STLanguage:{translate:t=>t},STLinePerformance:{syncEquipmentSections(sim,record,preview){visibility.push({sim,record,preview});}},STBasicMode:{sync(s){document.documentElement.dataset.headerView=s.basicView||s.uiView;}}};
  const api=new Function('window','document','STPreferences','STSettings','STIcons','STMotion','STProducts','STRealData','STResults','__ST_TEXT__',source+';return window.STShell;')(
   window,document,{read:()=>null,caseOptions:()=>({showRealData:true})},{applyCaseCharts(){},syncMode(){}},{decorate(){}},{reveal(panel){assert(!panel.classList.contains('hidden'));calls.push(['reveal',panel.id]);}},{render(){}},{render(){}},{render(){}},key=>key)(state,actions);
  const panels={simulation:'run',simulation2d:'simulation2d',results:'results',editor:'editor',products:'products',realdata:'realdata',whatif:'whatif',comparison:'comparison'};
@@ -28,5 +29,5 @@ test('navigation reveals the actual visible workspace panel, including Simulatio
   api.sync();assert.equal(calls.filter(c=>c[0]==='reveal').length,count,'no repeated animation during refresh');
  }
  state.uiView='simulation2d';api.sync();assert.deepEqual(calls.at(-1),['reveal','simulation2d-panel']);
- state.activeCase=null;api.sync();assert.deepEqual(calls.at(-1),['reveal','cases-panel']);
+ state.activeCase=null;api.sync();assert.deepEqual(calls.at(-1),['reveal','cases-panel']);assert.equal(visibility.at(-1).record,null);assert.deepEqual(visibility.at(-1).preview,[]);assert(visibility.some(v=>v.record?.id==='c'));
 });

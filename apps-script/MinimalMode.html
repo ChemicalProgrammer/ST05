@@ -1282,10 +1282,13 @@ window.STMinimalMode=(function(){
       }catch(error){actions.error(error);}
       finally{cloningPortfolio=false;updateClone();}
     };
-    const foot=table.createTFoot().insertRow(),cell=foot.insertCell();
-    cell.colSpan=labels.length;
-    const card=node('div',null,'metric-card metric-card--result portfolio-total-kpi');
-    const totalLabel=node('span'),totalValue=node('strong',null,'metric-value');
+    const foot=table.createTFoot().insertRow(),spacer=foot.insertCell();
+    spacer.colSpan=labels.length-1;
+    const cell=foot.insertCell();
+    const card=node('article',null,'metric-card metric-card--featured portfolio-total-kpi');
+    const totalLabel=node('span',local('Projected efficiency','Eficiencia proyectada')),totalValue=node('strong',null,'metric-value');
+    const digits=document.createTextNode(''),unit=node('span',' %','metric-unit');
+    totalValue.append(digits,unit);
     card.setAttribute('aria-live','polite');card.setAttribute('aria-atomic','true');
     card.append(totalLabel,totalValue);cell.append(card);
     let shown=null,animation=0;
@@ -1303,10 +1306,10 @@ window.STMinimalMode=(function(){
         total=!edited&&changed.every(g=>Number.isFinite(g.gain))?changed.reduce((sum,g)=>sum+(g.enabled?g.gain:-g.gain),measured):null;
         label=Number.isFinite(total)?local('Estimated OEE','OEE estimado'):local('OEE · recalculate','OEE · recalcular');
       }
-      totalLabel.textContent=label;
+      card.title=label;card.setAttribute('aria-description',label);
       cancelAnimationFrame(animation);
       const start=shown;
-      const paint=value=>{shown=value;totalValue.textContent=Number.isFinite(value)?number(value,2)+'%':'—';};
+      const paint=value=>{shown=value;digits.nodeValue=Number.isFinite(value)?number(value,2):'—';unit.hidden=!Number.isFinite(value);};
       if(Number.isFinite(total)&&Number.isFinite(start)&&total!==start&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
         const begin=performance.now();
         function tick(now){
@@ -1340,7 +1343,8 @@ window.STMinimalMode=(function(){
         for(const k of ['min','max']){
           const input=node('input');input.type='number';input.step='any';input.disabled=locked;input.style.width='100%';
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
-          input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};row.insertCell().append(input);
+          input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};
+          const limitCell=row.insertCell();if(k==='max')limitCell.className='portfolio-max-limit';limitCell.append(input);
         }
         if(!index){const cell=grouped();cell.style.textAlign='right';gainCells.push([group,cell]);if(group.attribution?.status==='ESTIMATED')cell.title=local('Estimated OEE difference with this complete action removed. Contributions are not additive.','Diferencia estimada de OEE al retirar esta acción completa. Los aportes no son aditivos.')+' · '+group.attribution.durationSeconds/60+' min × '+group.attribution.rounds;else if(group.attribution?.reason)cell.title=local('Contribution unavailable','Aporte no disponible')+': '+group.attribution.reason;else if(!Number.isFinite(group.gain))cell.title=local('Only the complete package OEE was measured; individual effects are not additive.','Se midió el OEE del paquete completo; los efectos individuales no son aditivos.');}
       });

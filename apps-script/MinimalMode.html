@@ -1236,16 +1236,24 @@ window.STMinimalMode=(function(){
     const p=record&&portfolio(sim);if(!p)return;
     if(p.overflowIncreased)host.append(node('p',local('Product overflow increased in this selection.','El desbordamiento de producto aumentó con esta selección.')));
     const historicalTest=(p.methodology?.confirmation||[]).slice().sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
-    const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
+    const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.rejectionReason||historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
     const hasConfirmed=p.groups.some(g=>g.enabled)&&(!p.status||p.status==='CONFIRMED_IMPROVEMENT');
     const reviewOnly=!hasConfirmed&&!!bestTested?.groups?.length;
     const tableGroups=hasConfirmed?p.groups:bestTested?.groups||p.groups;
     if(!hasConfirmed){
-      host.append(node('p',reviewOnly?local('No confirmed improvement. Showing the best tested candidate for review.','Sin mejora confirmada. Se muestra el mejor candidato evaluado para revisión.'):local('No feasible candidates were evaluated. See Ctrl+Shift+D for the reasons.','No se evaluaron candidatos viables. Consulta los motivos en Ctrl+Shift+D.')));
+      host.append(node('p',reviewOnly?(bestTested.check?.passed&&bestTested.rejectionReason==='OVERFLOW_REGRESSION'
+        ?local('Production gain passed in the evaluated window. Candidate held for simulated product loss.','La mejora de producción pasó la prueba en la ventana evaluada. Candidato retenido por aumento de la pérdida simulada.')
+        :local('Candidate under review.','Candidato en revisión.')):local('No feasible candidates were evaluated. See Ctrl+Shift+D for the reasons.','No se evaluaron candidatos viables. Consulta los motivos en Ctrl+Shift+D.')));
       if(bestTested){host.append(node('p',bestTested.stage+' · '+rejectionReason(bestTested.rejectionReason||'NOT_CONFIRMED')+' · '+bestTested.candidate.durationSeconds/60+' min · OEE '+number(bestTested.baseline.oee,3)+'% → '+number(bestTested.candidate.oee,3)+'%'+(Number.isFinite(bestTested.baseline.overflowUnits)&&Number.isFinite(bestTested.candidate.overflowUnits)?' · '+local('Overflow','Desbordamiento')+' '+number(bestTested.baseline.overflowUnits,3)+' → '+number(bestTested.candidate.overflowUnits,3):''),'minimal-message'));}
     }
+    if(reviewOnly&&bestTested.check?.passed&&Number.isFinite(bestTested.baseline?.throughput)&&Number.isFinite(bestTested.candidate?.throughput)){
+      host.append(node('p',local('Production rate','Tasa de producción')+' '+number(bestTested.baseline.throughput,2)+' → '+number(bestTested.candidate.throughput,2)+' '+(bestTested.candidate.unitOfFlow||'')+'/min','minimal-message'));
+    }
+    if(reviewOnly&&p.methodology?.fullHorizonConfirmation===null&&!p.methodology.originalVerification?.length){
+      host.append(node('p',local('Original-duration verification was not run.','No se ejecutó la verificación a la duración original.'),'minimal-message'));
+    }
     const contribution=p.methodology?.attribution;
-    if(contribution?.basis==='MARGINAL_REMOVAL'&&['COMPLETE','PARTIAL'].includes(contribution.status)&&contribution.observations?.length){host.append(node('p',local('Approximate marginal contributions','Aportes marginales aproximados')+' · '+contribution.run.durationSeconds/60+' min × '+contribution.run.rounds+' · '+(hasConfirmed?local('Effects can overlap; the total is the measured original-run OEE.','Los efectos pueden solaparse; el total es el OEE medido de la corrida original.'):local('Contributions describe the review candidate; its improvement remains unconfirmed.','Los aportes describen el candidato en revisión; su mejora sigue sin confirmar.')),'minimal-message'));}
+    if(contribution?.basis==='MARGINAL_REMOVAL'&&['COMPLETE','PARTIAL'].includes(contribution.status)&&contribution.observations?.length){host.append(node('p',local('Approximate marginal contributions','Aportes marginales aproximados')+' · '+contribution.run.durationSeconds/60+' min × '+contribution.run.rounds+' · '+(hasConfirmed?local('Effects can overlap; the total is the measured original-run OEE.','Los efectos pueden solaparse; el total es el OEE medido de la corrida original.'):local('Effects estimated by removing one action at a time from the review candidate.','Efectos estimados al retirar una acción a la vez del candidato en revisión.')),'minimal-message'));}
     else if(reviewOnly){host.append(node('p',local('Contributions were not calculated for this saved candidate. Recalculate to evaluate them.','Los aportes no se calcularon para este candidato guardado. Recalcula para evaluarlos.'),'minimal-message'));}
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('Marginal OEE gain (pp)','Aporte marginal al OEE (pp)')];
@@ -1412,7 +1420,10 @@ window.STMinimalMode=(function(){
         }
         onProgress(0,0,run.rounds);
         let value=measurementCache.get(cacheKey);
-        if(!value){value=await STScenarioExplorer.evaluate({...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,run,onProgress,true,plan.inputUnit,'HIGH');measurementCache.set(cacheKey,value);}
+        if(!value){try{value=await STScenarioExplorer.evaluate({...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,run,onProgress,true,plan.inputUnit,'HIGH');}catch(error){
+          if(error.message!=='SCENARIO_FIDELITY_RESULT_REQUIRED')throw error;
+          throw Error(phase.name+' · '+local('Batch','Lote')+' '+(phase.completed+1)+' · '+local('The engine did not return the requested simulation fidelity','El motor no devolvió la fidelidad solicitada')+' ('+run.scenarioFidelity+').');
+        }measurementCache.set(cacheKey,value);}
         if(cancelled())throw Error('BATCH_CANCELLED');
         onProgress(1,run.rounds,run.rounds);phase.completed++;
         return value;
@@ -1596,18 +1607,75 @@ window.STMinimalMode=(function(){
       methodology.finalistSelection={pilotCount:pilotCandidates.length,protectedIndependentReferences:required.size,maximum:searchPlan.maxFinalists};
       if(workflow.steps.find(s=>s.id==='RSM').state==='PENDING')workflowStep('RSM',local('No complete continuous region was available.','No hubo una región continua completa disponible.'),'SKIPPED');
       workflowStep('ROBUSTNESS',pilotCandidates.length?local('Comparing diverse candidates in a longer common window.','Comparando candidatos distintos en una ventana común más larga.'):local('No candidates to compare.','No hay candidatos que comparar.'),pilotCandidates.length?'RUNNING':'SKIPPED');
-      setPhase(local('Finalist pilots','Pilotos de finalistas'),55,65,pilotCandidates.length+1);
+      setPhase(local('Finalist pilots','Pilotos de finalistas'),55,64,pilotCandidates.length+1);
       const pilotRun=searchPlan.pilotRun;
       const pilotBase=pilotCandidates.length?await metric(sim,pilotRun,progressTrial):null,confirmationPlans=new Map(),pilotObservations=[];
       for(const option of pilotCandidates){const measured=await metric(jointModel(sim,option.groups),pilotRun,progressTrial);pilotObservations.push({option,result:measured});}
-      pilotObservations.sort((a,b)=>Number(STScenarioSearch.candidateRejection(pilotBase,a.result)!==null)-Number(STScenarioSearch.candidateRejection(pilotBase,b.result)!==null)||b.result.oee-a.result.oee);
+      const overflowFailure=row=>STScenarioSearch.candidateRejection(pilotBase,row.result)==='OVERFLOW_REGRESSION';
+      const productive=row=>row.result.throughput>pilotBase.throughput&&row.result.oee>=pilotBase.oee;
+      if(!draft&&pilotObservations.length&&pilotObservations.every(row=>productive(row)&&overflowFailure(row))){
+        const lead=pilotObservations.slice().sort((a,b)=>a.result.overflowUnits-b.result.overflowUnits||b.result.oee-a.result.oee)[0];
+        const baseZones=new Map((pilotBase.controlDiagnostics?.zones||[]).map(z=>[z.equipmentId,z]));
+        const zones=(lead.result.controlDiagnostics?.zones||[]).map(z=>({
+          id:z.equipmentId,excess:z.overflowUnits-baseZones.get(z.equipmentId)?.overflowUnits
+        })).filter(z=>z.excess>0).sort((a,b)=>b.excess-a.excess);
+        const audit=methodology.correctivePilots={limit:4,baselineOverflow:pilotBase.overflowUnits,sourceOverflow:lead.result.overflowUnits,zones,attempts:[]};
+        const visited=new Set(pilotObservations.map(r=>configurationKey(r.option.groups)));
+        setPhase(local('Corrective pilots','Pilotos correctivos'),64,65,audit.limit);
+        for(const zone of zones){
+          const onTarget=c=>c.equipmentId===zone.id&&/backupSensorPositionMm|blockedTimeDelaySeconds/i.test(c.path);
+          const templates=[...lead.option.groups,...active].filter(g=>g.changes.some(onTarget));
+          for(const template of templates){
+            for(const control of template.changes.filter(onTarget)){
+              const present=lead.option.groups.find(g=>g.changes.some(c=>c.path===control.path&&c.equipmentId===zone.id));
+              if(!present&&template.changes.length!==1)continue;
+              const group=present||template;
+              const change=group.changes.find(on=>on.path===control.path&&on.equipmentId===zone.id);
+              const previous=change.before??change.effective;
+              const range=STScenarios.fields[change.path];
+              if(!range||!Number.isFinite(change.after))continue;
+              const plant=sim.equipment.find(e=>e.id===zone.id)?.characteristics?.plantLimits?.[change.path]||{};
+              const low=Math.max(range[0],plant.min??-Infinity,change.min??-Infinity);
+              const high=Math.min(range[1],plant.max??Infinity,change.max??Infinity);
+              const step=Math.max(Math.abs(change.after-(previous??change.after))/2,Math.abs(change.after)*0.15,/Position/.test(change.path)?1:0.05);
+              for(const target of [change.after-step,change.after+step,previous]){
+                if(audit.attempts.length>=audit.limit||!Number.isFinite(target)||low>high)continue;
+                const after=Math.min(high,Math.max(low,target));
+                const revised={...group,changes:group.changes.map(c=>c===change?{...c,after}:c)};
+                const groups=present?lead.option.groups.map(g=>g===present?revised:g):[...lead.option.groups,revised];
+                const key=configurationKey(groups);
+                if(visited.has(key))continue;
+                visited.add(key);
+                let model;
+                try{model=jointModel(sim,groups);}catch(error){if(!String(error.message).startsWith('SCENARIO_'))throw error;continue;}
+                const result=await metric(model,pilotRun);
+                pilotObservations.push({option:{groups},result});
+                audit.attempts.push({equipmentId:zone.id,path:change.path,after,oee:result.oee,throughput:result.throughput,overflowUnits:result.overflowUnits});
+                traceStep(phase.name,describe([revised]),'OEE '+number(result.oee,3)+'%',local('Simulated overflow','Desbordamiento simulado')+' '+number(result.overflowUnits,3));
+              }
+            }
+          }
+        }
+      }
+      pilotObservations.sort((a,b)=>{
+        const rejected=row=>STScenarioSearch.candidateRejection(pilotBase,row.result)!==null;
+        const eligibility=Number(rejected(a))-Number(rejected(b));
+        if(eligibility)return eligibility;
+        if(methodology.correctivePilots&&rejected(a)&&rejected(b)){
+          const production=Number(productive(b))-Number(productive(a));
+          if(production)return production;
+          if(overflowFailure(a)&&overflowFailure(b))return a.result.overflowUnits-b.result.overflowUnits||b.result.oee-a.result.oee;
+        }
+        return b.result.oee-a.result.oee;
+      });
+      methodology.finalistSelection.pilotCount=pilotObservations.length;
       const finalists=[...required];
       const finalistLimit=Math.min(searchPlan.maxFinalists,Math.max(2,searchPlan.optionalFinalists,required.size+1));
       for(const row of pilotObservations){if(finalists.length>=finalistLimit)break;if(!finalists.includes(row.option))finalists.push(row.option);}
       methodology.finalistSelection.count=finalists.length;
-      workflowStep('ROBUSTNESS',pilotCandidates.length+' '+local('pilot candidates','candidatos piloto')+' → '+finalists.length+' '+local('finalists','finalistas'),pilotCandidates.length?'RUNNING':'SKIPPED');
+      workflowStep('ROBUSTNESS',pilotObservations.length+' '+local('pilot candidates','candidatos piloto')+' → '+finalists.length+' '+local('finalists','finalistas'),pilotCandidates.length?'RUNNING':'SKIPPED');
       methodology.pilotRanking=pilotObservations.map(row=>({groups:row.option.groups,baseline:pilotBase,candidate:row.result,selected:finalists.includes(row.option)}));
-      traceStep(local('Finalist selection','Selección de finalistas'),finalists.length+' / '+pilotCandidates.length,local('Independent references retained; other candidates ranked by the longer common pilot.','Se conservan las referencias independientes; los demás se ordenan por el piloto común más largo.'));
+      traceStep(local('Finalist selection','Selección de finalistas'),finalists.length+' / '+pilotObservations.length,local('Independent references retained; other candidates ranked by the longer common pilot.','Se conservan las referencias independientes; los demás se ordenan por el piloto común más largo.'));
       const familyMethodology={...(sim.whatIf?.methodology||{}),replications:{...(sim.whatIf?.methodology?.replications||{}),confidenceLevel:1-(1-(sim.whatIf?.methodology?.replications?.confidenceLevel??.95))/Math.max(1,finalists.length)}};
       for(const option of finalists){const measured=pilotObservations.find(row=>row.option===option).result;confirmationPlans.set(option,STScenarioSearch.planConfirmation(pilotBase,measured,familyMethodology,{automaticBasic:true,numericalResolution:el('minimal-scenario-resolution').value}));}
       const confirmationRounds=Math.max(3,...[...confirmationPlans.values()].map(p=>p.rounds||3));

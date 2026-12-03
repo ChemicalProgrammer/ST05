@@ -18,7 +18,7 @@ window.STMinimalMode=(function(){
   function busy(){return isMinimal()&&(importing||starting||searching||searchSaving||!!actions?.locked?.());}
   function isSearching(){return isMinimal()&&searching;}
   function number(value,digits){return Number.isFinite(value)?value.toLocaleString(document.documentElement.lang==='es'?'es-MX':'en-US',{maximumFractionDigits:digits??2}):'—';}
-  function show(id,visible){var element=el(id);if(['minimal-run-progress','minimal-search-progress','minimal-tier-progress','minimal-result-cards','minimal-optimization','minimal-scenario-cards'].includes(id)&&window.STMotion?.visibility)STMotion.visibility(element,visible);else element.hidden=!visible;}
+  function show(id,visible){var element=el(id);if(['minimal-run-progress','minimal-search-progress','minimal-tier-progress','minimal-result-cards','minimal-optimization','minimal-scenario-cards','minimal-diagnosis','minimal-tier-optimization'].includes(id)&&window.STMotion?.visibility)STMotion.visibility(element,visible);else element.hidden=!visible;}
   function actionLabel(button,label,icon){
     if(button.dataset.actionIcon===icon&&button.textContent===label)return;
     button.textContent=label;window.STIcons?.button(button,icon);button.dataset.actionIcon=icon;
@@ -689,7 +689,8 @@ window.STMinimalMode=(function(){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;
     el('minimal-diagnosis-title').querySelector('[data-subsection-toggle]').textContent=document.documentElement.lang==='es'?'Observaciones':'Observations';
     const result=available&&settings?.observationResultReady(sim)?sim.results:null;
-    show('minimal-diagnosis',!!result);
+    show('minimal-diagnosis',showBasicDiagnosis&&!!result);
+    if(!showBasicDiagnosis&&result)return;
     const language=document.documentElement.lang;
     if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
     if(result){const exported=settings.conveyorObservationExport(sim,state.activeCase);renderLineDiagnosis(host,exported.diagnosisTable||diagnosisTable(sim,null),exported.rounds,sim);}
@@ -775,7 +776,7 @@ window.STMinimalMode=(function(){
     var benchmark=el('minimal-ideal-benchmark');if(benchmark){benchmark.hidden=true;benchmark.disabled=true;}
     show('minimal-optimization',!!r&&!running);
     var readiness=sourceReadiness(sim,r);
-    syncDiagnosis(sim,showBasicDiagnosis&&!!r&&!running&&!review&&readiness?.ready===true);
+    syncDiagnosis(sim,!!r&&!running&&!review&&readiness?.ready===true);
     var canSearch=!!r&&!review&&readiness?.ready===true&&sim.dynamicConfig?.engineId!=='DES_SIMPY_EXPERIMENTAL';
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
     if(traceDialog?.open&&(traceDialog.dataset.owner!==ownerKey()||!r||!isMinimal()))traceDialog.close();
@@ -1945,7 +1946,7 @@ window.STMinimalMode=(function(){
           else showIndependentScenarios=!showIndependentScenarios;
           sync(state);
           const id=observations?'minimal-diagnosis':'minimal-tier-optimization';
-          if(!el(id).hidden)expandForAction(id);
+          if((observations?showBasicDiagnosis:showIndependentScenarios)&&!el(id).hidden)expandForAction(id);
           return;
         }
       }

@@ -91,14 +91,17 @@ window.STShell = function(state,actions) {
     const basic2D=active&&window.STMinimalMode?.isMinimal()&&basic2DRequested;
     const holder=document.getElementById('minimal-simulation2d');
     const panel2D=document.getElementById('simulation2d-panel');
-    holder.hidden=!basic2D;
-    if(basic2D){
+    if(window.STMotion?.visibility)STMotion.visibility(holder,!!basic2D);
+    else holder.hidden=!basic2D;
+    if(basic2D||(original2DPosition&&active&&window.STMinimalMode?.isMinimal())){
       if(!original2DPosition){
         original2DPosition=document.createComment('simulation2d');
         panel2D.before(original2DPosition);
         document.getElementById('minimal-simulation2d-content').append(panel2D);
       }
-      document.getElementById('minimal-simulation2d-title').textContent=document.documentElement.lang==='es'?'Simulación 2D':'Simulation 2D';
+      const es=document.documentElement.lang==='es';
+      document.getElementById('basic-2d-settings-label').textContent=es?'Configuración de simulación 2D':'2D Simulation Settings';
+      document.getElementById('basic-2d-layout-label').textContent=es?'Simulación 2D':'2D Simulation';
       panel2D.classList.remove('hidden');
     }else if(original2DPosition){
       original2DPosition.replaceWith(panel2D);original2DPosition=null;

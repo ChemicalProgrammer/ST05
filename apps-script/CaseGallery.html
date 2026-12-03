@@ -114,21 +114,31 @@ window.STCaseGallery = (function() {
       // Native stretched button covers the surface. The row handler also handles
       // direct/assistive activation without intercepting independent tools.
       row.onclick=function(event){if(event.defaultPrevented||event.target.closest('button,a,input,select,textarea,.case-tools'))return;open.click();};
+      const menu=document.createElement('details'),trigger=document.createElement('summary'),itemsPanel=document.createElement('div');
+      menu.className='export-menu case-action-menu';trigger.className='ghost icon-button';trigger.textContent='⋯';
+      trigger.title=(document.documentElement.lang==='es'?'Acciones del caso':'Case actions')+' · '+item.name;
+      trigger.setAttribute('aria-label',trigger.title);
+      menu.append(trigger,itemsPanel);row.querySelector('.case-tools').append(menu);
+      function addAction(button,first=false){
+        button.classList.remove('icon-button');button.append(document.createTextNode(button.title));
+        if(first)itemsPanel.prepend(button);else itemsPanel.append(button);
+      }
+      itemsPanel.addEventListener('click',event=>{if(event.target.closest('button')){menu.open=false;if(!document.querySelector('dialog[open]'))trigger.focus();}});
       var clone=document.createElement('button');clone.type='button';clone.className='clone-case ghost icon-button';clone.innerHTML=STIcons.svg('copy');clone.title=tr(__ST_TEXT__('casegallery.clone'));clone.setAttribute('aria-label',clone.title+' '+item.name);
-      clone.onclick=function(){requestCaseClone(item.id,clone);};row.querySelector('.case-tools').appendChild(clone);
+      clone.onclick=function(){requestCaseClone(item.id,clone);};addAction(clone);
       if(options?.exportCase){
         var download=document.createElement('button');download.type='button';download.className='export-gallery-case ghost icon-button';download.dataset.caseId=item.id;download.innerHTML=STIcons.svg('upload');download.title=tr('Export complete case (JSON)');download.setAttribute('aria-label',download.title+' · '+item.name);download.disabled=!!options.exportCasePending?.(item.id);
-        download.onclick=function(){options.exportCase(item.id,download);};row.querySelector('.case-tools').appendChild(download);
+        download.onclick=function(){options.exportCase(item.id,download);};addAction(download);
       }
       if(options?.archiveCase){
         var archived=item.archived===true,archive=document.createElement('button');archive.type='button';archive.className='archive-gallery-case ghost icon-button';archive.dataset.caseId=item.id;archive.dataset.icon=archived?'unarchive':'archive';archive.innerHTML=STIcons.svg(archive.dataset.icon);
         var action=archived?__ST_TEXT__('casegallery.unarchive'):__ST_TEXT__('casegallery.archive');
         action=window.STLanguage?.translate(action)||action;archive.title=action;archive.setAttribute('aria-label',action+' · '+item.name);archive.disabled=!!options.archiveCasePending?.(item.id);
-        archive.onclick=function(){options.archiveCase(item.id,!archived,archive);};row.querySelector('.case-tools').appendChild(archive);
+        archive.onclick=function(){options.archiveCase(item.id,!archived,archive);};addAction(archive,true);
       }
       if(options?.deleteCase&&!item.archived){
         var remove=document.createElement('button');remove.type='button';remove.className='delete-gallery-case ghost icon-button';remove.innerHTML=STIcons.svg('trash');remove.title=tr(__ST_TEXT__('dialog.delete_case'));remove.setAttribute('aria-label',remove.title+' '+item.name);
-        remove.onclick=function(){options.deleteCase(item.id,item.name,remove);};row.querySelector('.case-tools').appendChild(remove);
+        remove.onclick=function(){options.deleteCase(item.id,item.name,remove);};addAction(remove);
       }
       target.appendChild(row);
     });

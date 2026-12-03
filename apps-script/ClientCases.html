@@ -7,12 +7,47 @@
     }
     function packCasePayload(payload){return window.STCaseTransport.pack(payload,caseTransferRequest);}
     var editorLease=null,leaseTimer=null;
+    // Only the document holding this browser lock may use a saved recovery token.
+    // Reloads and closed tabs release the lock, even if the final RPC never arrives.
+    function claimBrowserEditor(key){
+      return new Promise(resolve=>{
+        if(!navigator.locks){resolve(null);return;}
+        navigator.locks.request(key,{ifAvailable:true},lock=>{
+          if(!lock){resolve({busy:true});return;}
+          return new Promise(release=>resolve({key,release}));
+        }).catch(()=>resolve(null));
+      }).catch(()=>null);
+    }
+    async function requestCaseEditor(id,mode,sequence){
+      const current=editorLease?.id===id?editorLease:null;
+      const guard=current?.guard||await claimBrowserEditor('LineLab.editor.v1.'+id);
+      const acquired=guard?.release&&guard!==current?.guard;
+      let transferred=false;
+      try{
+        if(sequence!==state.openSequence)return null;
+        if(guard?.busy){
+          const record=await caseTransferRequest('getCase',[id]);
+          return {record,access:record.archived?'ARCHIVED':'READ_ONLY'};
+        }
+        let previous=current?.token||null;
+        if(!previous&&guard){try{previous=localStorage.getItem(guard.key);}catch(ignore){}}
+        const opened=await caseTransferRequest('openCaseEditor',[id,mode,previous]);
+        if(opened.access==='EDIT'){
+          if(sequence!==state.openSequence){releaseEditor({id,token:opened.token});return null;}
+          if(guard){try{localStorage.setItem(guard.key,opened.token);}catch(ignore){}}
+          opened.guard=guard;transferred=true;
+        }
+        return opened;
+      }finally{if(acquired&&!transferred)guard.release();}
+    }
     function releaseEditor(lease){
       if(lease)google.script.run.withFailureHandler(function(){}).releaseCaseEditor(lease.id,lease.token);
     }
-    function detachEditor(){
+    function detachEditor(retainGuard){
       clearInterval(leaseTimer);leaseTimer=null;
-      var previous=editorLease;editorLease=null;releaseEditor(previous);
+      var previous=editorLease;editorLease=null;
+      if(previous?.guard&&previous.guard!==retainGuard)previous.guard.release();
+      releaseEditor(previous);
     }
     function renewEditor(){
       var lease=editorLease;
@@ -21,9 +56,28 @@
       google.script.run.withFailureHandler(function(){lease.pending=false;}).withSuccessHandler(function(response){
         lease.pending=false;
         if(editorLease!==lease||response?.error?.code!=='CASE_CONFLICT')return;
-        lease.lost=true;showError(response.error);
+        lease.lost=true;lease.guard?.release();lease.guard=null;showError(response.error);
       }).renewCaseEditor(lease.id,lease.token);
     }
+    window.addEventListener('pagehide',function(event){
+      state.openSequence++;
+      if(!event.persisted){detachEditor();return;}
+      // A page in the back/forward cache may retain a draft. Relinquish its
+      // browser lock so another tab can recover the server lease while it sleeps.
+      clearInterval(leaseTimer);leaseTimer=null;
+      if(editorLease){editorLease.guard?.release();editorLease.guard=null;}
+    });
+    window.addEventListener('pageshow',async function(event){
+      const lease=editorLease;
+      if(!event.persisted||!lease||lease.lost)return;
+      const guard=await claimBrowserEditor('LineLab.editor.v1.'+lease.id);
+      if(editorLease!==lease){guard?.release?.();return;}
+      if(guard?.busy){
+        lease.lost=true;showError({code:'CASE_CONFLICT',message:'Otra ventana tiene el permiso de edición. Conserva tu borrador antes de recargar.'});return;
+      }
+      lease.guard=guard;
+      clearInterval(leaseTimer);leaseTimer=setInterval(renewEditor,30000);renewEditor();
+    });
     document.addEventListener('visibilitychange',function(){if(!document.hidden)renewEditor();});
     function sendCaseSave(payload,done){
       var epoch=state.requestEpoch;
@@ -367,57 +421,59 @@ function showArchivedCase(record,occupied=false){
     async function openCase(caseId, initialView) {
       try{if(!await leaveCase())return;}catch(error){showError(error);return;}
       var sequence = ++state.openSequence;
-      callServer('openCaseEditor',[caseId,state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL',editorLease?.id===caseId?editorLease.token:null],function(response){
-        const opened=response.data;
-        if(sequence!==state.openSequence){if(opened?.token)releaseEditor({id:caseId,token:opened.token});return;}
-        if(!response.ok)return showError(response.error);
-        if(opened.access==='READ_ONLY'){
-          const es=document.documentElement.lang==='es';
-          STDialog.open({title:opened.record.name,
-            message:es?'Este caso ya está abierto. ¿Quieres abrirlo en modo de solo lectura?':'This case is already open. Open it in read-only mode?',
-            buttons:[{id:'cancel',label:es?'Cancelar':'Cancel'},{id:'view',label:es?'Abrir en solo lectura':'Open read-only'}]
-          }).then(choice=>{if(choice.action==='view'&&sequence===state.openSequence)showArchivedCase(opened.record,true);});
-          return;
-        }
-        if(opened.access!=='EDIT'){showArchivedCase(opened.record);return;}
-        detachEditor();editorLease={id:caseId,token:opened.token};
-        leaseTimer=setInterval(renewEditor,60000);
-        response.data=opened.record;
-        cancelRoundSession();stopPlaybackTimer();
-        var preference=null;
-        try{preference=JSON.parse(STPreferences.read(caseViewKey(caseId)));}catch(ignore){}
-        var rememberedView=initialView||preference?.view;
-        if(!['editor','products','simulation','simulation2d','results','realdata','whatif','comparison'].includes(rememberedView))rememberedView='simulation';
-        if(rememberedView==='comparison'&&(response.data.simulations||[]).length<2)rememberedView='editor';
-        state.restoringCaseView=true;
-        state.activeCase = response.data;
-        STPreferences.loadCaseColors?.();
-        state.bootstrap.uiMode=['MINIMAL','BASIC','ADVANCE'].includes(response.data.metadata?.workspaceMode)?response.data.metadata.workspaceMode:(state.bootstrap.galleryUiMode||state.bootstrap.uiMode);
-        // The adapter and editor must agree on the selected mode before mounting inputs.
-        document.documentElement.dataset.workspaceMode=state.bootstrap.uiMode;
-        STSubsection.restoreAll();
-        // Settings may open before the full editor mount finishes.
-        document.getElementById('case-name').value=state.activeCase.name||'';
-        state.basicView=initialView?'equipment':['equipment','conveyors','products','results','vgraph','simulation','realdata','whatif','comparison'].includes(preference?.basicView)?preference.basicView:null;
-        autosave.reset();
-        configureSaving();
-        toggle('cases-panel', false);
+      let opened;
+      try{opened=await requestCaseEditor(caseId,state.bootstrap?.galleryUiMode||state.bootstrap?.uiMode||'MINIMAL',sequence);}
+      catch(error){if(sequence===state.openSequence)showError(error);return;}
+      if(!opened||sequence!==state.openSequence){
+        if(opened?.token){if(opened.guard!==editorLease?.guard)opened.guard?.release();releaseEditor({id:caseId,token:opened.token});}
+        return;
+      }
+      if(opened.access==='READ_ONLY'){
+        const es=document.documentElement.lang==='es';
+        STDialog.open({title:opened.record.name,
+          message:es?'Este caso ya está abierto. ¿Quieres abrirlo en modo de solo lectura?':'This case is already open. Open it in read-only mode?',
+          buttons:[{id:'cancel',label:es?'Cancelar':'Cancel'},{id:'view',label:es?'Abrir en solo lectura':'Open read-only'}]
+        }).then(choice=>{if(choice.action==='view'&&sequence===state.openSequence)showArchivedCase(opened.record,true);});
+        return;
+      }
+      if(opened.access!=='EDIT'){showArchivedCase(opened.record);return;}
+      detachEditor(opened.guard);editorLease={id:caseId,token:opened.token,guard:opened.guard};
+      leaseTimer=setInterval(renewEditor,30000);
+      const record=opened.record;
+      cancelRoundSession();stopPlaybackTimer();
+      var preference=null;
+      try{preference=JSON.parse(STPreferences.read(caseViewKey(caseId)));}catch(ignore){}
+      var rememberedView=initialView||preference?.view;
+      if(!['editor','products','simulation','simulation2d','results','realdata','whatif','comparison'].includes(rememberedView))rememberedView='simulation';
+      if(rememberedView==='comparison'&&(record.simulations||[]).length<2)rememberedView='editor';
+      state.restoringCaseView=true;
+      state.activeCase = record;
+      STPreferences.loadCaseColors?.();
+      state.bootstrap.uiMode=['MINIMAL','BASIC','ADVANCE'].includes(record.metadata?.workspaceMode)?record.metadata.workspaceMode:(state.bootstrap.galleryUiMode||state.bootstrap.uiMode);
+      // The adapter and editor must agree on the selected mode before mounting inputs.
+      document.documentElement.dataset.workspaceMode=state.bootstrap.uiMode;
+      STSubsection.restoreAll();
+      // Settings may open before the full editor mount finishes.
+      document.getElementById('case-name').value=state.activeCase.name||'';
+      state.basicView=initialView?'equipment':['equipment','conveyors','products','results','vgraph','simulation','realdata','whatif','comparison'].includes(preference?.basicView)?preference.basicView:null;
+      autosave.reset();
+      configureSaving();
+      toggle('cases-panel', false);
 
-        state.isDirty = false;
-        state.workspaceView = 'simulation';
-        state.uiView = 'simulation';
-        state.liveZoneDetails = {};
-        state.run.commands = [];
-        state.run.result = null;
-        state.run.configuration = null;
-        initializePersistentSimulations();
-        // Avoid a blank editor for a saved case with an existing line.
-        if(state.activeCase.equipment?.length&&!document.querySelector('#equipment-list .equipment-card'))renderEquipment();
-        state.restoringCaseView=false;
-        navigateView(rememberedView);
-        STSubsection.restoreAll();
-        setStatus(__ST_TEXT__('client.case_loaded'));
-      });
+      state.isDirty = false;
+      state.workspaceView = 'simulation';
+      state.uiView = 'simulation';
+      state.liveZoneDetails = {};
+      state.run.commands = [];
+      state.run.result = null;
+      state.run.configuration = null;
+      initializePersistentSimulations();
+      // Avoid a blank editor for a saved case with an existing line.
+      if(state.activeCase.equipment?.length&&!document.querySelector('#equipment-list .equipment-card'))renderEquipment();
+      state.restoringCaseView=false;
+      navigateView(rememberedView);
+      STSubsection.restoreAll();
+      setStatus(__ST_TEXT__('client.case_loaded'));
     }
 
     function makeSimulationClone(source) {

@@ -33,7 +33,7 @@ function caseEditStore_(){return PropertiesService.getUserProperties();}
 function caseEditKey_(id){return 'lineLabEditLease.'+id;}
 function caseEditLease_(id){return JSON.parse(caseEditStore_().getProperty(caseEditKey_(id))||'null');}
 function writeCaseLease_(id,token){
-  caseEditStore_().setProperty(caseEditKey_(id),JSON.stringify({token:token,until:Date.now()+300000}));
+  caseEditStore_().setProperty(caseEditKey_(id),JSON.stringify({token:token,until:Date.now()+120000}));
 }
 function requireCaseEditor_(id,token){
   var lease=caseEditLease_(id);

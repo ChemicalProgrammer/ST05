@@ -34,6 +34,14 @@ La prioridad se transmite a las recomendaciones y a la preselección combinada a
 
 En Ctrl+Shift+D, «Conclusiones de Pareto» muestra referencia, cobertura de rondas, hipótesis de propagación, duración del origen, tiempo de referencia, porcentaje, acumulado, prioridad, efectos persistentes y variables recomendadas. El historial detallado tiene un máximo de 128 intervalos por ronda; al alcanzar ese límite, los totales siguen contabilizando todos los ticks. Un origen sin impacto atribuido no demuestra por sí solo que el buffer lo absorbió.
 
+## Subsección de Observaciones
+
+En Basic, **Observaciones** aparece inmediatamente después de Simulación cuando terminaron todas las rondas y los resultados siguen correspondiendo a la configuración actual. Se oculta al iniciar una nueva corrida, ante resultados incompletos o al cambiar de simulación sin resultados válidos. No ejecuta simulaciones adicionales.
+
+La primera tabla utiliza el mismo Pareto de cadenas que la búsqueda: origen propuesto, ruta de propagación, duración propia, tiempo exclusivo de referencia, porcentajes y prioridad. Los efectos persistentes, orígenes concurrentes e intervalos sin resolver se distinguen explícitamente. Los tiempos son medias por ronda y no son aportes de OEE. Se conservan las observaciones locales y las recomendaciones estáticas del V-Graph, aclarando que los tiempos locales pueden solaparse.
+
+Un desplegable permite consultar los primeros 50 intervalos guardados, identificando ronda, semilla, inicio y fin en segundos, estado de la referencia y origen propuesto. El límite afecta sólo a lo que se muestra: la exportación JSON incluye el historial disponible de cada ronda bajo `rounds[].eventChains`, además de los totales. Si falta evidencia temporal comparable o se alcanzó el límite del historial, la vista informa esa cobertura; nunca usa la ronda representativa como sustituto silencioso de las restantes.
+
 ## 1. Secuencia de trabajo
 
 | Etapa | Información utilizada | Resultado y alcance |

@@ -365,6 +365,67 @@ window.STMinimalMode=(function(){
       };
     }
   }
+  const causalObservationWidths=[20,32,14,17,17];
+  function causalObservationTable(sim,diag){
+    if(!diag)return null;
+    const es=document.documentElement.lang==='es',t=(en,sp)=>es?sp:en;
+    const name=id=>(sim.equipment||[]).find(e=>e.id===id)?.name||id;
+    const referenceId=sim.results?.summary?.lineOeePacemakerEquipmentId||diag.eventChainRounds?.find(r=>r)?.referenceId;
+    if(!referenceId&&!diag.eventChainRounds)return null;
+    const pareto=window.STScenarioSearch?.prioritizeLosses?.({referenceId,equipment:diag.machines||[]},diag);
+    const complete=pareto?.causalComplete===true;
+    const labelState=state=>({FAILURE:t('Failure','Falla'),MICRO_STOP:t('Microstop','Microparo'),PLANNED_STOP:t('Planned stop','Paro planificado'),EMERGENCY_STOP:t('Emergency stop','Paro de emergencia'),PAUSED:t('Pause','Pausa'),STOPPED:t('Stopped','Detenido'),STARVED:t('Starvation','Falta de alimentación'),WAITING_FOR_PRIME:t('Waiting for prime','Espera de prime'),BLOCKED:t('Blocking','Bloqueo'),BACKUP_STOP:t('Backup stop','Paro por backup'),BACKUP_STOPPING:t('Backup stopping','Paro en curso por backup')})[state]||state;
+    const rootLabel=key=>{const i=key.lastIndexOf(':');return i<0?key:name(key.slice(0,i))+' · '+labelState(key.slice(i+1));};
+    const unknown=t('Unresolved origin','Origen sin resolver'),competing=t('Competing origins','Orígenes concurrentes');
+    const rows=complete?pareto.chains.map(c=>({key:c.key,
+      origin:c.equipmentId?name(c.equipmentId)+' · '+labelState(c.state):c.key==='COMPETING_ORIGINS'?competing:unknown,
+      relationship:(c.links?.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; ')||(c.equipmentId===referenceId?t('Reference equipment own stop','Paro propio del equipo de referencia'):t('No identified propagation path','Sin ruta de propagación identificada')))+(c.key==='COMPETING_ORIGINS'?' · '+c.origins.map(rootLabel).join('; '):'')+(c.continuedSeconds?' · '+t('Persistent effect: ','Efecto persistente: ')+number(c.continuedSeconds,2)+' s':''),
+      originSeconds:c.equipmentId?c.originSeconds:null,referenceSeconds:c.seconds,share:c.share,cumulativeShare:c.cumulativeShare,
+      priority:c.primary?t('First experiments','Primeros experimentos'):t('Retained for later','Se conserva para después'),primary:c.primary,
+      evidence:c.key==='UNRESOLVED'?unknown:c.key==='COMPETING_ORIGINS'?competing:t('Connected-gate hypothesis','Hipótesis por compuertas conectadas')
+    })):[];
+    return {complete,referenceId,referenceName:name(referenceId)||'—',observedRounds:pareto?.observedRounds||0,expectedRounds:diag.rounds||1,
+      totalReferenceSeconds:complete?pareto.totalSeconds:null,coverage:pareto?.coverage||.85,historyTruncated:!!pareto?.historyTruncated,
+      title:t('Event chains and priority','Cadenas de eventos y prioridad'),
+      headers:es?['Origen propuesto','Relación / evidencia','Duración del origen','Pérdida en referencia','Prioridad']:['Proposed origin','Relationship / evidence','Origin duration','Reference loss','Priority'],
+      note:complete?t('Mean simulated seconds per round. Each constrained instant at the reference is counted once. These are propagation hypotheses, not demonstrated plant causes or OEE contributions. Running speed loss, ramps and reference planned stops are outside this accounting.','Segundos simulados medios por ronda. Cada instante restringido de la referencia se cuenta una sola vez. Son hipótesis de propagación, no causas demostradas en planta ni aportes de OEE. Esta cuenta no incluye pérdidas de velocidad en marcha, rampas ni paradas planificadas de la referencia.'):
+        t('Complete comparable temporal-chain evidence is unavailable across rounds. Local observations and saved intervals remain available. Rerun old results with the current continuous engine to observe event relationships.','No hay evidencia temporal completa y comparable entre rondas. Se conservan las observaciones locales y los intervalos disponibles. Vuelve a ejecutar los resultados antiguos con el motor continuo actual para observar las relaciones entre eventos.'),
+      emptyMessage:t('No constrained reference time was observed in this accounting. Other losses may still exist.','No se observó tiempo restringido en la referencia dentro de esta cuenta. Pueden existir otras pérdidas.'),rows};
+  }
+  function renderCausalObservations(host,data,es){
+    if(!data)return;
+    host.append(node('h4',data.title));
+    host.append(node('p',(es?'Referencia: ':'Reference: ')+data.referenceName+' · '+(es?'Rondas con evidencia: ':'Rounds with evidence: ')+data.observedRounds+'/'+data.expectedRounds));
+    host.append(node('p',data.note));
+    if(!data.complete)return;
+    if(!data.rows.length){host.append(node('p',data.emptyMessage));return;}
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-causal-table');table.setAttribute('aria-label',data.title);
+    setupDiagnosisColumns(wrapper,table,data.headers,es,causalObservationWidths);const body=table.createTBody();
+    for(const finding of data.rows){const row=body.insertRow();
+      for(const text of [finding.origin,finding.relationship+' · '+finding.evidence,Number.isFinite(finding.originSeconds)?number(finding.originSeconds,2)+' s':'—',number(finding.referenceSeconds,2)+' s ('+number(finding.share*100,1)+'%)',finding.priority+' · '+(es?'acumulado ':'cumulative ')+number(finding.cumulativeShare*100,1)+'%'])row.append(node('td',text));
+    }
+    enableDiagnosisSelection(body);wrapper.append(table);host.append(wrapper);
+    const primary=data.rows.filter(r=>r.primary),coverage=primary.reduce((sum,r)=>sum+r.share,0);
+    host.append(node('p',(es?'Pérdida total de referencia: ':'Total reference loss: ')+number(data.totalReferenceSeconds,2)+' s · '+(es?'Cobertura de los primeros experimentos: ':'First-experiment coverage: ')+number(coverage*100,1)+'% · '+(es?'Objetivo: ':'Target: ')+number(data.coverage*100,0)+'%'));
+    if(data.historyTruncated)host.append(node('p',es?'El historial detallado alcanzó su límite; los totales siguen cubriendo toda la corrida.':'The detailed history reached its limit; totals still cover the full run.'));
+  }
+  function renderObservationIntervals(host,rounds,sim,es){
+    const histories=(rounds||[]).filter(r=>r.eventChains?.schema==='LINE_EVENT_CHAINS_V1');
+    const total=histories.reduce((sum,r)=>sum+(r.eventChains.history||[]).length,0);if(!total)return;
+    const name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id;
+    const details=node('details'),title=es?'Intervalos observados por ronda':'Observed intervals by round';details.append(node('summary',title));
+    details.append(node('p',(es?'Se muestran los primeros ':'Showing the first ')+Math.min(50,total)+(es?' de ':' of ')+total+(es?' intervalos guardados. Los tiempos son segundos desde el inicio de cada ronda.':' saved intervals. Times are seconds from the start of each round.')));
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-history-table');table.setAttribute('aria-label',title);
+    setupDiagnosisColumns(wrapper,table,es?['Ronda / semilla','Intervalo (s)','Estado de referencia','Origen propuesto','Propagación']:['Round / seed','Interval (s)','Reference state','Proposed origin','Propagation'],es,[14,18,18,22,28]);
+    const body=table.createTBody();let shown=0;
+    for(const round of histories)for(const h of round.eventChains.history||[]){if(shown++>=50)break;
+      const row=body.insertRow(),origins=(h.origins||[]).map(key=>{const i=key.lastIndexOf(':');return i<0?key:name(key.slice(0,i))+' · '+({FAILURE:es?'Falla':'Failure',MICRO_STOP:es?'Microparo':'Microstop',PLANNED_STOP:es?'Paro planificado':'Planned stop',STOPPED:es?'Detenido':'Stopped',PAUSED:es?'Pausa':'Paused',EMERGENCY_STOP:es?'Paro de emergencia':'Emergency stop'}[key.slice(i+1)]||key.slice(i+1));}).join('; ');
+      const state={FAILURE:es?'Falla':'Failure',MICRO_STOP:es?'Microparo':'Microstop',STARVED:es?'Falta de alimentación':'Starved',WAITING_FOR_PRIME:es?'Espera de prime':'Waiting for prime',BLOCKED:es?'Bloqueo':'Blocked',BACKUP_STOP:es?'Paro por backup':'Backup stop',BACKUP_STOPPING:es?'Paro en curso':'Stopping'}[h.referenceState]||h.referenceState;
+      const relation=h.relation==='COMPETING_ORIGINS'?(es?'Orígenes concurrentes':'Competing origins'):h.relation==='UNRESOLVED'?(es?'Sin resolver':'Unresolved'):h.relation==='CONTINUED_GATE'?(es?'Efecto persistente':'Persistent effect'):(es?'Hipótesis conectada':'Connected hypothesis');
+      for(const text of [String(round.round??'—')+' / '+String(round.seed??'—'),number(h.startSecond,2)+'–'+number(h.endSecond,2),state,origins||'—',relation+(h.links?.length?' · '+h.links.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; '):'')])row.append(node('td',text));
+    }
+    enableDiagnosisSelection(body);wrapper.append(table);details.append(wrapper);host.append(details);
+  }
   function diagnosisTable(sim,diag,record){
     const es=document.documentElement.lang==='es';
     const findings=[];
@@ -494,16 +555,20 @@ window.STMinimalMode=(function(){
       }
       findings.push({name:point.name,type:machine?.type,description:t('V-Graph recommended operating speed','Velocidad operativa recomendada por V-Graph'),time:'—',cause,alternatives:[{tier,solution}]});
     }
-    const titles=es?['Equipo','Observación','Tiempo','Causa','Solución']:['Equipment','Observation','Time','Cause','Solution'];
+    const titles=es?['Equipo','Observación','Tiempo','Evidencia / interpretación','Solución']:['Equipment','Observation','Time','Evidence / interpretation','Solution'];
       const tiers={FIELD:t('Field check','Comprobación en planta'),ZERO:t('Zero CAPEX','CAPEX cero'),MEDIUM:t('Medium CAPEX','CAPEX medio'),HIGH:t('High CAPEX','CAPEX alto')};
-    return {language:es?'es':'en',headers:titles,emptyMessage:t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.'),rows:findings.map(f=>({
+    return {language:es?'es':'en',headers:titles,causal:causalObservationTable(sim,diag),emptyMessage:t('No relevant findings supported by the available observations.','Las observaciones disponibles no sustentan un hallazgo relevante.'),rows:findings.map(f=>({
       equipment:f.name,type:f.type,observation:f.description,time:f.time,cause:f.cause,
       solutions:f.alternatives.map(a=>({tier:a.tier,label:tiers[a.tier],text:a.solution}))
     }))};
   }
-  function renderLineDiagnosis(host,data){
+  function renderLineDiagnosis(host,data,rounds,sim){
     const es=data.language==='es';
     host.replaceChildren();
+    renderCausalObservations(host,data.causal,es);
+    renderObservationIntervals(host,rounds,sim,es);
+    host.append(node('h4',es?'Observaciones locales y recomendaciones':'Local observations and recommendations'));
+    host.append(node('p',es?'Los tiempos por equipo pueden solaparse y no deben sumarse como pérdida de línea. Las recomendaciones de V-Graph son estimaciones estáticas para probar.':'Equipment times can overlap and must not be added as line loss. V-Graph recommendations are static estimates to test.'));
     if(!data.rows.length){
       host.append(node('p',data.emptyMessage));
       return;
@@ -511,7 +576,7 @@ window.STMinimalMode=(function(){
     const wrapper=node('div');
     wrapper.style.overflowX='auto';
     const table=node('table');
-    table.className='equipment-editor-table';
+    table.className='equipment-editor-table diagnosis-local-table';
     table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
     setupDiagnosisColumns(wrapper,table,data.headers,es);
     const body=table.createTBody();
@@ -543,11 +608,12 @@ window.STMinimalMode=(function(){
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;
+    el('minimal-diagnosis-title').querySelector('[data-subsection-toggle]').textContent=document.documentElement.lang==='es'?'Observaciones':'Observations';
     const result=available&&settings?.observationResultReady(sim)?sim.results:null;
     show('minimal-diagnosis',!!result);
     const language=document.documentElement.lang;
     if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
-    if(result)renderLineDiagnosis(host,settings.conveyorObservationExport(sim,state.activeCase).diagnosisTable||diagnosisTable(sim,null));
+    if(result){const exported=settings.conveyorObservationExport(sim,state.activeCase);renderLineDiagnosis(host,exported.diagnosisTable||diagnosisTable(sim,null),exported.rounds,sim);}
     else host.replaceChildren();
     diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
   }
@@ -622,7 +688,6 @@ window.STMinimalMode=(function(){
     resolution.disabled=!sim||lock||state.saving||!!state.activeCase?.archived||!!window.STSimulation2D?.isRunning?.()||(sim.dynamicConfig?.engineId||'ST_CURRENT')!=='ST_CURRENT';
     var sheetExport=el('minimal-export-equipment-sheet');if(sheetExport)sheetExport.disabled=lock||state.saving||sheetExport.dataset.busy==='true';
     var running=starting||actions.locked(),r=runStopRequested?null:result(),review=reviewRequired(sim);
-    syncDiagnosis(sim,showBasicDiagnosis&&!!r&&!running);
     show('minimal-input-review',review||!!sim?.sourceImport?.simpleImportIssues?.length&&!r);
     show('minimal-run-progress',running&&!runStopRequested);
     if(running&&!runStopRequested){runProgress=Math.max(runProgress,Math.min(100,100*actions.progress()));progress('minimal-run-progress',runProgress);}
@@ -635,6 +700,7 @@ window.STMinimalMode=(function(){
     var benchmark=el('minimal-ideal-benchmark');if(benchmark){benchmark.hidden=true;benchmark.disabled=true;}
     show('minimal-optimization',!!r&&!running);
     var readiness=sourceReadiness(sim,r);
+    syncDiagnosis(sim,showBasicDiagnosis&&!!r&&!running&&!review&&readiness?.ready===true);
     var canSearch=!!r&&!review&&readiness?.ready===true&&sim.dynamicConfig?.engineId!=='DES_SIMPY_EXPERIMENTAL';
     var searchButton=el('minimal-search'),saved=sim?.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim));
     if(traceDialog?.open&&(traceDialog.dataset.owner!==ownerKey()||!r||!isMinimal()))traceDialog.close();
@@ -715,7 +781,7 @@ window.STMinimalMode=(function(){
     return outcome?.started===true&&['IMPROVEMENT_REPRODUCED','ENGINEERING_REVIEW_REQUIRED','NO_DEMONSTRATED_IMPROVEMENT','NO_PROMISING_CANDIDATE','NO_ELIGIBLE_TARGETS','NOT_REPRODUCED','INFEASIBLE'].includes(outcome.status);
   }
   // Switch back to the original three cards without removing their search or layout.
-  const jointOptimization=true, showBasicDiagnosis=false;
+  const jointOptimization=true, showBasicDiagnosis=true;
   const local=(en,es)=>document.documentElement.lang==='es'?es:en;
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){

@@ -783,7 +783,7 @@ window.STMinimalMode=(function(){
     el('minimal-tier-message').textContent=tierMessage?tr(searchMessage):'';
     show('minimal-tier-message',tierMessage&&!!searchMessage&&!searching);
     if(jointOptimization)renderPortfolio(sim,canSearch&&!combinedActive?r:null);
-    show('minimal-tier-optimization',!!r&&!running);
+    show('minimal-tier-optimization',showIndependentScenarios&&!!r&&!running);
     el('minimal-tier-title').textContent=local('Optimization by CAPEX level','Optimización por nivel CAPEX');
     const tierRun=el('minimal-tier-run');
     tierRun.disabled=tierActive?stopRequested:!canSearch||lock||running||state.saving||!!state.activeCase?.archived;
@@ -845,7 +845,8 @@ window.STMinimalMode=(function(){
     return outcome?.started===true&&['IMPROVEMENT_REPRODUCED','ENGINEERING_REVIEW_REQUIRED','NO_DEMONSTRATED_IMPROVEMENT','NO_PROMISING_CANDIDATE','NO_ELIGIBLE_TARGETS','NOT_REPRODUCED','INFEASIBLE'].includes(outcome.status);
   }
   // Switch back to the original three cards without removing their search or layout.
-  const jointOptimization=true, showBasicDiagnosis=true;
+  const jointOptimization=true;
+  let showBasicDiagnosis=false, showIndependentScenarios=false;
   const local=(en,es)=>document.documentElement.lang==='es'?es:en;
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){
@@ -1869,6 +1870,20 @@ window.STMinimalMode=(function(){
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
     document.addEventListener('keydown',event=>{
+      if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){
+        const key=event.key?.toLowerCase();
+        if(key==='o'||key==='i'){
+          event.preventDefault();
+          if(event.repeat)return;
+          const observations=key==='o';
+          if(observations)showBasicDiagnosis=!showBasicDiagnosis;
+          else showIndependentScenarios=!showIndependentScenarios;
+          sync(state);
+          const id=observations?'minimal-diagnosis':'minimal-tier-optimization';
+          if(!el(id).hidden)expandForAction(id);
+          return;
+        }
+      }
       if(event.ctrlKey&&event.shiftKey&&(event.code==='KeyD'||event.key?.toLowerCase()==='d')&&showSearchTrace())event.preventDefault();
     },true);
     el('minimal-tier-run').onclick=()=>searching?stopSearch():startSearch(null,true);

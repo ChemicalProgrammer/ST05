@@ -109,11 +109,58 @@ Pareto de estados. Nunca fabrica incidentes retroactivamente.
 
 ## Interfaz, exportación y límites
 
-Observaciones muestra Pareto, incidentes agrupados por ronda/semilla, evidencia,
-posible solución, medida local y catálogo desplegable. La pérdida exclusiva se
-imprime una sola vez en el encabezado del incidente. Los intervalos incluyen su
-identificador. Ctrl+Shift+D explica la agrupación, los porcentajes, la cobertura,
-las rutas, las categorías ambiguas y los factores admisibles.
+Observaciones presenta dos tablas principales:
+
+1. **Eventos separados:** identificador A, B, C…; equipo; fenómeno; minutos
+   locales medios por ronda observada. El mismo fenómeno en equipos distintos
+   tiene identificadores distintos. Los papeles de una misma observación se
+   consolidan para mostrar su exposición total.
+2. **Relaciones entre eventos:** identificador R1, R2…; eventos asociados con sus
+   minutos dentro del grupo; suma de esos tiempos; evento causa propuesto;
+   pérdida exclusiva en referencia. Las interrupciones repetidas se agrupan por
+   su desencadenante observado, sin afirmar que todos los efectos sucedieron
+   simultáneamente. Un evento puede participar en varios grupos; cada grupo
+   recibe sólo su exposición observada, no todo su tiempo global otra vez.
+
+Por ejemplo:
+
+| Eventos separados | Minutos locales |
+| --- | ---: |
+| A | 204 |
+| B | 105 |
+| C | 90 |
+| D | 84 |
+
+| Relación | Suma de tiempos | Evento causa propuesto |
+| --- | ---: | --- |
+| A + B | 309 | A |
+| C + D | 174 | C |
+
+La suma 309 puede contener minutos simultáneos de distintos equipos. No es la
+pérdida de línea: Pareto sigue usando la columna exclusiva de referencia. La
+causa se obtiene de la evidencia del observador, nunca de cuál evento recibió
+la letra A o tuvo más minutos. Los grupos concurrentes y sin resolver conservan
+su estado de incertidumbre, sin inventar un evento causa único. Un grupo de un
+solo evento indica explícitamente que no contiene otros eventos relacionados.
+
+Los valores de ambas tablas son promedios sobre todas las rondas observadas,
+incluyendo ceros; si falta una ronda se informa la cobertura parcial. Los
+conteos y las cantidades descartadas no se convierten en minutos.
+
+`eventChains.eventExposurePolicy = GROUPED_LOCAL_EXPOSURE_V1` conserva los tiempos
+locales completos en `lossGroups[].events`, separados de `lossGroups[].seconds`
+(pérdida exclusiva). Los acumulados no dependen del límite de incidentes ni del
+número de observaciones detalladas. Para datos anteriores, sólo se aprovechan
+los incidentes realmente guardados y se advierte si su cobertura es parcial.
+`ObservationTables.js` publica `LINE_OBSERVATION_TABLES_V1` con identificadores,
+promedios y cobertura, también incluido en el JSON de diagnóstico.
+
+El bloque desplegable **Detalle técnico y Pareto** conserva el Pareto previo,
+los incidentes por ronda/semilla, evidencia, posible solución, medida local y
+catálogo. La pérdida exclusiva se imprime una sola vez en el encabezado del
+incidente. Los intervalos incluyen su identificador. Ctrl+Shift+D explica la
+agrupación, porcentajes, cobertura, rutas, categorías ambiguas y factores
+admisibles.
 
 Se conservan hasta 128 incidentes y 16 filas locales por incidente, además de
 128 intervalos de referencia. La interfaz muestra como máximo 50 incidentes y
@@ -127,7 +174,8 @@ No se requieren más iteraciones ni corridas para producir la observación.
 
 ## Validación de rendimiento
 
-Se comparó el bundle anterior con el nuevo usando el mismo caso demo de 19
+Al introducir el catálogo, antes de añadir las dos tablas de resumen, se
+comparó el bundle anterior con el nuevo usando el mismo caso demo de 19
 equipos, semilla 51, 1 200 segundos simulados y tick de 0.25 segundos (4 800
 ticks), alternando versiones y descartando dos calentamientos. La mediana de
 tres repeticiones locales fue 1 249 ms frente a 1 322 ms (aproximadamente 6%

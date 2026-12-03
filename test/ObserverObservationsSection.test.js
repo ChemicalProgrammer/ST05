@@ -4,11 +4,13 @@ import {scenarioControlDiagnostics} from '../src/analysis/ScenarioSearch.js';
 import {prioritizeScenarioLosses} from '../src/analysis/ScenarioOptimization.js';
 import {createEventChainObserver,observeEventChains,snapshotEventChains} from '../src/simulation/EventChainObserver.js';
 import {OBSERVER_EVENT_CATALOG,OBSERVER_EVENT_CATALOG_VERSION} from '../src/simulation/ObserverEventCatalog.js';
+import {summarizeObservationTables} from '../src/analysis/ObservationTables.js';
+import {observationTablesFixture} from './helpers/ObservationTablesFixture.js';
 const script=name=>fs.readFileSync('apps-script/'+name,'utf8').replace(/^<script>|<\/script>\s*$/g,'');
 const plain=o=>JSON.parse(JSON.stringify(o));
 function setup(){
  const dom=new JSDOM('<!doctype html><html lang="es"><body>'+fs.readFileSync('apps-script/MinimalWorkspace.html','utf8')+'</body></html>',{runScripts:'outside-only'}),w=dom.window;
- w.__ST_TEXT__=key=>key;w.STScenarioSearch={controlDiagnostics:scenarioControlDiagnostics,prioritizeLosses:prioritizeScenarioLosses,eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION};
+ w.__ST_TEXT__=key=>key;w.STScenarioSearch={controlDiagnostics:scenarioControlDiagnostics,prioritizeLosses:prioritizeScenarioLosses,eventCatalog:OBSERVER_EVENT_CATALOG,eventCatalogVersion:OBSERVER_EVENT_CATALOG_VERSION,observationTables:summarizeObservationTables};
  w.eval(script('MinimalMode.html').replace('return {renderSearchWorkflow,setupDiagnosisColumns','return {syncDiagnosis,renderLineDiagnosis,setObservationState(value){state=value;},renderSearchWorkflow,setupDiagnosisColumns'));
  w.eval(script('Settings.html'));
  return {dom,w,d:w.document,api:w.STMinimalMode,settings:w.STSettings};
@@ -86,5 +88,18 @@ test('legacy histories do not acquire invented incident IDs and truncated logs r
   sim.results.eventChains.incidentCoverage.complete=false;let data=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);assert.match(host.textContent,/registro de incidentes alcanzó su límite/);assert.equal(data.diagnosisTable.causal.totalReferenceSeconds,4);
   delete sim.results.eventChains.incidentPolicy;delete sim.results.eventChains.incidents;delete sim.results.eventChains.lossGroups;
   data=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);assert.equal(host.querySelector('.diagnosis-incidents-table'),null);assert.match(host.textContent,/no contienen incidentes numerados/);assert(host.querySelector('.diagnosis-causal-table'));assert.equal(data.diagnosisCoverage.incidentPolicy,null);
+ }finally{h.dom.window.close();}
+});
+
+test('Observations displays exactly two primary tables with linked event IDs, cause, local sum and exclusive loss',()=>{
+ const h=setup();try{
+  const sim=simWithChain();sim.equipment.push({id:'C',name:'Empacadora',type:'CUSTOM'});sim.results.eventChains=observationTablesFixture();sim.results.durationSeconds=300*60;
+  const before=JSON.stringify(sim),data=h.settings.conveyorObservationExport(sim,{id:'case'}),host=h.d.getElementById('minimal-diagnosis-observations');h.api.renderLineDiagnosis(host,data.diagnosisTable,data.rounds,sim);
+  const primary=[...host.querySelectorAll('table')].filter(table=>!table.closest('details'));assert.equal(primary.length,2);assert(primary[0].classList.contains('diagnosis-events-table'));assert(primary[1].classList.contains('diagnosis-relations-table'));
+  assert.deepEqual([...primary[0].tBodies[0].rows].map(row=>[row.cells[0].textContent,row.cells[3].textContent]),[['A','204'],['B','105'],['C','90'],['D','84']]);
+  const rows=primary[1].tBodies[0].rows;assert.match(rows[0].cells[1].textContent,/A \(204 min\) \+ B \(105 min\)/);assert.equal(rows[0].cells[2].textContent,'309');assert.match(rows[0].cells[3].textContent,/^A · Alimentador/);assert.equal(rows[0].cells[4].textContent,'105');assert.equal(rows[1].cells[2].textContent,'174');assert.match(rows[1].cells[3].textContent,/^C · Empacadora/);
+  const details=host.querySelector('.diagnosis-technical-details');assert(!details.open);assert(details.querySelector('.diagnosis-causal-table'));assert(data.diagnosisCoverage.relationTimesComplete);assert.equal(data.diagnosisTable.observationTables.events.length,4);
+  primary[0].tBodies[0].rows[0].click();assert.equal(primary[0].tBodies[0].rows[0].getAttribute('aria-selected'),'true');assert.equal(JSON.stringify(sim),before);
+  h.d.documentElement.lang='en';const english=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,english.diagnosisTable,english.rounds,sim);assert.equal(host.querySelector('.diagnosis-events-table').getAttribute('aria-label'),'Separate events');assert.match(host.querySelector('.diagnosis-relations-table').tHead.textContent,/Reference loss/);
  }finally{h.dom.window.close();}
 });

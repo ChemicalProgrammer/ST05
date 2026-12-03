@@ -125,10 +125,10 @@ export function snapshotEventChains(observer){
   if(!observer)return undefined;
   flushChainIncidentTime(observer);
   return {schema:'LINE_EVENT_CHAINS_V1',referenceId:observer.referenceId,observedSeconds:observer.observedSeconds,referenceLossSeconds:observer.referenceLossSeconds,
-    catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',
+    catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',eventExposurePolicy:'GROUPED_LOCAL_EXPOSURE_V1',
     incidentCoverage:{limit:observer.incidentLimit,recorded:observer.incidents.length,omitted:observer.incidentsDropped,complete:observer.incidentsDropped===0&&observer.incidents.every(i=>!i.observationDetailsTruncated),observationLimit:observer.observationLimit},
     incidents:observer.incidents.map(i=>({...i,parentIncidentIds:i.parentIncidentIds.slice(),observations:[...i.observations.values()].map(o=>({...o}))})),
-    lossGroups:[...observer.lossGroups.values()].map(g=>({...g,members:[...g.members],links:[...g.links.values()].map(l=>({...l})),origins:[...g.origins]})),
+    lossGroups:[...observer.lossGroups.values()].map(g=>{const {eventTimes,...rest}=g;return {...rest,events:[...eventTimes.values()].map(e=>({...e})),members:[...g.members],links:[...g.links.values()].map(l=>({...l})),origins:[...g.origins]};}),
     catalogObservations:[...observer.catalogTotals.values()].map(o=>({...o})),
     roots:[...observer.roots.values()].map(r=>({...r})),buckets:[...observer.buckets.values()].map(b=>({...b,members:[...b.members],links:[...b.links.values()].map(l=>({...l})),origins:[...b.origins]})),
     history:observer.history.map(h=>({...h,originIncidentIds:h.originIncidentIds?.slice(),members:h.members.slice(),links:h.links.map(l=>({...l})),origins:h.origins.slice()})),historyLimit:observer.historyLimit,historyTruncated:observer.historyDropped>0,
@@ -140,7 +140,7 @@ function chainGatesUnchanged(previous,z){return previous.bits===chainGateBits(z)
 function createChainIncident(observer,origin,second,parents=[]){
   const incident={id:'I'+String(++observer.incidentSerial).padStart(6,'0'),...origin,parentIncidentIds:parents,startSecond:second,endSecond:second,originEndSecond:second,originSeconds:0,referenceLossSeconds:0,observations:new Map(),observationDetailsTruncated:false};
   if(observer.incidents.length<observer.incidentLimit)observer.incidents.push(incident);else observer.incidentsDropped++;
-  if(!observer.lossGroups.has(origin.key))observer.lossGroups.set(origin.key,{...origin,seconds:0,originSeconds:0,episodes:0,continuedSeconds:0,members:new Set(),links:new Map(),origins:new Set(),firstSecond:second,lastSecond:second});
+  if(!observer.lossGroups.has(origin.key))observer.lossGroups.set(origin.key,{...origin,seconds:0,originSeconds:0,episodes:0,continuedSeconds:0,eventTimes:new Map(),members:new Set(),links:new Map(),origins:new Set(),firstSecond:second,lastSecond:second});
   observer.lossGroups.get(origin.key).episodes++;
   return incident;
 }
@@ -212,7 +212,11 @@ function chargeChainIncidents(observer,second,tickSeconds){
   for(const incident of observer.activeOriginIncidents||[]){incident.originSeconds+=tickSeconds;incident.originEndSecond=second+tickSeconds;observer.lossGroups.get(incident.key).originSeconds+=tickSeconds;}
   for(const item of observer.activeObservations||[]){
     item.incident.endSecond=second+tickSeconds;
-    if(item.total.measure==='SECONDS'){item.total.seconds+=tickSeconds;if(item.row)item.row.seconds+=tickSeconds;}
+    if(item.total.measure==='SECONDS'){
+      item.total.seconds+=tickSeconds;if(item.row)item.row.seconds+=tickSeconds;
+      const events=observer.lossGroups.get(item.incident.key).eventTimes,key=JSON.stringify([item.total.equipmentId,item.total.catalogId]);
+      let event=events.get(key);if(!event){event={equipmentId:item.total.equipmentId,catalogId:item.total.catalogId,seconds:0};events.set(key,event);}event.seconds+=tickSeconds;
+    }
     if(item.row)item.row.lastSecond=second+tickSeconds;
   }
   const incident=observer.activeLossIncident;if(!incident)return;

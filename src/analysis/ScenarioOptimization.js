@@ -24,7 +24,7 @@ export function prioritizeScenarioLosses(diagnosis,controls,{coverage=.85}={}){
       observedSeconds+=o.observedSeconds/available.length;historyTruncated ||= o.historyTruncated;
       for(const b of groups(o).filter(b=>b.seconds>0)){
         let row=grouped.get(b.key);
-        if(!row){row={...b,seconds:0,continuedSeconds:0,originSeconds:0,episodes:0,members:new Set(),links:new Map(),origins:new Set()};grouped.set(b.key,row);}
+        if(!row){const {events,...metadata}=b;row={...metadata,seconds:0,continuedSeconds:0,originSeconds:0,episodes:0,members:new Set(),links:new Map(),origins:new Set()};grouped.set(b.key,row);}
         row.seconds+=b.seconds/available.length;row.continuedSeconds+=b.continuedSeconds/available.length;
         for(const link of b.links||[])row.links.set(link.from+'>'+link.to+':'+link.via,link);
         for(const id of b.members)row.members.add(id);for(const id of b.origins)row.origins.add(id);

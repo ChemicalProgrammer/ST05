@@ -374,6 +374,29 @@ window.STMinimalMode=(function(){
     const labels={TRIGGER:['Trigger','Desencadenante'],PROPAGATED:['Propagated effect','Efecto propagado'],MECHANISM:['Mechanism','Mecanismo'],CONTROL_HYPOTHESIS:['Control hypothesis','Hipótesis de control'],RECOVERY:['Recovery','Recuperación'],SCHEDULED:['Scheduled','Programado'],QUALITY:['Product discard','Descarte'],UNRESOLVED:['Unresolved','Sin resolver'],CONCURRENT:['Concurrent origins','Orígenes concurrentes']};
     return labels[role]?.[es?1:0]||role;
   }
+  function renderObservationTables(host,data,sim,es){
+    if(!data)return;
+    const t=(en,sp)=>es?sp:en,name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
+    const byId=new Map(data.events.map(e=>[e.id,e]));
+    host.append(node('p',t('Mean minutes per observed round','Minutos medios por ronda observada')+' · '+data.observedRounds+'/'+data.expectedRounds));
+    function table(title,headers,cls,widths){host.append(node('h4',title));const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table '+cls);table.setAttribute('aria-label',title);setupDiagnosisColumns(wrapper,table,headers,es,widths);wrapper.append(table);host.append(wrapper);return table.createTBody();}
+    const events=table(t('Separate events','Eventos separados'),[t('Event','Evento'),t('Equipment','Equipo'),t('Observation','Observación'),t('Duration (min)','Duración (min)')],'diagnosis-events-table',[8,23,49,20]);
+    for(const event of data.events){const row=events.insertRow();row.dataset.eventId=event.id;for(const text of [event.id,name(event.equipmentId),observationEvent(event.catalogId,es).label])row.append(node('td',text));row.append(node('td',number(event.seconds/60,3),'observation-minutes'));}
+    enableDiagnosisSelection(events);
+    if(!data.events.length)host.append(node('p',t('No timed events are available in these results.','No hay eventos con tiempo disponibles en estos resultados.')));
+    const relations=table(t('Event relationships','Relaciones entre eventos'),[t('Relationship','Relación'),t('Related events','Eventos relacionados'),t('Sum of event times (min)','Suma de tiempos (min)'),t('Proposed cause event','Evento causa propuesto'),t('Reference loss (min)','Pérdida en referencia (min)')],'diagnosis-relations-table',[10,25,17,30,18]);
+    for(const relation of data.relations){const row=relations.insertRow();row.dataset.relationId=relation.id;
+      const members=(relation.causeStatus==='UNRESOLVED'?t('Unresolved grouping: ','Agrupación sin resolver: '):'')+relation.events.map(e=>e.eventId+' ('+number(e.seconds/60,3)+' min)').join(' + ');
+      const causes=relation.causeEventIds.map(id=>{const event=byId.get(id);return id+' · '+name(event?.equipmentId)+' · '+observationEvent(event?.catalogId,es).label;}).join('; ');
+      const cause=relation.causeStatus==='CONCURRENT'?t('Concurrent origins','Orígenes concurrentes')+(causes?': '+causes:''):relation.causeStatus==='UNRESOLVED'||!causes?t('Unresolved origin','Origen sin resolver'):(relation.role==='CONTROL_HYPOTHESIS'?t('Control hypothesis: ','Hipótesis de control: '):'')+causes;
+      row.append(node('td',relation.id),node('td',members+(relation.eventIds.length===1?t(' · no other related events',' · sin otros eventos relacionados'):'')),node('td',number(relation.seconds/60,3),'observation-minutes'),node('td',cause),node('td',number(relation.referenceSeconds/60,3),'observation-minutes'));
+    }
+    enableDiagnosisSelection(relations);
+    if(!data.relations.length)host.append(node('p',t('No event relationships are available in the saved evidence.','No hay relaciones de eventos disponibles en la evidencia guardada.')));
+    host.append(node('p',t('Relationships group repeated incidents by their observed origin. Each sum adds only the event time recorded in that group. Events can overlap: this sum is not line downtime. Pareto uses exclusive reference loss. Counts and discarded quantities remain in the technical detail.','Las relaciones agrupan incidentes repetidos por su desencadenante observado. Cada suma incluye sólo el tiempo de los eventos registrado en ese grupo. Los eventos pueden solaparse: esta suma no es tiempo perdido de línea. Pareto usa la pérdida exclusiva en referencia. Los conteos y descartes quedan en el detalle técnico.')));
+    if(!data.eventsComplete)host.append(node('p',t('Event coverage is incomplete. Rerun the base simulation to observe all rounds.','La cobertura de eventos está incompleta. Vuelve a ejecutar la simulación base para observar todas las rondas.')));
+    if(!data.relationsComplete)host.append(node('p',t('Relationship times are partial or unavailable in these results. Rerun the base simulation to retain full relationship totals, including events after the detailed history limit.','Los tiempos de relaciones son parciales o no están disponibles en estos resultados. Vuelve a ejecutar la simulación base para conservar los acumulados completos, incluidos los eventos posteriores al límite del historial detallado.')));
+  }
   function renderIncidentObservations(host,rounds,sim,es){
     const histories=(rounds||[]).filter(r=>r.eventChains?.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1');
     if(!histories.length){host.append(node('p',es?'Estos resultados no contienen incidentes numerados. Vuelve a ejecutar la simulación base para obtener el catálogo temporal.':'These results have no numbered incidents. Rerun the base simulation to obtain the temporal catalogue.'));return;}
@@ -609,6 +632,8 @@ window.STMinimalMode=(function(){
   function renderLineDiagnosis(host,data,rounds,sim){
     const es=data.language==='es';
     host.replaceChildren();
+    renderObservationTables(host,data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1}),sim,es);
+    const details=node('details',null,'diagnosis-technical-details');details.append(node('summary',es?'Detalle técnico y Pareto':'Technical detail and Pareto'));host.append(details);host=details;
     renderCausalObservations(host,data.causal,es);
     renderIncidentObservations(host,rounds,sim,es);
     renderObservationCatalog(host,es);
@@ -619,7 +644,7 @@ window.STMinimalMode=(function(){
       host.append(node('p',data.emptyMessage));
       return;
     }
-    const wrapper=node('div');
+    const wrapper=node('div',null,'table-scroll');
     wrapper.style.overflowX='auto';
     const table=node('table');
     table.className='equipment-editor-table diagnosis-local-table';

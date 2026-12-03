@@ -1238,8 +1238,8 @@ window.STMinimalMode=(function(){
       const selected=draft.filter(g=>g.enabled);
       const editedLimits=draft.some((g,i)=>g.enabled&&g.changes.some((c,j)=>
         ['min','max'].some(k=>c[k]!==tableGroups[i].changes[j][k])));
-      clone.disabled=locked||cloningPortfolio||!hasConfirmed||!selected.length||editedLimits;
-      clone.title=reviewOnly?local('This candidate has not passed confirmation.','Este candidato no pasó la confirmación.'):editedLimits?local('Recalculate OEE to apply the edited limits.','Recalcula el OEE para aplicar los límites editados.'):clone.textContent;
+      clone.disabled=locked||cloningPortfolio||(!hasConfirmed&&!reviewOnly)||!selected.length||editedLimits;
+      clone.title=editedLimits?local('Recalculate OEE to apply the edited limits.','Recalcula el OEE para aplicar los límites editados.'):reviewOnly?local('Clone the selected actions for manual simulation.','Clonar las acciones seleccionadas para simularlas manualmente.'):clone.textContent;
     }
     updateClone();
     clone.onclick=async()=>{
@@ -1252,7 +1252,12 @@ window.STMinimalMode=(function(){
           copy.equipment=jointModel(sim,selected).equipment;
           delete copy.scenario;
           if(selected.some(g=>g.changes.some(c=>c.analysisOnly)))copy.scenario={analysisOnly:true,validation:'EXPLORATORY_TARGETS_REQUIRE_FEASIBILITY_REVIEW',plantValidated:false};
-          copy.name=sim.name+local(' · Optimized',' · Optimizada');
+          if(reviewOnly){
+            copy.scenario={...copy.scenario,confirmationStatus:'UNCONFIRMED',sourceRejectionReason:bestTested.rejectionReason||null,plantValidated:false};
+            copy.name=sim.name+local(' · Candidate for review',' · Candidato en revisión');
+          }else{
+            copy.name=sim.name+local(' · Optimized',' · Optimizada');
+          }
         });
       }catch(error){actions.error(error);}
       finally{cloningPortfolio=false;updateClone();}

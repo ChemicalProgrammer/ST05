@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
+import {canonicalSimulationInputSignature} from '../src/simulation/SimulationProvenance.js';
+import {simulateLine} from '../src/simulation/LineSimulationEngine.js';
+import {scenarioEvidenceInput} from './helpers/ScenarioEvidenceFixture.js';
 import {webcrypto, randomBytes} from 'node:crypto';
 import {JSDOM} from 'jsdom';
 import jsQR from 'jsqr';
@@ -34,7 +38,7 @@ test('QR categories preserve full results separately, summarize Everything, and 
   const {dom,w,api}=setup();try{
     const record=sample(),before=JSON.stringify(record);w.STScenarioExplorer={evaluations:sim=>sim.whatIf.evaluations};
     const options=api.payloads(record),get=id=>plain(options.find(o=>o.id===id).data.data);
-    assert.equal(options.length,9);assert.equal(JSON.stringify(record),before);
+    assert.equal(options.length,10);assert.equal(JSON.stringify(record),before);
     const config=get('configuration');assert.equal(config.simulations.length,2);assert(config.metadata.formatCatalog);assert.equal(config.metadata.realData,undefined);
     for(const sim of config.simulations){assert.equal(sim.results,undefined);assert.equal(sim.whatIf.evaluations,undefined);assert.equal(sim.observations,undefined);}
     assert.equal(get('results').summary.outputCount,100);assert(get('results').replay);
@@ -55,6 +59,7 @@ test('real QR images recover Unicode JSON and multipart compressed JSON without 
     assert.deepEqual(plain(await api.decode([...frames].reverse().concat(frames[0]))),large);
     await assert.rejects(api.decode(frames.slice(1)),/Faltan/);
     await assert.rejects(api.encode({data:randomBytes(12000).toString('base64')}),/límite 5/);
+    await assert.rejects(api.encode({kind:'configuration',data:{huge:randomBytes(12000).toString('base64')}}),/Descarga el JSON para conservar la configuración completa/);
     const other=await api.encode({data:randomBytes(3500).toString('hex')});
     await assert.rejects(api.decode([frames[0],other.frames[0]]),/distintas/);
     const packet=JSON.parse(frames[0].slice(6));packet.data=(packet.data[0]==='A'?'B':'A')+packet.data.slice(1);
@@ -77,13 +82,68 @@ test('dialog opens only with the full shortcut, supports sections, navigation, c
     key('KeyR');key('KeyQ',{ctrlKey:false});key('KeyR');assert.equal(requests,0);
     key('KeyQ');w.dispatchEvent(new w.Event('blur'));key('KeyR');assert.equal(requests,0);
     key('KeyQ');key('KeyR');await new Promise(r=>setTimeout(r,40));
-    const d=w.document.getElementById('case-qr-dialog');assert(d.open);assert.equal(requests,1);assert(d.querySelector('svg'));assert.equal(d.querySelectorAll('option').length,9);
-    const select=d.querySelector('select');select.value='results';select.dispatchEvent(new w.Event('change'));
+    const d=w.document.getElementById('case-qr-dialog');assert(d.open);assert.equal(requests,1);assert(d.querySelector('svg'));assert.equal(d.querySelectorAll('option').length,10);
+    const select=d.querySelector('select');assert.equal(select.value,'configuration-active');select.value='results';select.dispatchEvent(new w.Event('change'));
     for(let i=0;i<200&&!d.querySelector('svg');i++)await new Promise(r=>setTimeout(r,10));assert(d.querySelector('svg'));
     const previous=d.querySelector('[aria-label="QR anterior"]'),next=d.querySelector('[aria-label="QR siguiente"]');assert(previous.disabled);assert(!next.disabled);
     next.click();assert.match(d.querySelector('#case-qr-page').textContent,/^2 \/ /);assert(!previous.disabled);previous.click();assert.match(d.querySelector('#case-qr-page').textContent,/^1 \/ /);
     select.value='ALL';select.dispatchEvent(new w.Event('change'));assert.match(d.textContent,/No hay datos/);
     d.querySelector('header button').click();assert(!d.open);
     key('KeyR');assert.equal(requests,1);
+  }finally{dom.window.close();}
+});
+
+test('active configuration preserves complete inputs and the product catalog while removing histories and other simulations',async()=>{
+  const {dom,api}=setup();try{
+    const record=sample();record.schemaVersion='1.0';record.unitOfFlow='bottles';record.engineConfig={enabled:false,optional:null};record.equipment=record.simulations[0].equipment;
+    record.metadata.subsectionStates={huge:'irrelevant'.repeat(3000)};record.metadata.consoleOptions={display:'charts'};
+    const active=record.simulations[1];active.dynamicConfig={seed:42,rounds:3,reliabilityEnabled:false,commands:[{atVirtualSecond:10,equipmentId:'m2',mode:'STOP'}],productCatalog:[{id:'format',equipment:{m2:{enabled:false}}}]};active.sourceImport={huge:'history'.repeat(3000)};active.whatIf.reliabilitySettings={target:null};
+    const before=JSON.stringify(record),packet=api.payloads(record).find(p=>p.id==='configuration-active').data,config=plain(packet.data);
+    assert.equal(packet.scope,'ACTIVE_SIMULATION');assert.equal(config.simulations.length,1);assert.equal(config.activeSimulationId,'b');assert.equal(config.simulations[0].id,'b');assert.deepEqual(config.equipment,active.equipment);assert.deepEqual(config.simulations[0].equipment,active.equipment);
+    assert.deepEqual(config.simulations[0].dynamicConfig,active.dynamicConfig);assert.deepEqual(config.engineConfig,record.engineConfig);assert.deepEqual(config.metadata.formatCatalog,record.metadata.formatCatalog);assert.equal(config.metadata.realData,undefined);assert.equal(config.metadata.subsectionStates,undefined);assert.equal(config.metadata.consoleOptions,undefined);
+    for(const key of ['results','observations','scenario','sourceImport'])assert.equal(config.simulations[0][key],undefined);
+    assert.deepEqual(config.simulations[0].whatIf,{searchDepth:'PRECISE',reliabilitySettings:{target:null}});
+    const encoded=await api.encode(packet);assert.deepEqual(plain(await api.decode(encoded.frames)),plain(packet));assert.equal(JSON.stringify(record),before);
+  }finally{dom.window.close();}
+});
+
+test('scanned active configuration reproduces physical simulation inputs and output, including bare QR envelopes',async()=>{
+  const {dom,w,api}=setup();try{
+    const sim=scenarioEvidenceInput(),record={id:'physical',name:'Physical line',unitOfFlow:sim.unitOfFlow,activeSimulationId:sim.id,metadata:{formatCatalog:{version:3,products:[],formats:[]}},simulations:[sim]};
+    const packet=api.payloads(record).find(p=>p.id==='configuration-active').data,out=await api.encode(packet);
+    const frames=out.frames.map(frame=>scan(w,frame)),decoded=plain(await api.decode(frames.map(frame=>frame.startsWith('LLQR1:')?frame.slice(6):frame))),recovered=decoded.data;
+    const source={case:{unitOfFlow:record.unitOfFlow,equipment:sim.equipment},run:sim.dynamicConfig},restored={case:{unitOfFlow:recovered.unitOfFlow,equipment:recovered.simulations[0].equipment},run:recovered.simulations[0].dynamicConfig};
+    assert.equal(canonicalSimulationInputSignature(source),canonicalSimulationInputSignature(restored));
+    const before=simulateLine(source),after=simulateLine(restored);assert(before.ok&&after.ok);assert.deepEqual(before.result.summary,after.result.summary);assert.deepEqual(before.result.equipmentMetrics,after.result.equipmentMetrics);
+    const large=await api.encode({data:randomBytes(3000).toString('base64')});assert(large.frames.length>1);const bare=large.frames.map(frame=>frame.slice(6));await assert.rejects(api.decode([bare[0]]),/Faltan partes QR/);assert.deepEqual(plain(await api.decode(bare)),plain(await api.decode(large.frames)));
+  }finally{dom.window.close();}
+});
+
+test('complete demo configuration is lossless across multiple QR codes rather than truncated to one',async()=>{
+  const {dom,w,api}=setup();try{
+    const context=vm.createContext({});vm.runInContext(fs.readFileSync('apps-script/DemoCaseFactory.gs','utf8'),context);const record=plain(context.createDemoCaseRequest_());
+    const packet=api.payloads(record).find(p=>p.id==='configuration-active').data,out=await api.encode(packet);assert(out.frames.length>1);assert(out.frames.length<=5);assert(out.packedBytes<out.bytes);
+    const recovered=plain(await api.decode(out.frames.map(frame=>scan(w,frame)))).data;assert.equal(recovered.equipment.length,record.equipment.length);assert.deepEqual(recovered.simulations[0].dynamicConfig,record.simulations[0].dynamicConfig);assert.deepEqual(recovered.equipment,record.simulations[0].equipment);
+    const server=vm.createContext({createSimulatorError_:(code,message)=>Object.assign(Error(message),{code})});vm.runInContext(fs.readFileSync('apps-script/CaseService.gs','utf8'),server);
+    const imported=plain(server.createNewCaseRecord_(recovered,{email:'owner@example.test'}));assert.equal(imported.activeSimulationId,recovered.activeSimulationId);assert.equal(imported.simulations.length,1);assert.equal(imported.equipment.length,recovered.equipment.length);assert.deepEqual(imported.simulations[0].dynamicConfig,recovered.simulations[0].dynamicConfig);assert.deepEqual(imported.metadata.formatCatalog,recovered.metadata.formatCatalog);
+
+  }finally{dom.window.close();}
+});
+
+test('dialog copies every QR part, downloads importable configuration and recovers pretty-printed configuration envelopes',async()=>{
+  const {dom,w,api}=setup();try{
+    const record=sample(),blobs=[],names=[];let copied;
+    w.URL.createObjectURL=blob=>{blobs.push(blob);return 'blob:test';};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=function(){names.push(this.download);};
+    Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async text=>{copied=text;}},configurable:true});api.connect(async()=>record);
+    const key=code=>w.document.dispatchEvent(new w.KeyboardEvent('keydown',{code,ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true}));key('KeyQ');key('KeyR');
+    for(let i=0;i<100&&!w.document.querySelector('#case-qr-preview svg');i++)await new Promise(r=>setTimeout(r,10));
+    const dialog=w.document.getElementById('case-qr-dialog');assert(dialog.open);assert.equal(dialog.querySelector('select').value,'configuration-active');
+    dialog.querySelector('#case-qr-copy').click();await new Promise(r=>setTimeout(r,0));assert(copied);assert.equal(dialog.querySelector('#case-qr-text').value,copied);assert(!dialog.querySelector('#case-qr-text').hidden);
+    const data=plain(await api.decode(copied.split('\n'))).data;
+    [...dialog.querySelectorAll('button')].find(b=>b.textContent==='Descargar JSON').click();assert.equal(names.at(-1),'LineLab-configuration-active.json');assert.deepEqual(JSON.parse(await blobs.at(-1).text()),data);
+    const input=dialog.querySelector('#case-qr-restore'),recover=[...dialog.querySelectorAll('button')].find(b=>b.textContent==='Recuperar y descargar JSON');input.value=JSON.stringify({schema:'linelab-qr-v1',kind:'configuration',data},null,2);recover.click();
+    for(let i=0;i<100&&recover.disabled;i++)await new Promise(r=>setTimeout(r,10));assert.equal(names.at(-1),'LineLab-recovered.json');assert.deepEqual(JSON.parse(await blobs.at(-1).text()),data);
+    delete w.navigator.clipboard;dialog.querySelector('#case-qr-copy').click();await new Promise(r=>setTimeout(r,0));assert.match(dialog.querySelector('[role="status"]').textContent,/Ctrl\+C/);assert.equal(dialog.querySelector('#case-qr-text').selectionEnd,copied.length);
+    dialog.querySelector('select').value='overview';dialog.querySelector('select').dispatchEvent(new w.Event('change'));assert(dialog.querySelector('#case-qr-text').hidden);assert.equal(dialog.querySelector('#case-qr-text').value,'');dialog.close();
   }finally{dom.window.close();}
 });

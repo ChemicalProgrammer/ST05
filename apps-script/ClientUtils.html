@@ -55,6 +55,7 @@
         activity();
         if(onSettled)onSettled();
       }
+      if(name==='createScenario'||name==='setCaseWorkspaceMode')args=[...args,editorLease?.token||null];
       var runner = google.script.run
         .withFailureHandler(function(error) {
           done();

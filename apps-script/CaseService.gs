@@ -28,6 +28,44 @@ function cloneCase_(caseId, user) {
   return createCase_(copy, user);
 }
 
+// Use the same per-user lock as Drive writes. Cases are owner-scoped.
+function caseEditStore_(){return PropertiesService.getUserProperties();}
+function caseEditKey_(id){return 'lineLabEditLease.'+id;}
+function caseEditLease_(id){return JSON.parse(caseEditStore_().getProperty(caseEditKey_(id))||'null');}
+function writeCaseLease_(id,token){
+  caseEditStore_().setProperty(caseEditKey_(id),JSON.stringify({token:token,until:Date.now()+300000}));
+}
+function requireCaseEditor_(id,token){
+  var lease=caseEditLease_(id);
+  if(!token||!lease||lease.token!==token)throw createSimulatorError_('CASE_CONFLICT','Esta ventana ya no tiene el permiso de edición. Conserva tu borrador y vuelve a abrir el caso.');
+  // A sleeping editor may resume only while its token has not been superseded.
+  writeCaseLease_(id,token);
+}
+function requireCaseFree_(id){
+  var lease=caseEditLease_(id);
+  if(lease&&lease.until>Date.now())throw createSimulatorError_('CASE_BUSY','Cierra el caso en la ventana que lo está editando antes de continuar.');
+  if(lease)caseEditStore_().deleteProperty(caseEditKey_(id));
+}
+function openCaseEditor_(id,mode,user,previous){
+  return withCaseWriteLock_(function(){
+    var record=getCase_(id,user);
+    if(record.archived)return {record:record,access:'ARCHIVED'};
+    var lease=caseEditLease_(id);
+    if(lease&&lease.until>Date.now()&&lease.token!==previous)return {record:record,access:'READ_ONLY'};
+    if(!normalizeWorkspaceMode_(record.metadata?.workspaceMode)&&normalizeWorkspaceMode_(mode)){
+      var saved=setCaseWorkspaceModeUnlocked_(id,mode,user,true);
+      record.metadata=Object.assign({},record.metadata,{workspaceMode:saved.workspaceMode});record.revision=saved.revision;
+    }
+    // Reclaim abandoned properties from other cases after a day.
+    var store=caseEditStore_(),properties=store.getProperties(),cutoff=Date.now()-86400000;
+    Object.keys(properties).filter(function(key){return key.indexOf('lineLabEditLease.')===0;}).forEach(function(key){
+      if(JSON.parse(properties[key]).until<cutoff)store.deleteProperty(key);
+    });
+    var token=Utilities.getUuid();
+    writeCaseLease_(id,token);
+    return {record:record,access:'EDIT',token:token};
+  });
+}
 function getCase_(caseId, user) {
   var owned=getOwnedCaseFile_(caseId,user),record=ensureCaseSimulations_(owned.caseData);
   if(typeof applyPreparedDemoResults_==='function')applyPreparedDemoResults_(record);
@@ -38,6 +76,7 @@ function getCase_(caseId, user) {
 function setCaseArchived_(caseId, archived, user) {
   if(typeof archived!=='boolean')throw createSimulatorError_('INVALID_CASE','Choose a valid archive state.');
   return withCaseWriteLock_(function(){
+    requireCaseFree_(caseId);
     var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
     var roots=getWorkspaceFolders_(),target=archived?roots.archived:roots.cases;
     var item=owned.folder,moved=owned.root!==target;
@@ -60,28 +99,33 @@ function setCaseArchived_(caseId, archived, user) {
 function normalizeWorkspaceMode_(value){
   return value==='MINIMAL'?'MINIMAL':value==='BASIC'||value==='STANDARD'?'BASIC':value==='ADVANCE'||value==='ADVANCED'?'ADVANCE':null;
 }
-function setCaseWorkspaceMode_(caseId,mode,user,onlyIfMissing){
+function setCaseWorkspaceMode_(caseId,mode,user,onlyIfMissing,token){
+  return withCaseWriteLock_(function(){
+    requireCaseEditor_(caseId,token);
+    return setCaseWorkspaceModeUnlocked_(caseId,mode,user,onlyIfMissing);
+  });
+}
+function setCaseWorkspaceModeUnlocked_(caseId,mode,user,onlyIfMissing){
   mode=normalizeWorkspaceMode_(mode);
   if(!mode)throw createSimulatorError_('INVALID_CASE','Invalid interface mode.');
-  return withCaseWriteLock_(function(){
-    var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
-    record.metadata=normalizeCaseMetadata_(record.metadata);
-    var current=normalizeWorkspaceMode_(record.metadata.workspaceMode);
-    if(record.archived&&!onlyIfMissing)requireEditableCase_(record);
-    if(!record.archived&&(!current||!onlyIfMissing&&current!==mode)){
-      record.metadata.workspaceMode=mode;
-      record.revision=Number(record.revision||1)+1;
-      owned.file.setContent(JSON.stringify(record));
-      if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false);
-    }
-    return {id:record.id,workspaceMode:normalizeWorkspaceMode_(record.metadata.workspaceMode),revision:record.revision,updatedAt:record.updatedAt};
-  });
+  var owned=getOwnedCaseFile_(caseId,user,true),record=owned.caseData;
+  record.metadata=normalizeCaseMetadata_(record.metadata);
+  var current=normalizeWorkspaceMode_(record.metadata.workspaceMode);
+  if(record.archived&&!onlyIfMissing)requireEditableCase_(record);
+  if(!record.archived&&(!current||!onlyIfMissing&&current!==mode)){
+    record.metadata.workspaceMode=mode;
+    record.revision=Number(record.revision||1)+1;
+    owned.file.setContent(JSON.stringify(record));
+    if(typeof updateCaseIndex_==='function')updateCaseIndex_(record,owned.file,user,false);
+  }
+  return {id:record.id,workspaceMode:normalizeWorkspaceMode_(record.metadata.workspaceMode),revision:record.revision,updatedAt:record.updatedAt};
 }
 function requireEditableCase_(record){
   if(record.archived===true)throw createSimulatorError_('CASE_ARCHIVED','Unarchive this case before making changes.');
 }
 function deleteCase_(caseId, user) { return withCaseWriteLock_(function(){return deleteCaseUnlocked_(caseId,user);}); }
 function deleteCaseUnlocked_(caseId, user) {
+  requireCaseFree_(caseId);
   var owned = getOwnedCaseFile_(caseId, user, true);
   requireEditableCase_(owned.caseData);
   var summary = { id: owned.caseData.id, name: owned.caseData.name };
@@ -95,7 +139,7 @@ function withCaseWriteLock_(action) {
   if(!lock.tryLock(10000))throw createSimulatorError_('CASE_BUSY','Another save is in progress. Try again.');
   try{return action();}finally{lock.releaseLock();}
 }
-function saveCase_(request, user) { return withCaseWriteLock_(function(){return saveCaseUnlocked_(request,user);}); }
+function saveCase_(request,user,token){return withCaseWriteLock_(function(){requireCaseEditor_(request?.id,token);return saveCaseUnlocked_(request,user);});}
 function saveCaseUnlocked_(request, user) {
   if (!request || typeof request !== 'object') {
     throw createSimulatorError_('INVALID_CASE', 'The case must be an object.');
@@ -107,8 +151,7 @@ function saveCaseUnlocked_(request, user) {
   var owned = getOwnedCaseFile_(request.id, user, Array.isArray(request.simulations));
   var current = owned.caseData;
   requireEditableCase_(current);
-  // Owned-case saves accept the current draft even if its revision is older.
-  // The write lock still serializes writes and the new revision follows the stored one.
+  if(request.expectedRevision==null||Number(request.expectedRevision)!==Number(current.revision))throw createSimulatorError_('CASE_CONFLICT','El caso cambió desde que abriste el borrador. Exporta tu copia antes de recargar.');
 
   stage='NORMALIZE';
   var next = buildUpdatedCase_(request, current, user);

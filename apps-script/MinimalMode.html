@@ -414,9 +414,7 @@ window.STMinimalMode=(function(){
     }
     enableDiagnosisSelection(relations);
     if(!data.relations.length)host.append(node('p',t('No event relationships are available in the saved evidence.','No hay relaciones de eventos disponibles en la evidencia guardada.')));
-    host.append(node('p',t('Relationships group repeated incidents by their observed origin. Each sum adds only the event time recorded in that group. Events can overlap: this sum is not line downtime. Pareto uses exclusive reference loss. Counts and discarded quantities remain in the technical detail.','Las relaciones agrupan incidentes repetidos por su desencadenante observado. Cada suma incluye sólo el tiempo de los eventos registrado en ese grupo. Los eventos pueden solaparse: esta suma no es tiempo perdido de línea. Pareto usa la pérdida exclusiva en referencia. Los conteos y descartes quedan en el detalle técnico.')));
-    if(!data.eventsComplete)host.append(node('p',t('Event coverage is incomplete. Rerun the base simulation to observe all rounds.','La cobertura de eventos está incompleta. Vuelve a ejecutar la simulación base para observar todas las rondas.')));
-    if(!data.relationsComplete)host.append(node('p',t('Relationship times are partial or unavailable in these results. Rerun the base simulation to retain full relationship totals, including events after the detailed history limit.','Los tiempos de relaciones son parciales o no están disponibles en estos resultados. Vuelve a ejecutar la simulación base para conservar los acumulados completos, incluidos los eventos posteriores al límite del historial detallado.')));
+
   }
   function renderIncidentObservations(host,rounds,sim,es){
     const histories=(rounds||[]).filter(r=>r.eventChains?.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1');
@@ -654,50 +652,23 @@ window.STMinimalMode=(function(){
     const es=data.language==='es';
     host.replaceChildren();
     renderObservationTables(host,data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1}),sim,es);
-    const details=node('details',null,'diagnosis-technical-details');details.append(node('summary',es?'Detalle técnico y Pareto':'Technical detail and Pareto'));host.append(details);host=details;
-    renderCausalObservations(host,data.causal,es);
-    renderDynamicBottleneckObservations(host,rounds,sim,es);
-    renderIncidentObservations(host,rounds,sim,es);
-    renderObservationCatalog(host,es);
-    renderObservationIntervals(host,rounds,sim,es);
-    host.append(node('h4',es?'Observaciones locales y recomendaciones':'Local observations and recommendations'));
-    host.append(node('p',es?'Los tiempos por equipo pueden solaparse y no deben sumarse como pérdida de línea. Las recomendaciones de V-Graph son estimaciones estáticas para probar.':'Equipment times can overlap and must not be added as line loss. V-Graph recommendations are static estimates to test.'));
-    if(!data.rows.length){
-      host.append(node('p',data.emptyMessage));
+    const pareto=data.causal;
+    host.append(node('h4',es?'Pareto · causas prioritarias':'Pareto · priority causes'));
+    if(!pareto?.complete){
+      host.append(node('p',es?'Evidencia incompleta. Repite la simulación base para identificar las causas prioritarias.':'Incomplete evidence. Rerun the baseline to identify priority causes.'));
       return;
     }
-    const wrapper=node('div',null,'table-scroll');
-    wrapper.style.overflowX='auto';
-    const table=node('table');
-    table.className='equipment-editor-table diagnosis-local-table';
-    table.setAttribute('aria-label',es?'Diagnóstico de la línea':'Line diagnosis');
-    setupDiagnosisColumns(wrapper,table,data.headers,es);
-    const body=table.createTBody();
-    for(const finding of data.rows){
-      const {equipment:name,observation:description,time,cause,solutions}=finding;
-      const row=body.insertRow();
-      const label=node('th');label.scope='row';
-      const identity=node('span',null,'diagnosis-identity');
-      const symbol=node('span',null,'diagnosis-symbol');
-      symbol.setAttribute('aria-hidden','true');
-      symbol.innerHTML=window.STIcons?.equipment(finding.type)||'';
-      identity.append(symbol,node('span',name));label.append(identity);row.append(label);
-      row.append(node('td',description),node('td',time),node('td',cause));
-      const cell=node('td'),list=node('ul');
-      list.style.margin='0';
-      list.style.paddingInlineStart='1.2em';
-      for(const option of solutions){
-        const item=node('li');
-        const tierLabel=node('strong',option.label);
-        tierLabel.dataset.tier=option.tier;
-        item.append(tierLabel,document.createTextNode(' · '+option.text));
-        list.append(item);
-      }
-      cell.append(list);row.append(cell);
+    const priorities=(pareto.rows||[]).filter(row=>row.primary&&row.referenceSeconds>0);
+    const causes=priorities.filter(row=>!['COMPETING_ORIGINS','UNRESOLVED'].includes(row.key)).slice(0,3);
+    if(!causes.length){
+      host.append(node('p',priorities.length?(es?'Origen pendiente de identificar.':'Origin still to be identified.'):pareto.emptyMessage));
+      return;
     }
-    enableDiagnosisSelection(body);
-    wrapper.append(table);
-    host.append(wrapper);
+    const share=causes.reduce((sum,row)=>sum+row.referenceSeconds,0)/pareto.totalReferenceSeconds;
+    host.append(node('p',(es?'Analizar primero (':'Analyze first (')+number(100*share,1)+(es?' % de la pérdida observada en ':'% of observed loss at ')+pareto.referenceName+').'));
+    const list=node('ol');
+    for(const cause of causes)list.append(node('li',cause.origin+' · '+number(cause.referenceSeconds/60,1)+' min'));
+    host.append(list);
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;

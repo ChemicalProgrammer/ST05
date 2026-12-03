@@ -84,13 +84,25 @@ function createCase(request) {
 
 function getCase(caseId,defaultMode) {
   return executeServerAction_(function(user) {
-    if(defaultMode&&normalizeWorkspaceMode_(defaultMode))setCaseWorkspaceMode_(caseId,defaultMode,user,true);
     return getCase_(caseId, user);
   });
 }
 
-function setCaseWorkspaceMode(caseId,mode){
-  return executeServerAction_(function(user){return setCaseWorkspaceMode_(caseId,mode,user,false);});
+function openCaseEditor(id,mode,previous){
+  return executeServerAction_(function(user){return openCaseEditor_(id,mode,user,previous);});
+}
+function renewCaseEditor(id,token){
+  return executeServerAction_(function(){return withCaseWriteLock_(function(){requireCaseEditor_(id,token);return true;});});
+}
+function releaseCaseEditor(id,token){
+  return executeServerAction_(function(){return withCaseWriteLock_(function(){
+    var lease=caseEditLease_(id);
+    if(lease&&lease.token===token)caseEditStore_().deleteProperty(caseEditKey_(id));
+    return true;
+  });});
+}
+function setCaseWorkspaceMode(caseId,mode,token){
+  return executeServerAction_(function(user){return setCaseWorkspaceMode_(caseId,mode,user,false,token);});
 }
 
 function getCompleteCaseForExport(caseId) {
@@ -106,9 +118,9 @@ function deleteCase(caseId) {
   });
 }
 
-function saveCase(request) {
+function saveCase(request,token) {
   return executeServerAction_(function(user) {
-    var saved=saveCase_(decodeCasePayload_(request,user), user);
+    var saved=saveCase_(decodeCasePayload_(request,user),user,token);
     // The client already holds the draft; return only the acknowledgement.
     return {id:saved.id,name:saved.name,revision:saved.revision,updatedAt:saved.updatedAt,equipmentCount:saved.equipment.length,archived:saved.archived===true};
   });
@@ -185,8 +197,8 @@ function exportEquipmentSheet(request) {
   return executeServerAction_(function(user) { return exportEquipmentSheet_(request, user); });
 }
 
-function createScenario(request) {
-  return scenarioResponse_(function(user) { return createScenario_(request,user); });
+function createScenario(request,token) {
+  return scenarioResponse_(function(user) { return createScenario_(request,user,token); });
 }
 
 function getScenarioSourceSignature(request) {

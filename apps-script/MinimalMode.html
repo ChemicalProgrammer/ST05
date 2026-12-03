@@ -1250,7 +1250,30 @@ window.STMinimalMode=(function(){
       try{
         await actions.cloneSelectedSimulation(sim,copy=>{
           if(portfolio(sim)!==p||result()!==r)throw Error(local('The source changed. Run the search again.','Cambió la simulación base. Vuelve a buscar.'));
-          copy.equipment=jointModel(sim,selected).equipment;
+          try{
+            copy.equipment=jointModel(sim,selected).equipment;
+          }catch(error){
+            if(error.message!=='SCENARIO_STALE')throw error;
+            // Reconcile serialized action metadata against both measured inputs.
+            // Signatures contain projected equipment, so never clone them wholesale.
+            const measurement=reviewOnly?bestTested:p.methodology?.originalVerification?.find(row=>
+              row.eligible!==false&&!row.rejectionReason&&JSON.stringify(row.groups?.flatMap(g=>g.changes))===JSON.stringify(tableGroups.filter(g=>g.enabled).flatMap(g=>g.changes)));
+            const readEquipment=value=>{try{return JSON.parse(value?.inputSignature).equipment;}catch(_){return null;}};
+            const baseline=readEquipment(measurement?.baseline),candidate=readEquipment(measurement?.candidate);
+            const read=(unit,path)=>path.split('.').reduce((v,key)=>v?.[key],unit)??null;
+            const same=(a,b)=>a===b||(Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=8*Number.EPSILON*Math.max(1,Math.abs(a),Math.abs(b)));
+            const reconciled=selected.map(group=>({...group,changes:group.changes.map(change=>{
+              const unit=sim.equipment.find(e=>e.id===change.equipmentId);
+              const actual=read(unit,change.path);
+              if(Object.hasOwn(change,'before')&&actual===change.before)return change;
+              const baseUnit=baseline?.find(e=>e.id===change.equipmentId),testedUnit=candidate?.find(e=>e.id===change.equipmentId);
+              if(unit&&baseUnit&&testedUnit&&same(actual,read(baseUnit,change.path))&&same(change.after,read(testedUnit,change.path))){
+                return {...change,before:actual};
+              }
+              throw Error(local('Cannot verify the saved adjustment','No se pudo verificar el ajuste guardado')+' · '+(unit?.name||change.equipmentId)+' · '+change.path+' · '+local('saved','guardado')+' '+String(change.before??'—')+' · '+local('current','actual')+' '+String(actual??'—')+'. '+local('Recalculate the selected adjustments.','Recalcula los ajustes seleccionados.'));
+            })}));
+            copy.equipment=jointModel(sim,reconciled).equipment;
+          }
           delete copy.scenario;
           if(selected.some(g=>g.changes.some(c=>c.analysisOnly)))copy.scenario={analysisOnly:true,validation:'EXPLORATORY_TARGETS_REQUIRE_FEASIBILITY_REVIEW',plantValidated:false};
           if(reviewOnly){

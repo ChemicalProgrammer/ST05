@@ -272,6 +272,51 @@ window.STScenarioExplorer=(function(){
     if(!value.roundMetrics.every(r=>Number.isInteger(r.seed)&&Number.isFinite(r.oee)&&r.oee>=0&&Number.isFinite(r.throughput)&&r.throughput>=0&&r.durationSeconds===value.durationSeconds))return false;
     return ['oee','throughput'].every(key=>Math.abs(value[key]-value.roundMetrics.reduce((sum,r)=>sum+r[key],0)/rounds)<=1e-7*Math.max(1,Math.abs(value[key])));
   }
+  let checkpointDatabase;
+  function openMeasurementCheckpoints(){
+    if(!checkpointDatabase)checkpointDatabase=new Promise(resolve=>{
+      const request=indexedDB.open('LineLab-scenario-measurements-v1',1);
+      request.onupgradeneeded=()=>{
+        request.result.createObjectStore('batches').createIndex('savedAt','savedAt');
+      };
+      request.onblocked=request.onerror=()=>resolve(null);
+      request.onsuccess=()=>{
+        const db=request.result;
+        db.onversionchange=()=>{db.close();checkpointDatabase=null;};
+        resolve(db);
+      };
+    }).catch(()=>null);
+    return checkpointDatabase;
+  }
+  async function checkpointMeasurement(key,value){
+    try{
+      const db=await openMeasurementCheckpoints();
+      if(!db)return;
+      return await new Promise((resolve,reject)=>{
+        const tx=db.transaction('batches',value?'readwrite':'readonly');
+        const store=tx.objectStore('batches');
+        let saved;
+        tx.onabort=()=>reject(tx.error);
+        tx.oncomplete=()=>resolve(saved);
+        if(!value){
+          const read=store.get(key);
+          read.onsuccess=()=>{saved=read.result?.value;};
+          return;
+        }
+        store.put({savedAt:Date.now(),value},key);
+        const count=store.count();
+        count.onsuccess=()=>{
+          let excess=count.result-128;
+          if(excess<=0)return;
+          const oldest=store.index('savedAt').openCursor();
+          oldest.onsuccess=()=>{
+            const cursor=oldest.result;
+            if(cursor&&excess>0){excess--;cursor.delete();cursor.continue();}
+          };
+        };
+      });
+    }catch(_){return undefined;}
+  }
   function saveMeasurement(sim,key,value,silent){
     var live=(caseProvider?.()?.simulations||[]).find(s=>s.id===sim.id)||sim;
     live.whatIf=live.whatIf||{};
@@ -412,6 +457,13 @@ window.STScenarioExplorer=(function(){
       if(!normalized.objectiveNormalization?.available)throw Error('SCENARIO_OBJECTIVE_NOT_COMPARABLE: '+normalized.objectiveNormalization?.reason);
       return normalized;
     }
+    // Rebuild the deterministic plan after reload and replay only fully measured batches.
+    // The canonical key includes engine provenance, equipment, duration, resolution and seeds.
+    const checkpointKey=silent&&key&&caseProvider?.()?.id?[caseProvider().id,tier,outputUnit||'units',key]:null;
+    if(checkpointKey&&!cached){
+      cached=await checkpointMeasurement(checkpointKey);
+      if(cached)cacheSource='SAVED_EVALUATION';
+    }
     if(!validMetrics(cached,rounds,input.run.durationSeconds,outputUnit)||input.run.scenarioFidelity&&cached?.scenarioFidelity!==input.run.scenarioFidelity||input.run.scenarioControlEvidenceVersion&&cached?.controlDiagnostics?.version!==input.run.scenarioControlEvidenceVersion)cached=null;
     var live=(caseProvider?.()?.simulations||[]).find(s=>s.id===sim.id)||sim;
     if(key&&!cached){var stored=(live.whatIf?.measurements||[]).find(e=>e.key===key&&validMetrics(e.value,rounds,input.run.durationSeconds,outputUnit)&&(!input.run.scenarioFidelity||e.value.scenarioFidelity===input.run.scenarioFidelity)&&(!input.run.scenarioControlEvidenceVersion||e.value.controlDiagnostics?.version===input.run.scenarioControlEvidenceVersion));if(stored){cached=stored.value;cacheSource='SAVED_EVALUATION';}}
@@ -432,6 +484,8 @@ window.STScenarioExplorer=(function(){
     var value=metric(response.result);if(tier==='MEDIUM'||!changes.length)value.conveyorLoss=summarizeConveyorLoss(response.result);if(needsObserver||input.run.scenarioControlEvidenceVersion){value.controlDiagnostics=STScenarioSearch.controlDiagnostics(response.result,candidate.equipment);if(input.run.scenarioControlEvidenceVersion&&value.controlDiagnostics?.version!==input.run.scenarioControlEvidenceVersion)throw Error('SCENARIO_CONTROL_DIAGNOSTICS_REQUIRED');}if(input.run.scenarioFidelity){if(response.result.scenarioFidelity!==input.run.scenarioFidelity)throw Error('SCENARIO_FIDELITY_RESULT_REQUIRED');value.scenarioFidelity=response.result.scenarioFidelity;}value.unitOfFlow=response.result.unitOfFlow||outputUnit||'units';
     if(!validMetrics(value,rounds,input.run.durationSeconds,outputUnit))throw Error('Incomplete simulation metrics; evaluation cannot be reused.');
     if(key){rememberMetrics(key,value);rememberBaseline(value);saveMeasurement(sim,key,value,silent);}
+    if(checkpointKey)await checkpointMeasurement(checkpointKey,value);
+    if(cancelled?.())throw Error('BATCH_CANCELLED');
     return Object.assign({},comparable(value),{...(inputUnitOverride?{inputSignature:key}:{}),cacheSource:'CALCULATED',warnings:evaluationWarnings(candidate,value)});
   }
   // Shared limit policy for ordinary coordinate search and DOE.
@@ -1263,11 +1317,7 @@ window.STScenarioExplorer=(function(){
       compactCheckpoint=null;activity.hidden=false;progressTrace=[];tracePercent=0;traceOutcome='';traceSummary={};traceHistorical=false;resultNotice.hidden=true;resultNotice.textContent='';paintOverallProgress();host.setAttribute('aria-busy','true');activeHost=host;activeRecordKey=recordKey;searchCanFinish=!!all;finishRequested=false;window.dispatchEvent(new CustomEvent('st-calculation-activity',{detail:{active:true}}));
       var locked=Array.from(document.querySelectorAll('.analysis-recommendation input, .analysis-recommendation select, .analysis-recommendation button, .scenario-explorer input, .scenario-explorer select, .scenario-explorer textarea, .scenario-explorer button')).filter(e=>e!==run&&!e.dataset.scenarioTraceControl).map(e=>({element:e,disabled:e.disabled}));locked.forEach(x=>x.element.disabled=true);
       setIcon(run,project.compact?'Stop search':all?'Finish search and validate best found':'Cancel evaluation','stop');run.setAttribute('aria-pressed','true');dialog.close();
-      var originalVerificationRunning=false,started=Date.now(),stage='Preparing',completed=0,maximum=0,batchFraction=0,activeFractions=new Map(),nextBatch=0,ended=false,failed=false,abortPending=false,rankingProgress=null,timedOut=false;
-      // Applies only to Basic; deadline cancellation propagates through the
-      // existing worker/round cancellation path, including queued work.
-      function budgetReached(){return automaticBasic&&!originalVerificationRunning&&Date.now()-started>=(limits?.basicTimeLimitMs??600000);}
-      function checkBudget(){if(budgetReached())throw Error('BASIC_SEARCH_TIME_LIMIT');}
+      var started=Date.now(),stage='Preparing',completed=0,maximum=0,batchFraction=0,activeFractions=new Map(),nextBatch=0,ended=false,failed=false,abortPending=false,rankingProgress=null;
       var traceStarted=started,traceBase=0,traceStep=null,traceDetail='',searchStartedAt=null;
       function setCounter(key,label,done,total,budget){if(!traceStep||!Number.isFinite(done))return;traceStep.work[key]={label:label,done:Math.max(0,done),total:Number.isFinite(total)?Math.max(0,total):null,budget:!!budget};}
       function screeningProgress(info){traceDetail=info.label;if(info.counter)setCounter(info.counter,info.counter,info.completed,info.total);status.textContent=info.label;captureTrace();paintTrace(false);}
@@ -1304,11 +1354,10 @@ window.STScenarioExplorer=(function(){
       var clock=setInterval(updateProgress,1000);
       async function measured(changes,offset,model=source,measurementRun=previewRun,inputUnitOverride,control=false){
         if(STScenarioSearch.objectiveReference)measurementRun={...measurementRun,scenarioObjectiveReference:STScenarioSearch.objectiveReference(source,measurementRun)};
-        checkBudget();if(!control)changes=completePackages(changes);validateReliabilityChanges(changes);var id=++nextBatch,owner=traceStep,startedAt=Date.now(),rounds=measurementRun.rounds||1,roundsDone=0;activeFractions.set(id,0);owner.batchStarted++;owner.roundsStarted+=rounds;owner.activeBatches++;
+        if(!control)changes=completePackages(changes);validateReliabilityChanges(changes);var id=++nextBatch,owner=traceStep,startedAt=Date.now(),rounds=measurementRun.rounds||1,roundsDone=0;activeFractions.set(id,0);owner.batchStarted++;owner.roundsStarted+=rounds;owner.activeBatches++;
         function countRounds(value){if(!Number.isFinite(value))return;var next=Math.min(rounds,Math.max(roundsDone,Math.floor(value)));owner.roundsCompleted+=next-roundsDone;roundsDone=next;}
         function refresh(){batchFraction=Array.from(activeFractions.values()).reduce(function(sum,f){return sum+f;},0);updateProgress();}refresh();
-        try{var result=await evaluate(model,changes,function(){return cancelled()||abortPending||budgetReached();},offset,measurementRun,function(fraction,completedRounds){countRounds(completedRounds);activeFractions.set(id,Math.max(activeFractions.get(id)||0,Math.min(1,Number(fraction)||0)));refresh();},automaticBasic,inputUnitOverride,control?'ZERO':primaryTier);
-          checkBudget();
+        try{var result=await evaluate(model,changes,function(){return cancelled()||abortPending;},offset,measurementRun,function(fraction,completedRounds){countRounds(completedRounds);activeFractions.set(id,Math.max(activeFractions.get(id)||0,Math.min(1,Number(fraction)||0)));refresh();},automaticBasic,inputUnitOverride,control?'ZERO':primaryTier);
           completed++;owner.batchCompleted++;countRounds(rounds);activeFractions.set(id,0);
           var reuse=result.cacheSource||'CALCULATED';if(reuse!=='CALCULATED')owner.reusedBatches++;
           else if(changes.length){var duration=Date.now()-startedAt;owner.calculatedCandidates++;owner.candidateMs+=duration;traceSummary.candidateBatches=(traceSummary.candidateBatches||0)+1;traceSummary.candidateMs=(traceSummary.candidateMs||0)+duration;}
@@ -1322,7 +1371,7 @@ window.STScenarioExplorer=(function(){
       var limits,searchPhaseDone=false,coverageComplete=false,inDOE=false,doeStarted=0,stopReason=null,lastGainAt=Date.now(),bestAtTrial=0,stagnant=0,evidence={},evaluatedVariables=new Map();
       function keyOf(changes){return JSON.stringify(changes.slice().sort(function(a,b){return (a.equipmentId+':'+a.path)<(b.equipmentId+':'+b.path)?-1:(a.equipmentId+':'+a.path)>(b.equipmentId+':'+b.path)?1:0;}));}
       function finishSearch(reason){searchPhaseDone=true;stopReason=reason;}
-      function exhausted(){if(!all||finishRequested||inDOE||searchPhaseDone)return; if(done>=limits.maxCandidates)finishSearch('Evaluation budget reached');else if(limits.wallClockBudget&&Date.now()-started>=limits.maxSearchMs)finishSearch('Search time budget reached');else if(coverageComplete&&stagnant>=limits.maxWithoutImprovement)finishSearch('No meaningful improvement in '+stagnant+' evaluated candidates');}
+      function exhausted(){if(!all||finishRequested||inDOE||searchPhaseDone)return; if(done>=limits.maxCandidates)finishSearch('Evaluation budget reached');else if(!automaticBasic&&limits.wallClockBudget&&Date.now()-started>=limits.maxSearchMs)finishSearch('Search time budget reached');else if(coverageComplete&&stagnant>=limits.maxWithoutImprovement)finishSearch('No meaningful improvement in '+stagnant+' evaluated candidates');}
       try{
         previewRun=searchRun();contextText();
         if(baselineRun!==JSON.stringify(previewRun)){baseline=null;baselineRun=JSON.stringify(previewRun);}
@@ -1473,13 +1522,13 @@ window.STScenarioExplorer=(function(){
           const observations=[];
           for(const point of factorial.designPoints){
             if(cancelled())return;
-            checkBudget();setStage('DOE · '+(source.equipment.find(e=>e.id===site)?.name||site));
+            setStage('DOE · '+(source.equipment.find(e=>e.id===site)?.name||site));
             const proposal=fixedChanges.concat(point.changes);
             let response=baseline;
             if(proposal.length){
               if(!proposal.every(c=>primaryTier==='HIGH'?scopeAllowed(c):recommendations.some(r=>r.equipmentId===c.equipmentId&&r.path===c.path)))throw Error('OBSERVER_SCOPE_MISMATCH');
               try{response=await measured(proposal,0,source,previewRun,undefined,!!point.control&&!fixedChanges.length);}
-              catch(error){if(cancelled()||budgetReached()||!String(error.message).startsWith('SCENARIO_'))throw error;response=null;invalid++;}
+              catch(error){if(cancelled()||!String(error.message).startsWith('SCENARIO_'))throw error;response=null;invalid++;}
               if(cancelled())return;
               done++;trialHistory.push({stage:'OBSERVER_DOE',changes:proposal,result:response,control:!!point.control});
               if(overflowEligible(response,baseline))finalistPool.set(keyOf(proposal),{changes:proposal,result:response});
@@ -1518,10 +1567,10 @@ window.STScenarioExplorer=(function(){
         evidence.phaseAudit.responseSurface={status:'NOT_APPLICABLE',reason:'NO_COMPLETE_CONTINUOUS_REGION'};
         async function refinementTrial(changes,label){
           if(finishRequested||done>=limits.maxCandidates)return null;
-          checkBudget();setStage(label);maximum++;
+          setStage(label);maximum++;
           let response;
           try{response=changes.length?await measured(changes,0):baseline;}
-          catch(error){if(cancelled()||budgetReached()||!String(error.message).startsWith('SCENARIO_'))throw error;invalid++;return null;}
+          catch(error){if(cancelled()||!String(error.message).startsWith('SCENARIO_'))throw error;invalid++;return null;}
           done++;trialHistory.push({stage:label,changes,result:response});
           if(changes.length&&overflowEligible(response,baseline))finalistPool.set(keyOf(changes),{changes,result:response});
           return response;
@@ -1556,8 +1605,6 @@ window.STScenarioExplorer=(function(){
         evidence.baseline=baseline;evidence.candidate=bestChanges.length?best:null;evidence.evaluatedChanges=bestChanges;
         if(bestChanges.length)compactCheckpoint=evidence.progressiveCheckpoint={baseline,candidate:best,changes:bestChanges,trials:done};
         if(!bestChanges.length&&!finalistPool.size){record('NO_DEMONSTRATED_IMPROVEMENT',Object.assign({},evidence,{candidate:null,evaluatedChanges:[],delta:null,trials:done,infeasibleTrials:invalid}));status.textContent=primaryTier==='MEDIUM'?(document.documentElement.lang==='es'?'Ninguna ampliación evaluada aumentó el throughput sin incrementar el desbordamiento.':'No tested buffer extension improved throughput without increasing overflow.'):primaryTier==='HIGH'?(es?'Sin mejora de producción verificada para las máquinas evaluadas.':'No verified production gain for the tested machines.'):'No tested sensor or conveyor configuration improved throughput without increasing overflow.';return;}
-        // Protect time for confirmation independently of the exploratory limit.
-        originalVerificationRunning=true;
         if(cancelled())return;
         searchCanFinish=false;setIcon(run,'Cancel validation','stop');evidence.searchStoppedEarly=all&&(finishRequested||searchPhaseDone);evidence.stopReason=finishRequested?'Finished by user':stopReason||'Search completed';
         if(all&&reviewBest&&(!bestChanges.length||Number(best.overflowUnits>1e-6)===Number(reviewBest.overflowUnits>1e-6)&&reviewBest.throughput>best.throughput)){if(bestChanges.length)evidence.safeAlternative={candidate:best,changes:bestChanges};best=reviewBest;bestChanges=reviewChanges;}
@@ -1581,7 +1628,6 @@ window.STScenarioExplorer=(function(){
             record(selection.outcome==='NO_FEASIBLE_CANDIDATE'?'INFEASIBLE':'NO_PROMISING_CANDIDATE',Object.assign({},evidence,{baseline:screenBase,candidate:null,evaluatedChanges:[],independentCheck:null,delta:null,screeningOnly:true,screeningPhase:phase}));
           }
           if(automaticBasic){
-            checkBudget();
             var firstPromotion=STScenarioSearch.progressiveFinalists(eligible,baseline,config(source),source.equipment,limits.finalists);
             evidence.phaseAudit.progressiveSelection=Object.assign({},firstPromotion,{selected:firstPromotion.selected.map(item=>({changes:item.changes,throughput:item.result.throughput,oee:item.result.oee}))});
             finalists=firstPromotion.selected;
@@ -1605,7 +1651,7 @@ window.STScenarioExplorer=(function(){
             evidence.phaseAudit.finalistScreening={policy:rankingPlan.policy,run:Object.assign({},previewRun),baseline:finalistScreenBase,observations:screened,selected:finalists.length,omitted:screened.length-finalists.length,protectedReliabilityCandidates:protectedCount,interpretation:rankingPlan.interpretation};
           }
           if(automaticBasic){finalists=finalists.slice(0,2);rankingPlan.fullHorizonFinalists=finalists.length;}
-          checkBudget();previewRun=rankingPlan.fullRun;evidence.rankingRun=Object.assign({},previewRun);evidence.phaseAudit.ranking={finalists:finalists.length,run:Object.assign({},previewRun),selectionBasis:rankingPlan.staged?'INTERMEDIATE_SCREEN':'ALL_FINALISTS',observations:[]};baselineRun=null;
+          previewRun=rankingPlan.fullRun;evidence.rankingRun=Object.assign({},previewRun);evidence.phaseAudit.ranking={finalists:finalists.length,run:Object.assign({},previewRun),selectionBasis:rankingPlan.staged?'INTERMEDIATE_SCREEN':'ALL_FINALISTS',observations:[]};baselineRun=null;
           setStage('Comparing finalists');maximum=completed+1+finalists.length+2+(reliabilityTargets?.baseline&&!automaticBasic?1:0);rankingProgress={index:0,total:finalists.length};setCounter('primary','Finalists',0,finalists.length);setCounter('base','Baseline batches',0,1);baseline=await measured([],rankingPlan.rankingSeedOffset);setCounter('base','Baseline batches',1,1);best=baseline;bestChanges=[];reviewBest=null;reviewChanges=[];
           for(var item of finalists){rankingProgress.index++;var ranked=await measured(item.changes,rankingPlan.rankingSeedOffset);if(cancelled())return;setCounter('primary','Finalists',rankingProgress.index,rankingProgress.total);evidence.phaseAudit.ranking.observations.push({changes:item.changes,result:ranked,meetsPracticalGain:improves(baseline,ranked)});if(!resultEligible(ranked,baseline))continue;if(ranked.warnings?.length){if(!reviewBest||ranked.throughput>reviewBest.throughput){reviewBest=ranked;reviewChanges=item.changes;}}else if(ranked.throughput>best.throughput||(ranked.throughput===best.throughput&&ranked.oee>best.oee)){best=ranked;bestChanges=item.changes;}}
           if(reviewBest&&(!bestChanges.length||Number(best.overflowUnits>1e-6)===Number(reviewBest.overflowUnits>1e-6)&&reviewBest.throughput>best.throughput)){if(bestChanges.length)evidence.safeAlternative={candidate:best,changes:bestChanges};best=reviewBest;bestChanges=reviewChanges;}
@@ -1628,7 +1674,7 @@ window.STScenarioExplorer=(function(){
           record('NO_DEMONSTRATED_IMPROVEMENT',Object.assign({},evidence,{candidate:null,bestTested:tested?.result||null,bestTestedChanges:tested?.changes||[],evaluatedChanges:[],delta:null}));return;
         }
         // Fix the sample size from ranking before seeing any independent outcomes.
-        checkBudget();var confirmationPlan=STScenarioSearch.planConfirmation(baseline,best,source.whatIf?.methodology||{},{automaticBasic:automaticBasic,numericalResolution:config(source).numericalResolution});
+        var confirmationPlan=STScenarioSearch.planConfirmation(baseline,best,source.whatIf?.methodology||{},{automaticBasic:automaticBasic,numericalResolution:config(source).numericalResolution});
         if(!Number.isInteger(confirmationPlan.rounds)||confirmationPlan.rounds<3)throw Error('SCENARIO_CONFIRMATION_PLAN: '+confirmationPlan.status);
         evidence.confirmationPlan=Object.assign({},confirmationPlan,{pilotRun:Object.assign({},previewRun),comparisonBasis:automaticBasic?'MATCHED_VALIDATION_WINDOW':'FIXED_CALENDAR_HORIZON',confirmationHorizon:automaticBasic?rankingPlan.confirmationHorizon:undefined,pilotFidelity:automaticBasic?baseline.scenarioFidelity:undefined,confirmationFidelity:automaticBasic?'PHYSICAL_PRECISE_V1':undefined,sourceEffectiveRuntimeTargetSeconds:config(source).effectiveRuntimeTargetSeconds??null});
         previewRun=searchRun('validation',confirmationPlan.rounds);baselineRun=null;maximum=completed+2+(reliabilityTargets?.baseline&&!automaticBasic?1:0);setStage('Independent confirmation');setCounter('primary','Baseline and candidate',0,2);updateProgress(true);record('VALIDATING',evidence);status.textContent=text+' · Checking independent seeds…';
@@ -1669,7 +1715,7 @@ window.STScenarioExplorer=(function(){
               if(label==='backup'&&sensor.after>length.before){attribution.arms.push({label,unavailable:true});continue;}
               maximum++;
               try{const result=await measured(changes,offset,source,previewRun,undefined,label==='backup');if(cancelled())return;noteArm(label,result);attribution.arms.at(-1).changes=changes;}
-              catch(error){if(cancelled()||budgetReached()||!String(error.message).startsWith('SCENARIO_'))throw error;attribution.arms.push({label,unavailable:true});}
+              catch(error){if(cancelled()||!String(error.message).startsWith('SCENARIO_'))throw error;attribution.arms.push({label,unavailable:true});}
             }
           }
         }
@@ -1695,7 +1741,7 @@ window.STScenarioExplorer=(function(){
           if(validated){
             const fullPlan=STScenarioSearch.fullConfirmationPlan?.(source,confirmationPlan);
             if(fullPlan?.ready){
-              originalVerificationRunning=true;previewRun=fullPlan.run;maximum=completed+2;setStage('Full-horizon confirmation');setCounter('primary','Baseline and candidate',0,2);status.textContent=es?'Confirmando base y candidato a la duración original con semillas nuevas…':'Confirming baseline and candidate at the original horizon with new seeds…';record('VALIDATING',evidence);updateProgress(true);
+              previewRun=fullPlan.run;maximum=completed+2;setStage('Full-horizon confirmation');setCounter('primary','Baseline and candidate',0,2);status.textContent=es?'Confirmando base y candidato a la duración original con semillas nuevas…':'Confirming baseline and candidate at the original horizon with new seeds…';record('VALIDATING',evidence);updateProgress(true);
               const results=await Promise.allSettled([measured([],0,source,fullPlan.run,fullPlan.inputUnit||source.unitOfFlow),measured(bestChanges,0,source,fullPlan.run,fullPlan.inputUnit||source.unitOfFlow)]);
               const failure=results.find(r=>r.status==='rejected');if(failure)throw failure.reason;if(cancelled())return;
               const fullBase=results[0].value,fullCandidate=results[1].value,fullCheck=STScenarioSearch.confirm(fullBase,fullCandidate,fullPlan.confirmationPlan,source.whatIf?.methodology||{});
@@ -1730,18 +1776,9 @@ window.STScenarioExplorer=(function(){
 
       }catch(error){
         failed=true;
-        if(!cancelled()&&budgetReached()&&['BASIC_SEARCH_TIME_LIMIT','BATCH_CANCELLED'].includes(error.message)){
-          timedOut=true;save.disabled=true;last=null;
-          status.textContent='Time limit reached. Preliminary evidence only; improvement not confirmed.';status.dataset.state='review';
-          var checkpoint=evidence.progressiveCheckpoint;
-          var retainedBase=evidence.baseline||checkpoint?.baseline||metric(source.results);
-          var retainedCandidate=evidence.candidate&&evidence.evaluatedChanges?.length?evidence.candidate:checkpoint?.candidate||null;
-          if(!evidence.candidate&&checkpoint?.candidate)retainedBase=checkpoint.baseline;
-          var retainedChanges=evidence.candidate&&evidence.evaluatedChanges?.length?evidence.evaluatedChanges:checkpoint?.changes||[];
-          record('SEARCH_BUDGET_REACHED',Object.assign({},evidence,{baseline:retainedBase,candidate:retainedCandidate,evaluatedChanges:retainedCandidate?retainedChanges:[],independentCheck:null,lastResult:null,stopReason:'BASIC_TIME_LIMIT',searchStoppedEarly:true,timeLimitMs:limits?.basicTimeLimitMs??600000}));
-        }else if(!cancelled()){status.textContent='Cannot evaluate: '+error.message;status.dataset.state='rejected';record('ERROR',Object.assign({},evidence,{error:error.message}));STErrors.capture(status,error);}
+        if(!cancelled()){status.textContent='Cannot evaluate: '+error.message;status.dataset.state='rejected';record('ERROR',Object.assign({},evidence,{error:error.message}));STErrors.capture(status,error);}
       }
-      finally{host.removeAttribute('aria-busy');window.dispatchEvent(new CustomEvent('st-calculation-activity',{detail:{active:false}}));searchCanFinish=false;clearInterval(clock);setIcon(run,'Find best scenario','refresh');run.setAttribute('aria-pressed','false');ended=!cancelled()&&!failed;captureTrace();captureTrace(cancelled()?'Cancelled':timedOut?'Finished early':failed?'Failed':'Completed');stage=cancelled()||timedOut?'Stopped':failed?'Failed':'Finished';updateProgress(true);paintTrace(true);locked.forEach(x=>{if(x.element!==save)x.element.disabled=x.disabled;});activeHost=null;activeRecordKey=null;refreshDOE();refreshFactors();if(latest)record(latest.status,latest);searchSettingsChanged();}
+      finally{host.removeAttribute('aria-busy');window.dispatchEvent(new CustomEvent('st-calculation-activity',{detail:{active:false}}));searchCanFinish=false;clearInterval(clock);setIcon(run,'Find best scenario','refresh');run.setAttribute('aria-pressed','false');ended=!cancelled()&&!failed;captureTrace();captureTrace(cancelled()?'Cancelled':failed?'Failed':'Completed');stage=cancelled()?'Stopped':failed?'Failed':'Finished';updateProgress(true);paintTrace(true);locked.forEach(x=>{if(x.element!==save)x.element.disabled=x.disabled;});activeHost=null;activeRecordKey=null;refreshDOE();refreshFactors();if(latest)record(latest.status,latest);searchSettingsChanged();}
     }
     if(restored){
       latest=restored;previewRun=restoredCurrent?restored.run||config(source):config(source);contextText();

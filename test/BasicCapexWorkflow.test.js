@@ -16,7 +16,7 @@ function fixture(outcome,options={}){
  }));
  const context={el:()=>options.grid,executionPolicy,sim,state,paints,owner:()=>sim,result:()=>r,busy:()=>false,ownerKey:()=>sim.id,sourceSignature:()=> 'current',
   window:{STMotion:options.motion,requestAnimationFrame:options.frame,STScenarioExplorer:{executionPolicy},STScenarios:{readiness:()=>({ready:options.ready!==false,reason:options.ready===false?'NO_RESULTS':null})}},
-  document:{visibilityState:options.frame?'visible':'hidden',documentElement:{lang:'en'}},setTimeout:fn=>fn(),scenarioCards:()=>cards,expandForAction:()=>{},isMinimal:()=>true,
+  document:{addEventListener(){},removeEventListener(){},visibilityState:options.frame?'visible':'hidden',documentElement:{lang:'en'}},setTimeout:fn=>fn(),scenarioCards:()=>cards,expandForAction:()=>{},isMinimal:()=>true,separateSearchConfigurations:()=>[],
   actions:{error:e=>calls.push('error:'+e.message),markReset:()=>calls.push('dirty'),save:async()=>calls.push('save')},
   progress:(_id,value)=>percentages.push(value),clearScenarios:()=>calls.push('clear'),show:()=>{}};
  const run=new Function(...Object.keys(context),`
@@ -29,24 +29,24 @@ function fixture(outcome,options={}){
 const complete=status=>({started:true,status});
 test('Global dispatch publishes terminal outcomes and saves once',async()=>{
  for(const status of ['IMPROVEMENT_REPRODUCED','NO_DEMONSTRATED_IMPROVEMENT','NO_ELIGIBLE_TARGETS','NO_PROMISING_CANDIDATE']){
-  const h=fixture(complete(status));await h.run.startSearch();assert.equal(h.percentages.at(-1),100);
+  const h=fixture(complete(status));await h.run.startSearch(undefined,true);assert.equal(h.percentages.at(-1),100);
   assert.deepEqual(h.calls,['prepare ZERO','prepare MEDIUM','prepare HIGH','ZERO','MEDIUM','HIGH','save']);assert(h.paints.some(p=>!p.searching&&p.searchSaving));
  }
 });
 test('failed, blocked or budget-limited Zero evaluation never reports 100 percent',async()=>{
  for(const outcome of [new Error('worker failed'),{started:false,reason:'invalid configuration'},complete('INTERRUPTED'),complete('SEARCH_BUDGET_REACHED')]){
-  const h=fixture(outcome);await h.run.startSearch();assert.equal(h.run.status().searchCompleted,0);assert(h.percentages.every(p=>p<100));assert(h.run.status().searchMessage);
+  const h=fixture(outcome);await h.run.startSearch(undefined,true);assert.equal(h.run.status().searchCompleted,0);assert(h.percentages.every(p=>p<100));assert(h.run.status().searchMessage);
  }
 });
 test('missing cards, stale baseline and duplicate tier cards cannot run',async()=>{
  for(const options of [{missing:true},{ready:false},{tier:'ZERO'},{tier:'HIGH'}]){
-  const h=fixture(complete('IMPROVEMENT_REPRODUCED'),options);await h.run.startSearch();assert.equal(h.calls.length,0);assert(h.run.status().searchMessage);
+  const h=fixture(complete('IMPROVEMENT_REPRODUCED'),options);await h.run.startSearch(undefined,true);assert.equal(h.calls.length,0);assert(h.run.status().searchMessage);
  }
 });
 test('Stop discards current Zero evidence, clears progress, retains baseline and rejects a late success',async()=>{
  const h=fixture(complete('IMPROVEMENT_REPRODUCED'));let finish;
  h.cards[0]._runMinimalSearch=()=>{h.calls.push('ZERO');return new Promise(resolve=>{finish=resolve;});};
- const pending=h.run.startSearch();assert(h.run.status().searching);h.run.stopSearch();
+ const pending=h.run.startSearch(undefined,true);assert(h.run.status().searching);while(!finish)await Promise.resolve();h.run.stopSearch();
  assert.deepEqual(h.sim.whatIf.evaluations,[{tier:'ZERO',sourceSimulationId:'other'}]);
  // Simulate a late cancelled worker callback attempting to repopulate the record.
  h.sim.whatIf.evaluations.push({tier:'ZERO',sourceSimulationId:'simulation-a',candidate:{oee:80}});
@@ -67,7 +67,7 @@ test('individual Medium restart preserves saved Zero evidence, including after c
   let finish;
   if(cancel)h.cards[1]._runMinimalSearch=()=>new Promise(resolve=>{finish=resolve;});
   const pending=h.run.startSearch(h.cards[1]);
-  if(cancel){h.run.stopSearch();finish(complete('IMPROVEMENT_REPRODUCED'));}
+  if(cancel){while(!finish)await Promise.resolve();h.run.stopSearch();finish(complete('IMPROVEMENT_REPRODUCED'));}
   await pending;
   assert(h.sim.whatIf.evaluations.includes(saved));assert.equal(saved.candidate.throughput,87);
   assert(!h.calls.includes('prepare ZERO'));assert(!h.calls.includes('ZERO'));
@@ -79,19 +79,10 @@ test('individual Zero restart leaves Medium out of the queue',async()=>{
  await h.run.startSearch(h.cards[0]);assert.deepEqual(h.calls,['prepare ZERO','ZERO','save']);
 });
 
-test('the first visible search frame precedes resetting and running the selected levels',async()=>{
+test('independent searches finish and save without a paint callback',async()=>{
  for(const single of [false,true]){
-  let paint,ready;
-  const nextPaint=new Promise(resolve=>{ready=resolve;});
-  const h=fixture(complete('NO_ELIGIBLE_TARGETS'),{frame:callback=>{if(paint)ready(callback);else paint=callback;}});
-  const pending=h.run.startSearch(single?h.cards[1]:undefined);
-  assert.equal(h.run.status().searching,true);
-  assert.equal(h.run.status().searchProgress,0);
-  assert.deepEqual(h.calls,[]);
-  paint();
-  const finishPaint=await nextPaint;
-  finishPaint();
-  await pending;
+  const h=fixture(complete('NO_ELIGIBLE_TARGETS'),{frame:()=>{}});
+  await h.run.startSearch(single?h.cards[1]:undefined,!single);
   assert.deepEqual(h.calls,single?['prepare MEDIUM','MEDIUM','save']:['prepare ZERO','prepare MEDIUM','prepare HIGH','ZERO','MEDIUM','HIGH','save']);
  }
 });
@@ -102,8 +93,9 @@ test('global restart waits for the previous cards to exit and clears all tiers b
   grid:{getClientRects:()=>[{}]},motion:{exit:()=>new Promise(resolve=>{finish=resolve;})}
  });
  h.sim.whatIf.evaluations.push({tier:'MEDIUM',sourceSimulationId:h.sim.id});
- const pending=h.run.startSearch();
+ const pending=h.run.startSearch(undefined,true);
  assert.deepEqual(h.calls,[]);
+ while(!finish)await Promise.resolve();
  finish();
  await pending;
  assert.deepEqual(h.sim.whatIf.evaluations,[{tier:'ZERO',sourceSimulationId:'other'}]);

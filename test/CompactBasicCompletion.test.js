@@ -29,7 +29,7 @@ function fixture(){
  return {state,tab,session,calls,raf,timers,options,ready,cancel:()=>{session.cancelled=true;session.resolveFirst(false);state.run.active=false;tab.results=null;},complete:()=>finishBatch({ok:true,result}),fail:()=>finishBatch({ok:false,error:{message:'validation'}})};
 }
 
-test('Basic publishes completed KPIs, archives once, and defers the save until a paint opportunity',async()=>{
+test('Basic publishes completed KPIs, archives once, and defers the save without requiring a rendered frame',async()=>{
  const h=fixture();
  assert(h.session.pending);assert.equal(h.options.onFirstRound,undefined);assert.equal(h.options.representativeReplay,false);
  assert.equal(h.tab.results,undefined);
@@ -38,13 +38,13 @@ test('Basic publishes completed KPIs, archives once, and defers the save until a
  assert(!h.session.pending&&!h.state.run.active);
  assert.equal(h.calls.filter(x=>x==='archive').length,1);
  assert(!h.calls.some(x=>['save','legacySave','hiddenPlayback','hiddenAnalysis'].includes(x)));
- assert.equal(h.raf.length,1);h.raf[0]();assert.equal(h.timers.length,1);assert(!h.calls.includes('save'));
+ assert.equal(h.raf.length,0);assert.equal(h.timers.length,1);assert(!h.calls.includes('save'));
  h.timers[0]();await Promise.resolve();assert.equal(h.calls.filter(x=>x==='save').length,1);
 });
 
 test('Basic delayed save does not persist a replaced result',async()=>{
  const h=fixture();h.complete();assert.equal(await h.ready,true);
- h.tab.results=null;h.raf[0]();h.timers[0]();await Promise.resolve();assert(!h.calls.includes('save'));
+ h.tab.results=null;h.timers[0]();await Promise.resolve();assert(!h.calls.includes('save'));
 });
 
 test('Basic validation failure releases the run without archiving or scheduling a save',async()=>{

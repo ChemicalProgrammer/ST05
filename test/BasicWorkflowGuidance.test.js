@@ -16,7 +16,7 @@ function harness(){
   w.STIcons={svg:name=>`<svg data-icon="${name}"></svg>`};w.requestAnimationFrame=callback=>frames.push(callback);w.matchMedia=()=>({matches:false});
   el('minimal-optimization').scrollIntoView=options=>scrolls.push(options);
   const node=(tag,text,cls)=>{const element=w.document.createElement(tag);if(text)element.textContent=text;if(cls)element.className=cls;return element;};
-  const context={window:w,document:w.document,state,el,node,reviewRequired:()=>false,busy:()=>locked,sourceSignature:()=> 'signature',ownerKey:()=>key,isMinimal:()=>true,expandForAction:()=>{},progress:()=>{},completedOutcome:o=>o.status==='NO_ELIGIBLE_TARGETS',ownedScenarioResult:(e,_sim,tiers)=>tiers.includes(e.tier)};
+  const context={setTimeout:fn=>frames.push(fn),jointOptimization:false,result:()=>sim.results,window:w,document:w.document,state,el,node,reviewRequired:()=>false,busy:()=>locked,sourceSignature:()=> 'signature',ownerKey:()=>key,isMinimal:()=>true,expandForAction:()=>{},progress:()=>{},completedOutcome:o=>o.status==='NO_ELIGIBLE_TARGETS',ownedScenarioResult:(e,_sim,tiers)=>tiers.includes(e.tier)};
   const helper=source.slice(source.indexOf('  function inputReady('),source.indexOf('  function sync(current)'));
   const api=new Function(...Object.keys(context),`let guidedRun=null,runProgress=0;const tiers=['ZERO','MEDIUM','HIGH'];`+helper+`return {syncGuidance,inputReady,begin(previous){guidedRun={key:ownerKey(),previous};},cancel(){guidedRun=null;}};`)(...Object.values(context));
   return {dom,w,el,sim,state,api,frames,scrolls,lock:v=>locked=v,valid:v=>valid=v,key:v=>key=v};
@@ -26,7 +26,7 @@ test('Basic shows completed and pending steps and highlights only the available 
     h.api.syncGuidance(h.sim,null,false,false,false);
     assert(h.el('minimal-run').classList.contains('minimal-next-step'));
     assert.equal(h.el('minimal-equipment').querySelector('.minimal-step-state').dataset.complete,'true');
-    assert.equal(h.el('minimal-equipment').querySelector('svg').dataset.icon,'check');
+    assert.equal(h.el('minimal-equipment').querySelector('svg').dataset.icon,'checkCircle');
     h.valid(false);h.api.syncGuidance(h.sim,null,false,false,false);
     assert(!h.el('minimal-run').classList.contains('minimal-next-step'));
     assert.equal(h.el('minimal-equipment').querySelector('.minimal-step-state').dataset.complete,'false');
@@ -44,7 +44,8 @@ test('Basic shows completed and pending steps and highlights only the available 
 });
 test('completion scroll happens once after all rounds and never on restore, cancellation or an owner change',()=>{
  const h=harness();try{
-  const previous={},completed={};
+  const previous={},completed=h.sim.results={};
+  Object.defineProperty(h.w.document,"hidden",{value:false});
   h.api.syncGuidance(h.sim,completed,false,true,false);assert.equal(h.frames.length,0);
   h.api.begin(previous);h.api.syncGuidance(h.sim,completed,true,true,false);assert.equal(h.frames.length,0);
   h.api.syncGuidance(h.sim,completed,false,true,false);assert.equal(h.frames.length,1);

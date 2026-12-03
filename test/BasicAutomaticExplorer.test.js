@@ -209,16 +209,26 @@ test('Basic short negative screen exits without spending full-horizon simulation
     assert.match(h.cards.ZERO.querySelector('.scenario-result-notice').textContent,/Physical confirmation not performed/);
   }finally{h.close();}
 });
-test('Basic deadline interrupts calculation without marking the candidate confirmed',async()=>{
-  const h=harness({reliability:false});try{
-    h.w.ST_SCENARIO_SEARCH_LIMITS.basicTimeLimitMs=1;
-    const result=await h.cards.ZERO._runMinimalSearch();
-    assert.equal(result.status,'SEARCH_BUDGET_REACHED',JSON.stringify(result));
-    const entry=h.sim.whatIf.evaluations.find(e=>e.tier==='ZERO');
-    assert.equal(entry.independentCheck,null);assert.equal(entry.stopReason,'BASIC_TIME_LIMIT');
-    assert(h.cards.ZERO.querySelector('.scenario-create').disabled);
-    assert.match(h.cards.ZERO.querySelector('.scenario-result-notice').textContent,/Time limit reached/);
-  }finally{h.close();}
+test('Basic finishes the same trials after a wall-clock delay',async()=>{
+  const plans=[];
+  for(const delayed of [false,true]){
+    const h=harness({reliability:true});
+    try{
+      h.w.STLinePerformance={designProfile:()=>({points:[]})};
+      if(delayed){
+        let milliseconds=0;
+        const now=h.w.Date.now.bind(h.w.Date);
+        h.w.Date.now=()=>now()+milliseconds;
+        const simulate=h.w.SimulatorEngine.simulateBatch;
+        h.w.SimulatorEngine.simulateBatch=(...args)=>{milliseconds+=900000;return simulate(...args);};
+      }
+      const entry=await search(h,'HIGH');
+      assert(h.calls.length>0);
+      assert(!['SEARCH_BUDGET_REACHED','ERROR','CANCELLED'].includes(entry.status));
+      plans.push(JSON.stringify([entry.status,entry.evaluatedChanges,h.calls.map(call=>call.run)]));
+    }finally{h.close();}
+  }
+  assert.equal(plans[0],plans[1]);
 });
 
 test('Basic displays a provisional estimate while the full-horizon candidate is being ranked',async()=>{

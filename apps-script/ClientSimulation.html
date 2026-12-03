@@ -779,11 +779,10 @@
       function text(){preview.coverage.includedEquipment=preview.equipment.length;return JSON.stringify(preview,null,2);}var json=text();while(json.length>64000&&preview.equipment.length){preview.equipment.pop();json=text();}if(json.length>64000){preview.summary=compact(result.summary,0);preview.batch=undefined;json=text();}document.getElementById('simulation-json-preview').value=json;
     }
     function scheduleCompactResultSave(session,tab,stored){
-      // Let the compact KPI cards paint before serializing the complete case
+      // Yield before serializing the complete case
       // or contacting Drive. Do not save a stale result after navigation/edit.
       var save=function(){if(roundSessionActive(session)&&activePersistentSimulation()===tab&&tab.results===stored)flushCase(true).catch(showError);};
-      if(document.visibilityState==='visible'&&typeof window.requestAnimationFrame==='function')window.requestAnimationFrame(function(){setTimeout(save,0);});
-      else setTimeout(save,0);
+      setTimeout(save,0);
     }
     function persistRoundResult(session,result,status){
       if(!roundSessionActive(session))return;

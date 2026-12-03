@@ -203,10 +203,18 @@ window.STMinimalMode=(function(){
     if(Array.isArray(entries))sim.whatIf.evaluations=entries.filter(entry=>!ownedScenarioResult(entry,sim,scope));
   }
   let tierMessage=false;
+  async function exitBeforeCalculation(element){
+    if(document.hidden||!element||!window.STMotion?.exit)return;
+    let hidden;
+    const background=new Promise(resolve=>{hidden=()=>{if(document.hidden)resolve();};});
+    document.addEventListener('visibilitychange',hidden);
+    try{await Promise.race([window.STMotion.exit(element),background]);}
+    finally{document.removeEventListener('visibilitychange',hidden);}
+  }
   function exitScenarioResults(sim,card){
     if(!sim.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim)))return;
     var grid=card||el('minimal-scenario-cards');
-    if(grid?.getClientRects?.().length)return window.STMotion?.exit(grid);
+    if(grid?.getClientRects?.().length)return exitBeforeCalculation(grid);
   }
   function clearScenarios(){
     var grid=el('minimal-scenario-cards');grid.replaceChildren();show('minimal-scenario-cards',false);scenarioOwner=scenarioResult=null;
@@ -738,9 +746,9 @@ window.STMinimalMode=(function(){
     if(guidedRun&&guidedRun.key===ownerKey()&&finished&&!busy()&&!state.saving&&editable&&r!==guidedRun.previous){
       const key=guidedRun.key;guidedRun=null;runProgress=100;progress('minimal-run-progress',100);
       expandForAction('minimal-optimization');
-      window.requestAnimationFrame(()=>{
-        if(ownerKey()!==key||busy()||!isMinimal())return;
-        el('minimal-optimization').scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
+      setTimeout(()=>{
+        if(ownerKey()!==key||busy()||!isMinimal()||result()!==r)return;
+        if(!document.hidden)el('minimal-optimization').scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
         if(jointOptimization&&result()===r)startSearch();
       });
     }
@@ -837,7 +845,7 @@ window.STMinimalMode=(function(){
     guidedRun={key:ownerKey(),previous:sim.results};
     starting=true;runStopRequested=false;runStopTask=null;runStartedAt=performance.now();runProgress=0;searchMessage='';resultKey='';resetRoundView();
     try{
-      await Promise.all([exitScenarioResults(sim),sim.whatIf?.jointOptimization&&window.STMotion?.exit(el('minimal-joint-actions'))]);
+      await Promise.all([exitScenarioResults(sim),sim.whatIf?.jointOptimization&&exitBeforeCalculation(el('minimal-joint-actions'))]);
       if(runStopRequested||owner()!==sim)return;
       if(sim.whatIf?.evaluations?.some(entry=>ownedScenarioResult(entry,sim))){
         discardScenarioResults(sim);actions.markReset();
@@ -1368,7 +1376,7 @@ window.STMinimalMode=(function(){
     searching=true;stopRequested=false;searchStartedAt=performance.now();searchProgress=0;searchMessage='';tierMessage=false;
     try{
       workflowStep('PARETO');
-      if(sim.whatIf?.jointOptimization)await window.STMotion?.exit(el('minimal-joint-actions'));
+      if(sim.whatIf?.jointOptimization)await exitBeforeCalculation(el('minimal-joint-actions'));
       if(cancelled())return;
       sync(state);
       await new Promise(resolve=>setTimeout(resolve,0));
@@ -1455,7 +1463,6 @@ window.STMinimalMode=(function(){
       let explorationLimit=STScenarioSearch.designMechanisms?searchPlan.maxCandidates:searchPlan.maxCandidates-searchPlan.refinementReserve;
       function explorationAvailable(){
         if(done>=explorationLimit){methodology.explorationStop=done>=searchPlan.maxCandidates?'CANDIDATE_BUDGET':'SCREENING_ALLOCATION';return false;}
-        if(performance.now()-explorationStarted>=searchPlan.maxExplorationMs){methodology.explorationStop='TIME_BUDGET';return false;}
         return true;
       }
       function progressTrial(){} // Every actual batch reports through metric().
@@ -1842,12 +1849,9 @@ window.STMinimalMode=(function(){
     searching=true;searchStartedAt=performance.now();stopRequested=false;searchProgress=0;searchCompleted=0;searchTotal=work.length;searchMessage='';expandForAction('minimal-tier-optimization');sync(state);
     var failures=[],evaluated=false;
     try{
-      // Give the browser a paint before resetting cards or preparing simulation batches.
-      if(document.visibilityState==='visible'&&typeof window.requestAnimationFrame==='function'){
-        await new Promise(resolve=>window.requestAnimationFrame(()=>setTimeout(resolve,0)));
-        if(stopRequested)throw Error('Search stopped.');
-        if(ownerKey()!==key||sourceSignature(sim)!==signature)throw Error('Source inputs changed.');
-      }
+      await new Promise(resolve=>setTimeout(resolve,0));
+      if(stopRequested)throw Error('Search stopped.');
+      if(ownerKey()!==key||sourceSignature(sim)!==signature)throw Error('Source inputs changed.');
       // Reset the complete requested queue before starting its first category.
       // The single-card refresh only resets that card.
       if(work.some(card=>typeof card._prepareMinimalRestart!=='function'))throw Error('CAPEX reset is unavailable.');
@@ -1893,10 +1897,7 @@ window.STMinimalMode=(function(){
     // Let the real result cards paint before serializing evidence for Drive.
     if(searchSaving){
       try{
-        await new Promise(resolve=>{
-          if(document.visibilityState==='visible'&&typeof window.requestAnimationFrame==='function')window.requestAnimationFrame(()=>setTimeout(resolve,0));
-          else setTimeout(resolve,0);
-        });
+        await new Promise(resolve=>setTimeout(resolve,0));
         if(ownerKey()===key&&sourceSignature(sim)===signature)await actions.save();
       }catch(error){actions.error(error);}
       finally{searchSaving=false;sync(state);}

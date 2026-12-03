@@ -54,6 +54,11 @@ html[data-workspace-mode=MINIMAL] .scenario-results-dialog .scenario-compact-com
 html[data-workspace-mode=MINIMAL] .scenario-results-dialog .scenario-compact-comparison td:first-child {white-space:normal;overflow-wrap:anywhere;}
 html[data-workspace-mode=MINIMAL] .scenario-results-dialog .scenario-compact-comparison tbody tr:last-child td {border-bottom:0;}
 /* Shared cells belong to the action's row group, including later detail rows. */
+/* Each action occupies one tbody. Its merged cells end at the same
+   boundary as the ordinary cells in its final row. */
+#minimal-joint-actions .minimal-portfolio-actions > tbody > tr > :is(td,th){border-bottom:0}
+#minimal-joint-actions .minimal-portfolio-actions > tbody > tr:last-child > :is(td,th),
+#minimal-joint-actions .minimal-portfolio-actions > tbody > tr > [rowspan]{border-bottom:var(--border-width,1px) solid var(--line)}
 .minimal-portfolio-actions tbody:hover > tr > [rowspan]{background:var(--table-row-hover);}
 #minimal-joint-actions .minimal-portfolio-actions > tbody > tr[aria-selected=true] > :is(td,th),
 #minimal-joint-actions .minimal-portfolio-actions > tbody:has(tr[aria-selected=true]) > tr > [rowspan]{background:color-mix(in srgb,var(--accent) 24%,var(--surface));}

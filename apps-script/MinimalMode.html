@@ -1226,6 +1226,47 @@ window.STMinimalMode=(function(){
       });
     }
   }
+  function designConveyorReview(sim,record){
+    const details=node('details',null,'minimal-pareto-details');
+    details.append(node('summary',local('Conveyor analysis · baseline and evaluated scenario','Análisis de conveyors · base y escenario evaluado')));
+    details.addEventListener('toggle',()=>{
+      if(!details.open||details.children.length>1)return;
+      try{
+        const comparison=record.methodology.originalVerification?.[0]||record.bestTested;
+        const run=comparison?.run||sim.dynamicConfig||{},formats=run.productCatalog||[];
+        const format=formats.find(f=>f.id===(run.initialFormatId??run.initialProductId));
+        const api=window.STConveyorAnalysis;
+        const evaluated=jointModel(sim,comparison?.groups||record.groups);
+        const models=[sim,evaluated].map(model=>api.resolveProfiles(model.equipment,format,formats));
+        const table=node('table',null,'equipment-editor-table'),head=table.createTHead().insertRow();
+        for(const text of [tr('Equipment'),local('Configuration','Configuración'),local('Analysis','Análisis'),
+          local('Belt (m/s)','Banda (m/s)'),local('Recommended minimum speed (m/s)','Velocidad mínima recomendada (m/s)'),local('Installed (m)','Instalada (m)'),local('Minimum (m)','Mínima (m)'),
+          'Back-up (m)','Prime (m)',local('Recovery margin (m)','Margen de recuperación (m)'),local('Diagnosis','Diagnóstico')]){
+          const th=node('th',text);th.scope='col';head.append(th);
+        }
+        for(const [i,unit] of sim.equipment.entries()){
+          if(unit.type!=='CONVEYOR'&&unit.processData?.role!=='CONVEYOR')continue;
+          const body=table.createTBody();
+          for(const [side,model] of models.entries()){
+            const label=side?local('Evaluated scenario','Escenario evaluado'):local('Baseline','Línea base');
+            const ctx=api.worksheetContext(model,i,{origin:'SCENARIO_DESIGN_REVIEW',simulationId:sim.id});
+            const worksheet=api.calculate(ctx),g=worksheet.geometry,z=ctx.zone,row=body.insertRow();
+            const minimumSpeed=Math.max(...worksheet.profiles.map(profile=>api.recommendedSpeed(profile)));
+            if(!side){const th=node('th',unit.name);th.scope='rowgroup';th.rowSpan=2;row.append(th);}
+            row.insertCell().textContent=label;
+            const pill=api.createEvaluationButton(()=>api.open(unit.name+' · '+label,ctx));
+            api.paintEvaluationButton(pill,g);row.insertCell().append(pill);
+            for(const value of [z.conveyorSpeedMmPerSecond,minimumSpeed*1000,g.lact,g.minimumLength,z.backupSensorPositionMm,z.primeSensorPositionMm,g.recovery.value]){
+              row.insertCell().textContent=Number.isFinite(value)?number(value/1000,3):'—';
+            }
+            row.insertCell().textContent=g.status==='PASS'?'—':g.statusReason;
+          }
+        }
+        const frame=node('div',null,'app-table-frame');frame.append(table);details.append(frame);
+      }catch(error){details.append(node('p',error.message,'chart-note'));}
+    });
+    return details;
+  }
   function renderPortfolio(sim,r){
     let host=el('minimal-joint-actions');
     if(!host){host=node('div');host.id='minimal-joint-actions';el('minimal-scenario-cards').after(host);}
@@ -1372,6 +1413,7 @@ window.STMinimalMode=(function(){
     updateTotal();
     if(tableGroups.length)el('minimal-search').after(button,clone);
     wrap.append(table);host.append(wrap);
+    if(p.methodology?.policy==='DIRECT_LINE_DESIGN_V1')host.append(designConveyorReview(sim,p));
   }
   function investmentCounts(groups){
     const machines=new Set(),extensions=new Set(),controls=new Set();

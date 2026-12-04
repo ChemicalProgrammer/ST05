@@ -45,15 +45,16 @@ test('line design preserves reliability and rejects stale, unrelated or out-of-b
   assert.throws(()=>apply({...c,path:'noiseProfile.reliability.mtbfMinutes',before:22}),/INVALID_DESIGN/);
 });
 
-test('incomplete conveyor worksheet leaves missing recovery inputs intact and allows other candidates',()=>{
+test('incomplete recovery keeps its pending verdict while applying a supported belt minimum and sensor position',()=>{
   ctx.structuredClone=structuredClone;
-  const equipment=[{id:'m',name:'Machine',nominalRatePerSecond:2},{id:'belt',name:'Belt',type:'CONVEYOR',processData:{accumulation:{backupSensorPositionMm:2}}}];
+  const equipment=[{id:'m',name:'Machine',nominalRatePerSecond:2},{id:'belt',name:'Belt',type:'CONVEYOR',processData:{accumulation:{backupSensorPositionMm:2,speedMode:"MANUAL",conveyorSpeedMmPerSecond:600}}}];
   const sim={equipment};
   ctx.window.STLinePerformance={designProfile:()=>({points:[{id:'m',nativeRecommendedPerMinute:180}]})};
   ctx.window.STConveyorAnalysis={
-    resolveProfiles(models){return {models,zones:models.map(e=>({usableLengthMm:100,primeSensorPositionMm:90,backupSensorPositionMm:e.processData?.accumulation.backupSensorPositionMm}))};},
+    resolveProfiles(models){return {models,zones:models.map(e=>({conveyorSpeedMmPerSecond:e.processData?.accumulation.conveyorSpeedMmPerSecond,usableLengthMm:100,primeSensorPositionMm:90,backupSensorPositionMm:e.processData?.accumulation.backupSensorPositionMm}))};},
     worksheetContext(line,i){return {data:line.models[i].processData,zone:line.zones[i]};},
-    calculate(){return {profiles:[],geometry:{status:'NOT EVALUATED',statusReason:'Missing first-package time',lact:100,lp:10,requiredLbu:8,overflow:{partial:false},recovery:{partial:true}}};}
+    recommendedSpeed(){return .8;},
+    calculate(){return {profiles:[{}],geometry:{status:'NOT EVALUATED',statusReason:'Missing first-package time',lact:100,lp:10,requiredLbu:8,overflow:{partial:false},recovery:{partial:true}}};}
   };
   const ref=api.designReference(sim),candidate=api.applyDesign(sim,ref.group);
   assert.equal(ref.checks[0].after,'NOT EVALUATED');
@@ -61,5 +62,7 @@ test('incomplete conveyor worksheet leaves missing recovery inputs intact and al
   assert.equal(candidate.equipment[1].processData.accumulation.backupSensorPositionMm,8);
   assert.equal(equipment[1].processData.accumulation.backupSensorPositionMm,2);
   assert.equal(candidate.equipment[1].processData.accumulation.restartToFirstPackageSeconds,undefined);
-  assert.deepEqual(Array.from(ref.group.changes,c=>c.equipmentId),['m','belt']);
+  assert.equal(candidate.equipment[1].processData.accumulation.conveyorSpeedMmPerSecond,800);
+  equipment[1].processData.accumulation.conveyorSpeedMmPerSecond=950;
+  assert.ok(!api.designReference(sim).group.changes.some(c=>c.path.endsWith('conveyorSpeedMmPerSecond')));
 });

@@ -175,12 +175,13 @@ window.STScenarioConfiguration=(()=>{
             const key={lactMm:'usableLengthMm',beltSpeedMmPerSecond:'conveyorSpeedMmPerSecond'}[field]||field;
             if(key!=='manualLbaMm'&&(!Number.isFinite(zone[key])||Math.abs(zone[key]-c.after)>1e-5))throw Error(t('Effective setting differs','El ajuste efectivo difiere')+' · '+key);
           }
-          options.push({edits,status:result.status,reason:result.statusReason});
+          options.push({edits,status:result.status,reason:result.statusReason,
+            meetsMinimumSpeed:Number.isFinite(speed)&&zone.conveyorSpeedMmPerSecond+1e-7>=speed});
         }catch(error){errors.push(error.message);}
         finally{equipment[i]=installed;}
       }
       const score=status=>status==='PASS'?2:status==='AT LIMIT'?1:0;
-      options.sort((a,b)=>score(b.status)-score(a.status));
+      options.sort((a,b)=>score(b.status)-score(a.status)||Number(b.meetsMinimumSpeed)-Number(a.meetsMinimumSpeed));
       const best=options[0];
       if(best?.edits.length)preferred.push(...best.edits);
       checks.push({name:installed.name,before,after:best?.status??current.geometry.status,

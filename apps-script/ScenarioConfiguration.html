@@ -16,7 +16,7 @@ window.STScenarioConfiguration=(()=>{
   // Magnitudes are absolute changes from the current setting, in display units.
   const units={length:['m',1000],backupSensorPositionMm:['m',1000],primeSensorPositionMm:['m',1000],lpPrimeMm:['m',1000],
     blockedTimeDelaySeconds:['s',1],clearTimeDelaySeconds:['s',1],conveyorSpeedMmPerSecond:['m/s',1000],conveyorSpeedFactorPercent:['pp',1]};
-  const methods={DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
+  const methods={DESIGN:['Whole-line design · V-Graph + conveyor PASS','Diseño de línea completa · V-Graph + PASS de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
   const defaults=()=>Object.keys(kinds).map(kind=>({kind,tier:kind==='length'?'MEDIUM':kind==='replacement'?'HIGH':'ZERO',enabled:true,min:0,max:null}));
   const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
   function settings(record){
@@ -75,6 +75,81 @@ window.STScenarioConfiguration=(()=>{
     }
     return found;
   }
+  const geometryPath='processData.geometry.',accPath='processData.accumulation.';
+  const designPaths=new Set(['nominalRatePerSecond',geometryPath+'lactMm',geometryPath+'lpPrimeMm',
+    ...['usableLengthMm','primeSensorPositionMm','backupSensorPositionMm','manualLbaMm'].map(k=>accPath+k)]);
+  function readPath(unit,path){return path.split('.').reduce((value,key)=>value?.[key],unit)??null;}
+  function writeDesign(unit,path,value){
+    if(!unit||!designPaths.has(path)||!Number.isFinite(value)||value<0)throw Error('SCENARIO_INVALID_DESIGN');
+    const limits=unit.characteristics?.plantLimits?.[path]||{};
+    if(value<(limits.min??0)||value>(limits.max??Infinity))throw Error(unit.name+' · '+path+' · '+t('outside plant limits','fuera de los límites de planta'));
+    const parts=path.split('.'),key=parts.pop();
+    let obj=unit;
+    for(const part of parts){obj[part]??={};obj=obj[part];}
+    obj[key]=value;
+  }
+  function applyDesign(sim,group){
+    const equipment=structuredClone(sim.equipment),units=new Map(equipment.map(e=>[e.id,e]));
+    for(const c of group.changes){
+      const unit=units.get(c.equipmentId);
+      if(!unit||readPath(unit,c.path)!==c.before)throw Error('SCENARIO_STALE');
+      writeDesign(unit,c.path,c.after);
+    }
+    return {...sim,equipment};
+  }
+  function designReference(sim){
+    const equipment=structuredClone(sim.equipment),changes=[],checks=[];
+    const run=sim.dynamicConfig||{},formats=run.productCatalog||[];
+    const format=formats.find(f=>f.id===(run.initialFormatId??run.initialProductId));
+    const graph=window.STLinePerformance.designProfile(sim.results,sim.equipment);
+    const analysis=window.STConveyorAnalysis;
+    const resolve=()=>analysis.resolveProfiles(equipment,format,formats);
+    const sheet=(resolved,i)=>analysis.calculate(analysis.worksheetContext(resolved,i)).geometry;
+    function set(unit,path,after){
+      const before=readPath(unit,path);
+      if(before!==null&&Math.abs(before-after)<1e-9)return;
+      writeDesign(unit,path,after);
+      changes.push({equipmentId:unit.id,path,before,after,unit:path==='nominalRatePerSecond'?'units/s':'mm'});
+    }
+    for(const unit of equipment.filter(e=>e.type!=='CONVEYOR'&&e.processData?.role!=='CONVEYOR')){
+      const target=graph.points.find(p=>p.id===unit.id)?.nativeRecommendedPerMinute;
+      if(!(Number.isFinite(target)&&target>0))throw Error(unit.name+' · '+t('Missing V-Graph recommendation','Falta la recomendación del V-Graph'));
+      const rate=format?.equipment?.[unit.id]?.ratePerMinute;
+      if(rate!=null&&Math.abs(rate-target)>1e-7)throw Error(unit.name+' · '+t('The active format overrides the recommended rate','El formato activo sobrescribe la velocidad recomendada'));
+      if(run.machineMaximumSpeedEnabled!==false&&target>(unit.processData?.equipment?.maximumSpeedBpm??Infinity))throw Error(unit.name+' · '+t('Recommended rate exceeds installed maximum','La velocidad recomendada supera el máximo instalado'));
+      set(unit,'nominalRatePerSecond',target/60);
+    }
+    const resolved=resolve();
+    for(const [i,unit] of equipment.entries()){
+      if(unit.type!=='CONVEYOR'&&unit.processData?.role!=='CONVEYOR')continue;
+      const ctx=analysis.worksheetContext(resolved,i),current=analysis.calculate(ctx).geometry;
+      // Ask the worksheet for its required overflow reserve with sensor overrides removed.
+      const acc={...ctx.data.accumulation};delete acc.manualLbaMm;delete acc.backupSensorPositionMm;
+      const auto=analysis.calculate({...ctx,data:{...ctx.data,accumulation:acc}}).geometry;
+      if(!Number.isFinite(auto.minimumLength)||!Number.isFinite(auto.requiredLbu)||auto.recovery.partial)
+        throw Error(unit.name+' · '+auto.status+' · '+auto.statusReason);
+      const limits=unit.characteristics?.plantLimits||{};
+      const length=Math.max(auto.lact,Math.floor(auto.minimumLength)+1,limits[geometryPath+'lactMm']?.min??0,
+        auto.lp+(limits[accPath+'primeSensorPositionMm']?.min??0));
+      const prime=length-auto.lp,backup=auto.requiredLbu;
+      set(unit,geometryPath+'lactMm',length);
+      if(unit.processData?.accumulation?.usableLengthMm!=null)set(unit,accPath+'usableLengthMm',length);
+      set(unit,geometryPath+'lpPrimeMm',auto.lp);
+      set(unit,accPath+'primeSensorPositionMm',prime);
+      set(unit,accPath+'backupSensorPositionMm',backup);
+      if(unit.processData?.accumulation?.manualLbaMm!=null)set(unit,accPath+'manualLbaMm',prime-backup);
+      checks.push({i,name:unit.name,before:current.status,length,prime,backup});
+    }
+    const final=resolve();
+    for(const check of checks){
+      const g=sheet(final,check.i),z=final.zones[check.i];
+      if(g.status!=='PASS')throw Error(check.name+' · '+g.status+' · '+g.statusReason);
+      for(const [key,target] of [['usableLengthMm',check.length],['primeSensorPositionMm',check.prime],['backupSensorPositionMm',check.backup]])
+        if(!Number.isFinite(z[key])||Math.abs(z[key]-target)>1e-5)throw Error(check.name+' · '+key+' · '+t('Installed geometry differs from the worksheet','La geometría efectiva difiere de la hoja de análisis'));
+      check.after=g.status;
+    }
+    return {checks,group:{tier:'DESIGN',enabled:true,changes}};
+  }
   function open(record,history,save){
     if(document.querySelector('dialog[open]'))return;
     const config=settings(record),packs=structuredClone(config.packs);
@@ -130,7 +205,9 @@ window.STScenarioConfiguration=(()=>{
         }
       }
     }
-    body.append(toolbar,edit,rules,notice);
+    const designNote=make('p',t('Uses the complete line design with its original reliability.','Usa el diseño de toda la línea con su confiabilidad original.'));
+    function syncMethod(){const fixed=method.value==='DESIGN';choose.disabled=fixed;edit.hidden=rules.hidden=fixed;edit.style.display=fixed?'none':'';designNote.hidden=!fixed;}
+    method.onchange=syncMethod;syncMethod();body.append(toolbar,designNote,edit,rules,notice);
     if(history?.length){
       const table=make('table',null,'equipment-editor-table');const h=table.createTHead().insertRow();
       for(const label of [t('Package','Paquete'),t('Method','Método'),t('Trials','Ensayos'),t('Time (s)','Tiempo (s)'),t('Seed','Semilla'),t('Horizon (min)','Duración (min)'),t('Base OEE','OEE base'),t('Confirmed OEE','OEE confirmado')])h.append(make('th',label));
@@ -145,6 +222,6 @@ window.STScenarioConfiguration=(()=>{
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {settings,validate,classify,variants,open};
+  return {settings,validate,classify,variants,open,designReference,applyDesign};
 })();
 </script>

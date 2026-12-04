@@ -29,3 +29,18 @@ test('individual controls respect disabled rules and signed changes in display u
   assert.equal(api.classify(change,pack,{}).capexTier,'MEDIUM');
   pack.rules[0].enabled=false;assert.equal(api.variants(change,pack,{}).length,0);
 });
+
+test('line design preserves reliability and rejects stale, unrelated or out-of-bounds edits',()=>{
+  ctx.structuredClone=structuredClone;
+  const equipment=[{id:'m',name:'Filler',nominalRatePerSecond:4,noiseProfile:{reliability:{mtbfMinutes:22,mttrMinutes:4}},
+    characteristics:{plantLimits:{nominalRatePerSecond:{max:6}}}}];
+  const sim={equipment};
+  const c={equipmentId:'m',path:'nominalRatePerSecond',before:4,after:5};
+  const apply=change=>api.applyDesign(sim,{changes:[change]});
+  assert.equal(apply(c).equipment[0].nominalRatePerSecond,5);
+  assert.equal(sim.equipment[0].nominalRatePerSecond,4);
+  assert.deepEqual(apply(c).equipment[0].noiseProfile,equipment[0].noiseProfile);
+  assert.throws(()=>apply({...c,before:3}),/STALE/);
+  assert.throws(()=>apply({...c,after:7}),/límites/);
+  assert.throws(()=>apply({...c,path:'noiseProfile.reliability.mtbfMinutes',before:22}),/INVALID_DESIGN/);
+});

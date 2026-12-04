@@ -238,6 +238,89 @@ window.STScenarioConfiguration=(()=>{
     });
     return units;
   }
+  // Relate saved snapshots only within an isolated upstream failure on the same seed.
+  function feedEvidence(sim,source,reference){
+    const result=sim.results,rows=result.batch?.rows||[result];
+    const replays=[result.replay,...(result.batch?.replays||[])].filter(Boolean);
+    const evidence={observed:0,episodes:0,empty:0,prime:0,examples:{},feedId:null};
+    for(const row of rows){
+      const replay=replays.find(r=>r.seed===row.seed);
+      if(!replay||!Number.isFinite(row.seed))continue;
+      const zones=Object.entries(replay.zoneDefinitions||{});
+      let next=reference,route=[],visited=new Set();
+      while(next!==source&&!visited.has(next)){
+        visited.add(next);
+        const inputs=zones.filter(([,z])=>z.downstreamControlEquipmentId===next);
+        if(inputs.length!==1)break;
+        route.push(inputs[0]);next=inputs[0][1].upstreamControlEquipmentId;
+      }
+      if(next!==source||!route.length)continue;
+      const [zoneId,feed]=route[0];
+      evidence.feedId=feed.ownerEquipmentId;
+      const faults=[];
+      let complete=true;
+      for(const eq of sim.equipment){
+        const h=row.equipmentMetrics?.[eq.id]?.failureHistory;
+        if(!h?.complete||!Array.isArray(h.episodes)){complete=false;break;}
+        const a=h.fields?.indexOf('startSecond'),b=h.fields?.indexOf('endSecond');
+        if(!(a>=0&&b>=0)){complete=false;break;}
+        for(const e of h.episodes){
+          const end=e[b]===null?replay.durationSeconds:e[b];
+          if(!Number.isFinite(e[a])||!Number.isFinite(end)||end<e[a]){complete=false;break;}
+          faults.push({id:eq.id,start:e[a],end});
+        }
+      }
+      if(!complete)continue;
+      const samples=replay.samples||[];
+      const state=s=>s.equipment?.find(e=>e.id===reference)?.availabilityState;
+      faults.sort((a,b)=>a.start-b.start);
+      let previousEnd=-Infinity,i=0;
+      for(const [index,f] of faults.entries()){
+        const limit=faults[index+1]?.start??Infinity;
+        const overlaps=previousEnd>f.start||limit===f.start;
+        previousEnd=Math.max(previousEnd,f.end);
+        if(f.id!==source)continue;
+        evidence.episodes++;
+        if(overlaps)continue;
+        while(i<samples.length&&samples[i].virtualSecond<f.start)i++;
+        if(i===0||i===samples.length)continue;
+        const before=samples[i-1];
+        if(state(before)!=='RUNNING'||before.productId!==samples[i].productId)continue;
+        let lastRunning=before.virtualSecond;
+        for(let j=i;j<samples.length;j++){
+          const s=samples[j];
+          if(s.virtualSecond>=limit||s.virtualSecond>f.end||s.productId!==before.productId)break;
+          if(state(s)==='RUNNING'){lastRunning=s.virtualSecond;continue;}
+          const z=s.accumulationZones?.find(v=>v.id===zoneId);
+          if(!z||!['STARVED','WAITING_FOR_PRIME'].includes(state(s)))break;
+          const kind=z.inventoryUnits===0?'empty':state(s)==='WAITING_FOR_PRIME'&&z.waitingUnits>0&&z.prime?.configured&&z.prime.latched===false?'prime':null;
+          if(!kind)break;
+          evidence.observed++;evidence[kind]++;
+          if(!evidence.examples[kind]){
+            const pre=before.accumulationZones?.find(v=>v.id===zoneId);
+            const ex={seed:row.seed,start:f.start,inventory:pre?.inventoryUnits,unit:pre?.packageUnit,
+              lead:f.start-before.virtualSecond,low:Math.max(0,lastRunning-f.start),high:s.virtualSecond-f.start};
+            const prior=samples[i-2],rate=(a,b)=>(b.outputCount-a.outputCount)/(b.virtualSecond-a.virtualSecond);
+            if(prior&&before.productId===prior.productId&&before.virtualSecond>prior.virtualSecond&&rate(prior,before)>0){
+              let lost=false;
+              for(let k=j;k<samples.length;k++){
+                const a=samples[k-1],b=samples[k];
+                if(b.virtualSecond>=limit||b.productId!==before.productId)break;
+                if(b.virtualSecond<=a.virtualSecond)continue;
+                const actual=rate(a,b),target=rate(prior,before);
+                if(!Number.isFinite(actual)||actual<0)break;
+                if(actual<target)lost=true;
+                else if(lost&&a.virtualSecond>=f.end){ex.recovery=b.virtualSecond-f.end;break;}
+              }
+            }
+            evidence.examples[kind]=ex;
+          }
+          break;
+        }
+      }
+    }
+    return evidence.feedId?evidence:null;
+  }
   function lossAudit(sim,base,pareto){
     const result=sim.results,rows=result.batch?.rows||[result],replays=[result.replay,...(result.batch?.replays||[])].filter(Boolean);
     const windows=rows.map(row=>episodeOutput(row,replays.find(r=>r.seed===row.seed),row.durationSeconds??result.durationSeconds));
@@ -264,6 +347,8 @@ window.STScenarioConfiguration=(()=>{
       covered+=units;
       if(causes.length===3||covered>=total*.8)break;
     }
+    for(const c of causes)if(c.key===c.equipmentId+':FAILURE'&&c.equipmentId!==pareto.referenceId)
+      c.feed=feedEvidence(sim,c.equipmentId,pareto.referenceId);
     return {basis:measured?'OUTPUT_WINDOWS':'REFERENCE_EXPOSURE',completeRounds:windows.filter(Boolean).length,
       rounds:rows.length,unit:base.unitOfFlow,lineGap:base.idealOutput-base.outputCount,share:total?covered/total:0,causes};
   }
@@ -344,6 +429,6 @@ window.STScenarioConfiguration=(()=>{
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {settings,validate,classify,variants,open,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
+  return {settings,validate,classify,variants,open,feedEvidence,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
 })();
 </script>

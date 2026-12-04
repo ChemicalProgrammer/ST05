@@ -94,3 +94,20 @@ test('episode Pareto counts recovery and avoids assigning concurrent origins twi
   row.eventChains.incidentCoverage.complete=false;
   assert.equal(audit().basis,'REFERENCE_EXPOSURE');assert.equal(audit().causes[0].units,5);
 });
+
+test('feed evidence distinguishes depletion, Prime, overlapping faults and missing replay seeds',()=>{
+  const history=episodes=>({failureHistory:{complete:true,fields:['startSecond','endSecond'],episodes}});
+  const sample=(time,state,inventory,waiting,output)=>({virtualSecond:time,productId:'p',outputCount:output,
+    equipment:[{id:'ref',availabilityState:state}],accumulationZones:[{id:'zone',inventoryUnits:inventory,waitingUnits:waiting,prime:{configured:true,latched:false}}]});
+  const samples=[sample(0,'RUNNING',8,2,0),sample(5,'RUNNING',6,2,5),sample(12,'RUNNING',4,1,12),
+    sample(15,'WAITING_FOR_PRIME',3,2,12),sample(20,'RUNNING',4,1,12),sample(25,'RUNNING',6,2,17)];
+  const replay={seed:9,durationSeconds:30,samples,zoneDefinitions:{zone:{ownerEquipmentId:'belt',upstreamControlEquipmentId:'source',downstreamControlEquipmentId:'ref'}}};
+  const row={seed:9,equipmentMetrics:{source:history([[10,20]]),ref:history([])}};
+  const sim={equipment:[{id:'source'},{id:'ref'}],results:{replay,batch:{rows:[row]}}};
+  const read=()=>api.feedEvidence(sim,'source','ref');
+  const result=read();assert.equal(result.prime,1);assert.deepEqual([result.examples.prime.low,result.examples.prime.high,result.examples.prime.recovery],[2,5,5]);
+  samples[3].accumulationZones[0].waitingUnits=0;assert.equal(read().observed,0);
+  samples[3].accumulationZones[0].inventoryUnits=0;assert.equal(read().empty,1);
+  row.equipmentMetrics.ref=history([[14,null]]);assert.equal(read().observed,0);
+  row.seed=10;assert.equal(read(),null);
+});

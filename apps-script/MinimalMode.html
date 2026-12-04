@@ -871,7 +871,7 @@ window.STMinimalMode=(function(){
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){
     const p=sim?.whatIf?.jointOptimization;
-    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5','DIRECT_LINE_DESIGN_V1','OBSERVER_OUTPUT_AUDIT_V1'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
+    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5','DIRECT_LINE_DESIGN_V1','OBSERVER_OUTPUT_AUDIT_V1','OBSERVER_OUTPUT_AUDIT_V2'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
   }
   let traceOwner=null, traceResult=null, traceLines=[], traceDialog=null;
   function appendTraceRow(body,entry,index){
@@ -1283,14 +1283,35 @@ window.STMinimalMode=(function(){
       const cell=row.insertCell();cell.append(node('strong',name(c.equipmentId)+' · '+ev.label),node('div',(c.members||[]).filter(id=>id!==c.equipmentId).map(name).join(', ')));
       const example=c.examples?.[0];
       if(example)cell.append(node('div',local('Recorded episode','Episodio registrado')+' · '+number(example.start,1)+'–'+number(example.end,1)+' s · '+local('Seed','Semilla')+' '+example.seed));
-      row.insertCell().textContent=number(c.units,0)+' '+unit+' · '+number(c.share*100,1)+'%';
-      row.insertCell().textContent=c.group?describeTraceGroups(sim,[c.group])+(c.error?' · '+c.error:''):local('Check the trigger and propagation on the line before choosing an adjustment.','Verificar el disparo y la propagación en planta antes de elegir un ajuste.');
-      row.insertCell().textContent=Number.isFinite(c.delta)?number(c.delta,0)+' '+unit+' · Δ OEE '+number(c.deltaOee,2)+' pp · Δ '+local('overflow','desbordamiento')+' '+number(c.deltaOverflow,1):'—';
+      if(c.feed){
+        const f=c.feed;
+        cell.append(node('div',name(f.feedId)+' · '+local('Empty','Vacío')+' '+f.empty+' · '+local('Prime wait with queued product','Espera de Prime con producto listo')+' '+f.prime+' · '+local('Classified / faults in available replays','Clasificadas / fallas en repeticiones disponibles')+' '+f.observed+'/'+f.episodes));
+        const details=node('details');
+        details.append(node('summary',local('Observed timing','Tiempos observados')));
+        if(f.observed)cell.append(details);
+        for(const [kind,x] of Object.entries(f.examples)){
+          const inventory=Number.isFinite(x.inventory)?number(x.inventory,0)+' '+(x.unit||''):'—';
+          details.append(node('div',(kind==='empty'?local('Empty','Vacío'):'Prime')+' · '+local('Fault at','Falla en')+' '+number(x.start,1)+' s · '+local('Seed','Semilla')+' '+x.seed+' · '+inventory+' '+local('sampled before fault','muestreadas antes de la falla')+' ('+number(x.lead,1)+' s) · '+local('Feed interruption observed within','Interrupción observada entre')+' '+number(x.low,1)+'–'+number(x.high,1)+' s · '+local('Outlet rate recovery observed after repair','Recuperación del ritmo de salida observada tras reparación')+' '+(Number.isFinite(x.recovery)?number(x.recovery,1)+' s':'—')));
+        }
+      }
+      const weight=row.insertCell(),trials=[c,...(c.additionalTrials||[])];
+      weight.textContent=number(c.units,0)+' '+unit+' · '+number(c.share*100,1)+'%';
+      weight.rowSpan=cell.rowSpan=trials.length;
+      for(const [i,trial] of trials.entries()){
+        const trialRow=i?body.insertRow():row,actionCell=trialRow.insertCell(),outputCell=trialRow.insertCell();
+        actionCell.append(node('div',trial.group?describeTraceGroups(sim,[trial.group])+(trial.error?' · '+trial.error:''):local('Verify the timing and propagation on the line.','Verificar los tiempos y la propagación en planta.')));
+        outputCell.append(node('div',Number.isFinite(trial.delta)?number(trial.delta,0)+' '+unit+' · Δ OEE '+number(trial.deltaOee,3)+' pp · Δ '+local('overflow','desbordamiento')+' '+number(trial.deltaOverflow,1):'—'));
+      }
     }
     const frame=node('div',null,'app-table-frame');frame.append(table);host.append(frame);
     host.append(node('p',local('Coverage of the ranked positive losses','Cobertura de las pérdidas positivas clasificadas')+' · '+number(100*audit.share,1)+'%'));
-    const viable=audit.causes.some(c=>c.delta>0&&c.deltaOee>0&&c.deltaOverflow<=1e-6);
-    host.append(node('p',viable?local('Next: validate the leading adjustment with fresh matched seeds and check resolution sensitivity before a plant trial.','Siguiente paso: validar el mejor ajuste con semillas emparejadas nuevas y revisar sensibilidad a la resolución antes de probarlo en planta.'):local('Next: check the incident timing and the recovery at the line outlet before proposing another intervention.','Siguiente paso: verificar la secuencia del incidente y la recuperación en la salida antes de proponer otro ajuste.')));
+    const check=audit.validation;
+    if(check){
+      const ci=check.interval;
+      host.append(node('p',local('Independent validation','Validación independiente')+' · '+check.resolution+' · '+check.rounds+' '+local('paired rounds','rondas emparejadas')+' · Δ OEE '+number(check.deltaOee,3)+' pp'+(Number.isFinite(ci?.lower)?' (95%: '+number(ci.lower,3)+' … '+number(ci.upper,3)+' pp)':'')+' · Δ '+local('overflow','desbordamiento')+' '+number(check.deltaOverflow,1)+' · '+(check.supported?local('Gain reproduced. Verify the proposed setting on the line.','Mejora reproducida. Verifica en planta el ajuste propuesto.'):local('Inconclusive. Check the timing and reserve on the line.','Resultado inconcluso. Verifica los tiempos y la reserva en planta.'))));
+    }else if(audit.validationIssue)host.append(node('p',local('Independent validation pending','Validación independiente pendiente')+' · '+audit.validationIssue));
+    else host.append(node('p',local('Check the recorded fault, feed inventory and restart timing on the line.','Contrasta en planta la falla registrada, el inventario de alimentación y el instante de rearranque.')));
+
   }
   function renderPortfolio(sim,r){
     let host=el('minimal-joint-actions');
@@ -1304,7 +1325,7 @@ window.STMinimalMode=(function(){
     const p=record&&portfolio(sim);if(!p)return;
     if(p.methodology.lossAudit){
       renderLossAudit(host,sim,p.methodology.lossAudit);
-      if(!p.groups.length)return;
+      if(!p.groups.length&&!p.bestTested?.groups?.length)return;
     }
     const historicalTest=(p.methodology?.confirmation||[]).slice().sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
     const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.rejectionReason||historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
@@ -1563,18 +1584,45 @@ window.STMinimalMode=(function(){
         const used=new Set(),observations=[];
         for(const c of audit.causes){
           const available=options.filter(g=>!g.changes.some(a=>used.has(a.equipmentId+'|'+a.path)));
-          c.group=available.find(g=>g.mechanismMatches?.some(m=>m.relationKey===c.key))||
-            available.find(g=>g.changes.some(a=>c.members.includes(a.equipmentId)))||null;
+          if(c.feed){
+            const {feedId,empty,prime}=c.feed;
+            const plans=[];
+            if(empty>0){
+              const extensions=STScenarios.mediumPlan(sim).candidates.filter(g=>g.canApply!==false&&g.changes?.some(a=>a.equipmentId===feedId&&a.path==='processData.geometry.lactMm'));
+              for(const g of extensions){
+                const changes=g.changes.map(a=>{
+                  const limits=sim.equipment.find(e=>e.id===a.equipmentId)?.characteristics?.plantLimits?.[a.path];
+                  return {...a,min:limits?.min??null,max:limits?.max??null};
+                });
+                plans.push(...STScenarioConfiguration.variants({tier:g.tier,enabled:true,changes},pack,sim));
+              }
+            }
+            if(prime>0){
+              const recommendations=diagnostics.recommendations.filter(r=>r.equipmentId===feedId&&r.kind==='PRIME');
+              for(const g of STScenarioSearch.zeroOFAT(sim,{limit:0,recommendations}).groups.filter(g=>g.kind==='PRIME'&&g.equipmentId===feedId)){
+                for(const a of g.levels){
+                  const reducesReserve=a.path.endsWith('lpPrimeMm')?a.after<g.baselineEffective:a.after>g.baselineEffective;
+                  if(reducesReserve)plans.push(...STScenarioConfiguration.variants({tier:'ZERO',enabled:true,changes:[{...a,effective:g.baselineEffective}]},pack,sim));
+                }
+              }
+            }
+            const isPrime=g=>g.tier==='ZERO';
+            plans.sort((a,b)=>(Number(isPrime(b))-Number(isPrime(a)))*(prime>=empty?1:-1));
+            const permitted=plans.filter(g=>!g.changes.some(a=>used.has(a.equipmentId+'|'+a.path)));
+            c.group=permitted[0]||null;
+            const other=permitted.find(g=>isPrime(g)!==isPrime(c.group));
+            if(other)c.additionalTrials=[{group:other}];
+          }else c.group=available.find(g=>g.mechanismMatches?.some(m=>m.relationKey===c.key))||null;
           if(c.group)for(const a of c.group.changes)used.add(a.equipmentId+'|'+a.path);
         }
-        const tests=audit.causes.filter(c=>c.group);workflowStep('TEST',tests.length+' '+local('matched comparisons','comparaciones emparejadas'));
+        const tests=audit.causes.flatMap(c=>[c,...(c.additionalTrials||[])]).filter(c=>c.group);workflowStep('TEST',tests.length+' '+local('matched comparisons','comparaciones emparejadas'));
         for(const [i,c] of tests.entries()){
           if(cancelled())return;
           const groups=[c.group];let candidate;
           try{
             const model=jointModel(sim,groups);
             candidate=await STScenarioExplorer.evaluate({...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,plan.run,f=>{
-              searchProgress=Math.min(99,100*(i+f)/tests.length);searchMessage=local('Targeted trial','Prueba dirigida')+' '+(i+1)+'/'+tests.length+' · '+Math.floor(100*f)+'%';workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
+              searchProgress=70*(i+f)/tests.length;searchMessage=local('Targeted trial','Prueba dirigida')+' '+(i+1)+'/'+tests.length+' · '+Math.floor(100*f)+'%';workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
             },true,plan.inputUnit,'HIGH');
           }catch(error){if(cancelled()||!String(error.message).startsWith('SCENARIO_'))throw error;c.error=error.message;continue;}
           if(candidate.durationSeconds!==plan.baseline.durationSeconds||candidate.unitOfFlow!==plan.baseline.unitOfFlow||candidate.roundMetrics?.length!==plan.baseline.roundMetrics.length||
@@ -1585,14 +1633,35 @@ window.STMinimalMode=(function(){
           observations.push({groups,candidate,baseline:plan.baseline,run:plan.run,stage:'ORIGINAL'});
         }
         if(cancelled()||sourceSignature(sim)!==signature)return;
-        const best=observations.filter(o=>o.candidate.oee>o.baseline.oee&&o.candidate.overflowUnits<=o.baseline.overflowUnits+1e-6).sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
+        const best=observations.filter(o=>o.candidate.outputCount>o.baseline.outputCount&&o.candidate.oee>o.baseline.oee&&o.candidate.overflowUnits<=o.baseline.overflowUnits+1e-6).sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
+        if(best){
+          const validationPlan=STScenarioSearch.fullConfirmationPlan(sim,null,{rounds:3});
+          if(!validationPlan.ready)audit.validationIssue=validationPlan.reason;
+          else try{
+            const run={...validationPlan.run,numericalResolution:'PRECISE',scenarioFidelity:'PHYSICAL_PRECISE_V1'};
+            const evaluate=(model,part)=>STScenarioExplorer.evaluate({...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,run,f=>{
+              searchProgress=70+15*(part+f);searchMessage=local('Independent validation','Validación independiente')+' · '+(part===0?local('Baseline','Base'):local('Adjustment','Ajuste'))+' · '+Math.floor(f*100)+'%';workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
+            },true,plan.inputUnit,'HIGH');
+            const baseline=await evaluate(sim,0),candidate=await evaluate(jointModel(sim,best.groups),1);
+            for(const metric of [baseline,candidate])if(metric.scenarioFidelity!==run.scenarioFidelity||metric.durationSeconds!==run.durationSeconds||metric.unitOfFlow!==plan.baseline.unitOfFlow||metric.roundMetrics?.length!==run.rounds||!metric.roundMetrics.every((r,i)=>r.seed===validationPlan.confirmationSeeds[i]))throw Error('SCENARIO_COMPARISON_MISMATCH');
+            const interval=STScenarioSearch.pairedSummary(baseline,candidate).metrics.oee;
+            const deltaOverflow=candidate.overflowUnits-baseline.overflowUnits;
+            audit.validation={rounds:run.rounds,seeds:validationPlan.confirmationSeeds,resolution:run.numericalResolution,interval,deltaOverflow,
+              deltaOee:candidate.oee-baseline.oee,supported:interval?.lower>0&&candidate.outputCount>baseline.outputCount&&deltaOverflow<=1e-6};
+          }catch(error){
+            if(cancelled())return;
+            if(!String(error.message).startsWith('SCENARIO_'))throw error;
+            audit.validationIssue=error.message;
+          }
+        }
+        const review=[...observations].sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
         const groups=best?.groups||[],oee=best?.candidate.oee??plan.baseline.oee;
         if(best)groups[0].gain=oee-plan.baseline.oee;
         if(cancelled()||sourceSignature(sim)!==signature)return;
         STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());
         sim.whatIf??={};sim.whatIf.jointOptimization={signature,input:r.inputSignature,status:'LOSS_TRIAL',workflow,groups,
-          oee,base:plan.baseline.oee,bestTested:best||null,trace:traceLines.map(row=>row.map(v=>v??null)),
-          methodology:{policy:'OBSERVER_OUTPUT_AUDIT_V1',configuration:{method:'LOSS',package:structuredClone(pack)},lossAudit:audit,originalVerification:observations}};
+          oee,base:plan.baseline.oee,bestTested:best||review||null,trace:traceLines.map(row=>row.map(v=>v??null)),
+          methodology:{policy:'OBSERVER_OUTPUT_AUDIT_V2',configuration:{method:'LOSS',package:structuredClone(pack)},lossAudit:audit,originalVerification:observations}};
         sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:pack.name,method:'LOSS',tested:observations.length,seed:plan.run.seed,durationSeconds:plan.run.durationSeconds,
           resolution:plan.run.numericalResolution,finishedAt:new Date().toISOString(),elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:plan.baseline.oee,oee:best?oee:null,status:'LOSS_TRIAL'}].slice(-20);
         pendingPortfolio=null;actions.markReset();searchSaving=true;await actions.save();searchProgress=100;progress('minimal-search-progress',100);searchMessage='';return;

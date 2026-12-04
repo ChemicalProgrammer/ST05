@@ -182,6 +182,34 @@ window.STSimulation2DEngine=(function(){
     const capacity=Math.floor(belt.length/pitch);
     return Math.max(1,Math.min(capacity,Math.ceil((belt.length-belt.prime)/pitch)));
   }
+  // Active incidents share counters and observation rows. Preserve those identities across JSON saves.
+  function checkpointObserver(observer){
+    const nodes=[],ids=new Map();
+    function encode(value){
+      if(value===null||typeof value!=='object')return value;
+      if(ids.has(value))return {ref:ids.get(value)};
+      const id=nodes.length;ids.set(value,id);nodes.push(null);
+      if(value instanceof Map)nodes[id]=['map',[...value].map(([k,v])=>[encode(k),encode(v)])];
+      else if(value instanceof Set)nodes[id]=['set',[...value].map(encode)];
+      else if(Array.isArray(value))nodes[id]=['array',value.map(encode)];
+      else nodes[id]=['object',Object.entries(value).filter(([,v])=>v!==undefined).map(([k,v])=>[k,encode(v)])];
+      return {ref:id};
+    }
+    encode(observer);return {version:1,nodes};
+  }
+  function restoreObserver(saved){
+    if(saved?.version!==1||!Array.isArray(saved.nodes))return null;
+    const values=saved.nodes.map(([type])=>type==='map'?new Map():type==='set'?new Set():type==='array'?[]:Object.create(null));
+    const read=v=>v&&typeof v==='object'?values[v.ref]:v;
+    saved.nodes.forEach(([type,entries],i)=>{
+      const target=values[i];
+      if(type==='map')for(const [k,v] of entries)target.set(read(k),read(v));
+      else if(type==='set')for(const v of entries)target.add(read(v));
+      else if(type==='array')for(const v of entries)target.push(read(v));
+      else for(const [k,v] of entries)target[k]=read(v);
+    });
+    return values[0];
+  }
   function create(definitions,seed=1,checkpoint,schedule={}){
     const line=definitions.map((definition,index)=>definition.kind==='belt'
       ? {...definition,items:[],backupBlocked:false,backupElapsed:0,primeSeen:false,backupBeam:false,primeBeam:false,
@@ -285,8 +313,42 @@ window.STSimulation2DEngine=(function(){
         if(item.kind==='machine'&&saved.failureHistory?.schema!=='ST_FAILURE_HISTORY_V1')item.failureHistory=null;
       });
     }
+    const observerAPI=window.STEventChainObserver;
+    const machines=line.filter(item=>item.kind==='machine');
+    const referenceId=schedule.referenceId||machines[0]?.id;
+    const restored=time>0&&checkpoint?.observerReferenceId===referenceId?restoreObserver(checkpoint.observer):null;
+    const observer=observerAPI&&referenceId?(restored||observerAPI.create(referenceId)):null;
+    const observationStart=restored?(checkpoint.observationStart||0):time;
+    if(observer&&!restored&&time>0){
+      for(const item of machines)observer.lastScrap.set(item.id,item.macroScrap?.actualBottles||0);
+      for(const belt of line.filter(item=>item.kind==='belt'))observer.lastOverflow.set(belt.id,belt.overflowUnits||0);
+    }
+    const readings=machines.map(m=>({id:m.id}));
+    const belts=line.flatMap((belt,i)=>belt.kind==='belt'?[{belt,up:line[i-1],down:line[i+1]}]:[]);
+    const gates=belts.map(({belt,up,down})=>({id:belt.id,equipmentId:belt.id,upstreamId:up?.id,downstreamId:down?.id}));
+    function observe(seconds){
+      for(const [i,m] of machines.entries()){
+        const row=readings[i];
+        row.state=m.state==='Ramp up'?'RAMPING_UP':m.state==='Ramp down'||m.state==='Discharging'&&m.backupSince!=null?'BACKUP_STOPPING':m.state==='Discharging'?'RUNNING':canonicalState[m.state]||'UNKNOWN';
+        row.stamp=m.state==='Failed'?m.failureCount:undefined;
+        row.scrapBottles=m.macroScrap?.actualBottles;
+      }
+      for(const [i,{belt,up,down}] of belts.entries()){
+        const gate=gates[i],tail=belt.items.at(-1);
+        const entryFull=!!tail&&tail.x-belt.packageLength/2+epsilon<belt.pitch;
+        gate.blockedGate=belt.backupBlocked||entryFull;
+        gate.emptyGate=belt.primeQueueUnits===0;
+        gate.releaseWaiting=!entryFull&&belt.backupBlocked&&!belt.backupOccupied&&belt.backupElapsed>0;
+        gate.primeWaitingWithProduct=down?.state==='Waiting for Prime'&&belt.prime!=null&&belt.primeQueueUnits>0&&!belt.primeSeen;
+        const interruption=gate.emptyGate&&up?.state==='Failed'||entryFull&&down?.state==='Failed';
+        const spill=belt.backupBlocked&&belt.overflowUnits>(observer.lastOverflow.get(belt.id)||0);
+        gate.overflowUnits=belt.overflowUnits;
+        gate.patterns=(interruption?1:0)|(spill?4:0)|(gate.releaseWaiting?16:0)|(gate.primeWaitingWithProduct?64:0);
+      }
+      observerAPI.observe(observer,{second:time-seconds,tickSeconds:seconds,machines:readings,zones:gates});
+    }
     function snapshot(){
-      return JSON.parse(JSON.stringify({time,commandIndex,stopIndex,materialAccountingComplete,counterAccountingComplete,activeStopIndex:activeStop?stops.indexOf(activeStop):-1,line:line.map((item,index)=>Object.fromEntries(
+      return JSON.parse(JSON.stringify({time,...(observer?{observer:checkpointObserver(observer),observerReferenceId:referenceId,observationStart}:{}),commandIndex,stopIndex,materialAccountingComplete,counterAccountingComplete,activeStopIndex:activeStop?stops.indexOf(activeStop):-1,line:line.map((item,index)=>Object.fromEntries(
         Object.entries(item).filter(([key])=>!Object.hasOwn(definitions[index],key))
       ))}));
     }
@@ -603,7 +665,7 @@ window.STSimulation2DEngine=(function(){
       machine.state=blocked?'Blocked':machine.produced>beforeOutput||admitted>0||outletWork||admissionWork||
         machine.resident.some(due=>due>machine.residenceClock+epsilon)||accelerating||stopping?motionState:'Starved';
     }
-    return {line,snapshot,configure,control,failureHistory:item=>reliability.snapshotFailureHistory(item.failureHistory),failureOverlap:()=>reliability.summarizeFailureOverlap(line.filter(item=>item.kind==='machine').map(item=>item.failureHistory),time),accountingSnapshot:(item,detail=true)=>accountingSnapshot(item,time,detail),get time(){return time;},get materialAccountingComplete(){return materialAccountingComplete;},step(seconds){
+    return {line,snapshot,configure,control,observations:()=>observer?{...observerAPI.snapshot(observer),observationStart,source:'2D'}:null,failureHistory:item=>reliability.snapshotFailureHistory(item.failureHistory),failureOverlap:()=>reliability.summarizeFailureOverlap(line.filter(item=>item.kind==='machine').map(item=>item.failureHistory),time),accountingSnapshot:(item,detail=true)=>accountingSnapshot(item,time,detail),get time(){return time;},get materialAccountingComplete(){return materialAccountingComplete;},step(seconds){
       while(commandIndex<commands.length&&commands[commandIndex].atVirtualSecond<=time+epsilon){
         const event=commands[commandIndex++];
         if(options.events)control(event.equipmentId,event.action);
@@ -664,6 +726,7 @@ window.STSimulation2DEngine=(function(){
         while(item.recentOutput.length&&item.recentOutput[0]<=time-5)item.recentOutput.shift();
         item.ratePerMinute=item.recentOutput.length*60/Math.min(time,5);
       }
+      if(observer)observe(seconds);
     }};
   }
   return {create,accountingSnapshot,failureHistory:item=>reliability.snapshotFailureHistory(item.failureHistory),failureOverlap:run=>reliability.summarizeFailureOverlap(run.line.filter(item=>item.kind==='machine').map(item=>item.failureHistory),run.time)};

@@ -372,6 +372,21 @@ window.STSimulation2D=(function(){
     dialog.prepend(heading,tabs,body);dialog.append(footer);document.body.append(dialog);selectAppearanceTab(0);dialog.showModal();window.addEventListener('st:theme',refresh);refresh();tabButtons[0].focus();
   }
   el('appearance')?.addEventListener('click',openAppearance);
+  el('observations')?.addEventListener('click',()=>{
+    const dialog=document.createElement('dialog'),heading=document.createElement('header');
+    const title=document.createElement('h2'),close=document.createElement('button'),body=document.createElement('div');
+    const es=document.documentElement.lang==='es';
+    dialog.className='theme-color-dialog';dialog.style.width='min(72rem, 94vw)';
+    heading.className='dialog-heading';body.className='dialog-body';
+    title.id='simulation2d-observations-title';title.textContent=es?'Observaciones de la simulación 2D':'2D simulation observations';
+    dialog.setAttribute('aria-labelledby',title.id);
+    close.type='button';close.className='secondary';close.textContent=es?'Cerrar':'Close';
+    close.onclick=()=>dialog.close();dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    window.STMinimalMode.render2DObservations(body,model?.observations?.(),definitions,defaultRun?representative.seed:seed,defaultRun?representative.round:1);
+    heading.append(title,close);dialog.append(heading,body);
+    (document.fullscreenElement||document.body).append(dialog);dialog.showModal();
+  });
+
   let camera={scale:1,x:0,y:0,fit:true};
   let activeViewport=0,renderingView=0,drawingViewports=false,viewportCount=1;
   let split={x:.5,y:.5},splitDrag=null,restoringView=false,viewSaveTimer=null;
@@ -1955,6 +1970,12 @@ window.STSimulation2D=(function(){
   function syncControls(){
     const running=runState==='Running';
     const numericalBusy=Boolean(window.STNumericalSimulationBusy?.());
+    const observations=el('observations');
+    if(observations){
+      observations.disabled=!model||!!validation;
+      observations.title=document.documentElement.lang==='es'?'Observaciones 2D':'2D observations';
+      observations.setAttribute('aria-label',observations.title);
+    }
     el('play').disabled=!!validation||running||numericalBusy;
     el('pause').disabled=runState!=='Running';
     el('stop').disabled=runState!=='Running'&&runState!=='Paused';
@@ -2043,7 +2064,7 @@ window.STSimulation2D=(function(){
     const materialBalance=valid?{unit:'BOTTLES',inputBottles:input,outputBottles:bottles,inventoryBottles,overflowBottles,
       ...(scrapConfigured?{scrapBottles}:{}),residualBottles:input-bottles-inventoryBottles-overflowBottles-scrapBottles}:null;
     return {schema:'st-simulation2d-summary-v1',controlPolicy:scrapConfigured?'PHYSICAL_FLOW_9_SCRAP3':'PHYSICAL_FLOW_9',counterPolicy:'ST_EXCLUSIVE_STATES_V1',failureOverlap:run.failureOverlap?.()??null,source,seed:finite(runSeed),round:round??null,
-      runState,durationSeconds:run.time,targetDurationSeconds:finite(limit),
+      eventChains:run.observations?.()??undefined,runState,durationSeconds:run.time,targetDurationSeconds:finite(limit),
       complete:runState==='Completed'&&Number.isFinite(limit)&&run.time>=limit-1e-8,
       outputEquipmentId:output?.equipmentId??null,outputUnit:output?.outputUnit??null,
       outputUnits:output?.producedUnits??null,outputBottles:bottles,
@@ -2323,8 +2344,9 @@ window.STSimulation2D=(function(){
     scheduleError='';
     try{nextSchedule=resolveSchedule(config);}catch(error){scheduleError=error.message;}
     const nextSignature=canonical2DSignature([revised.some(item=>item.macroStopScrapBottles>0)?'physical-flow-9-scrap3':'physical-flow-9',next,revised,nextSchedule,scheduleError]);
+    nextSchedule.referenceId=geometry?.analyzeLinePerformance?.(equipment,null)?.referenceId;
     const nextRepresentative=Number.isFinite(source?.seed)?source:null;
-    const sameCase=next===key&&nextSignature===signature;
+    const sameCase=next===key&&nextSignature===signature&&schedule.referenceId===nextSchedule.referenceId;
     if(sameCase&&nextRepresentative?.round===representative?.round&&nextRepresentative?.seed===representative?.seed){
       save=saveRecord;status();if(heightChanged&&camera.fit)fit();else draw();return;
     }

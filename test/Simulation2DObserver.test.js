@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const browser={};
+function load(name,window){
+  const html=fs.readFileSync('apps-script/'+name+'.html','utf8');
+  new Function('window',html.match(/<script>([\s\S]*?)<\/script>/)[1])(window);
+}
+load('SimulationEngine',browser);
+load('Simulation2DEngine',browser);
+const unobserved={};load('Simulation2DEngine',unobserved);
+const machine={kind:'machine',rate:2,batch:1,startDelay:0,rampSeconds:0,capacityBottles:30,residenceSeconds:0,inputBottleFactor:1,bottlesPerUnit:1};
+const definitions=[{...machine,id:'feed'},{id:'belt',kind:'belt',length:100,speed:100,packageLength:20,pitch:25,packedGap:0,prime:null,backup:null},{...machine,id:'fill'}];
+function run(engine,checkpoint){
+  const model=engine.create(definitions,1,checkpoint,{referenceId:'fill'});
+  model.configure({failures:false});return model;
+}
+function advance(model,count){for(let n=0;n<count;n++)model.step(.25);}
+test('physical starvation links to the upstream stop and preserves production and incident continuity across a save',()=>{
+  const observed=run(browser.STSimulation2DEngine),control=run(unobserved.STSimulation2DEngine);
+  for(const model of [observed,control]){advance(model,80);model.control('feed','STOP');advance(model,80);}
+  const resumed=run(browser.STSimulation2DEngine,JSON.parse(JSON.stringify(observed.snapshot())));
+  for(const model of [observed,resumed,control])advance(model,80);
+  const chains=observed.observations();
+  assert.equal(chains.observedSeconds,60);
+  assert.equal(chains.referenceId,'fill');
+  assert.ok(chains.lossGroups.some(g=>g.key==='feed:STOPPED'&&g.seconds>0&&g.links.some(l=>l.via==='belt')));
+  assert.equal(chains.lossGroups.reduce((total,g)=>total+g.seconds,0),chains.referenceLossSeconds);
+  assert.equal(chains.dynamicBottlenecks.observedSeconds,60);
+  assert.deepEqual(JSON.parse(JSON.stringify(resumed.observations())),JSON.parse(JSON.stringify(chains)));
+  assert.deepEqual(observed.snapshot().line,control.snapshot().line);
+  const legacy=run(browser.STSimulation2DEngine,control.snapshot());advance(legacy,4);
+  assert.equal(legacy.observations().observationStart,60);
+  assert.equal(legacy.observations().observedSeconds,1);
+});
+test('the Spanish 2D observation view renders the current round and its own Pareto',async()=>{
+  const {JSDOM}=await import('jsdom');
+  const dom=new JSDOM('<html lang="es"><body><main></main></body></html>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window;
+    w.STScenarioSearch=browser.STScenarioSearch;
+    w.eval(fs.readFileSync('apps-script/MinimalMode.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const model=run(browser.STSimulation2DEngine);
+    model.control('feed','STOP');advance(model,20);
+    const host=w.document.querySelector('main');
+    w.STMinimalMode.render2DObservations(host,model.observations(),definitions,22,3);
+    assert.match(host.textContent,/prioridad de Pareto/);
+    assert.match(host.textContent,/Ronda 3 \/ semilla 22/);
+    assert.match(host.textContent,/Indicador dinámico/);
+  }finally{dom.window.close();}
+});

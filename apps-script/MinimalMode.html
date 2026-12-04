@@ -501,6 +501,20 @@ window.STMinimalMode=(function(){
         t('Complete comparable temporal-chain evidence is unavailable across rounds. Local observations and saved intervals remain available. Rerun old results with the current continuous engine to observe event relationships.','No hay evidencia temporal completa y comparable entre rondas. Se conservan las observaciones locales y los intervalos disponibles. Vuelve a ejecutar los resultados antiguos con el motor continuo actual para observar las relaciones entre eventos.'),
       emptyMessage:t('No constrained reference time was observed in this accounting. Other losses may still exist.','No se observó tiempo restringido en la referencia dentro de esta cuenta. Pueden existir otras pérdidas.'),rows};
   }
+  function render2DObservations(host,chains,equipment,seed,round){
+    const es=document.documentElement.lang==='es';
+    if(!chains?.observedSeconds){
+      host.append(node('p',es?'Inicia o reanuda la simulación 2D para registrar observaciones.':'Start or resume the 2D simulation to record observations.'));
+      return;
+    }
+    const start=chains.observationStart||0,sim={equipment};
+    host.append(node('p',(es?'Intervalo observado':'Observed interval')+' · '+number(start,1)+'–'+number(start+chains.observedSeconds,1)+' s'));
+    const rounds=[{seed,round,eventChains:chains,durationSeconds:chains.observedSeconds}];
+    renderCausalObservations(host,causalObservationTable(sim,{eventChainRounds:[chains],rounds:1,durationSeconds:chains.observedSeconds}),es);
+    renderObservationTables(host,window.STScenarioSearch?.observationTables?.(rounds),sim,es);
+    renderIncidentObservations(host,rounds,sim,es);
+    renderDynamicBottleneckObservations(host,rounds,sim,es);
+  }
   function renderCausalObservations(host,data,es){
     if(!data)return;
     host.append(node('h4',data.title));
@@ -2571,6 +2585,6 @@ window.STMinimalMode=(function(){
     };
     window.addEventListener('st-language-change',()=>{tableKey=resultKey='';sync(state);});
   }
-  return {toggleBasicSection,showSearchTrace,toggleEventCatalogue,renderSearchWorkflow,setupDiagnosisColumns,diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
+  return {render2DObservations,toggleBasicSection,showSearchTrace,toggleEventCatalogue,renderSearchWorkflow,setupDiagnosisColumns,diagnosisTable,resultValues,init:init,sync:sync,isMinimal:isMinimal,busy:busy,headerProgress:headerProgress,isSearching:isSearching,openImport:openImport,searchTier:startSearch,stopSearch:stopSearch};
 })();
 </script>

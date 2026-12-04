@@ -74,8 +74,8 @@ for(const resolution of ['FAST','BALANCED','PRECISE'])test('combined '+resolutio
  assert.equal(h.saves,1);
 });
 
-test('exploration deadline retains references and continues to confirmation instead of adding neighbors forever',async()=>{
- const h=await combinedFixture({secondsPerBatch:60}),out=h.sim.whatIf.jointOptimization;assert(out);assert.equal(out.methodology.exploration.stopReason,'TIME_BUDGET');assert.equal(out.methodology.finalistSelection.protectedIndependentReferences,3);assert(h.calls.length<30);
+test('FAST advances after two minutes with only the references already screened',async()=>{
+ const h=await combinedFixture({secondsPerBatch:60}),out=h.sim.whatIf.jointOptimization;assert(out);assert.equal(out.methodology.exploration.stopReason,'TIME_BUDGET');assert.equal(out.methodology.finalistSelection.protectedIndependentReferences,1);assert(h.calls.length<=10);
 });
 
 test('failed short-window confirmation never spends full-horizon verification',async()=>{
@@ -134,4 +134,17 @@ test('TOC combined workflow screens the reference, confirms and saves history',a
  assert.equal(out.status,'CONFIRMED_IMPROVEMENT',JSON.stringify(h.traces.slice(-6)));
  assert(h.calls.every(row=>row.groups.every(g=>g.changes.every(c=>c.equipmentId==='site0'))));
  assert.equal(h.sim.whatIf.packageTrials.at(-1).method,'TOC');
+});
+
+test('FAST saves a measured TOC candidate when the final comparison exceeds ten minutes',async()=>{
+ const h=await combinedFixture({method:'TOC',secondsPerBatch:100});
+ const saved=h.sim.whatIf.jointOptimization;
+ assert.ok(saved,JSON.stringify(h.traces.slice(-2)));
+ assert.equal(saved.status,'FAST_TIME_LIMIT');
+ assert.ok(saved.bestTested?.groups.length);
+ assert.equal(saved.groups.length,0);
+ assert.equal(h.saves,1);
+ const history=h.sim.whatIf.packageTrials.at(-1);
+ assert.equal(history.elapsedSeconds,600);
+ assert.equal(history.oee,null);
 });

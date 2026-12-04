@@ -871,7 +871,7 @@ window.STMinimalMode=(function(){
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){
     const p=sim?.whatIf?.jointOptimization;
-    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5','DIRECT_LINE_DESIGN_V1'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
+    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5','DIRECT_LINE_DESIGN_V1','OBSERVER_OUTPUT_AUDIT_V1'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
   }
   let traceOwner=null, traceResult=null, traceLines=[], traceDialog=null;
   function appendTraceRow(body,entry,index){
@@ -1090,7 +1090,7 @@ window.STMinimalMode=(function(){
     const zero=STScenarioSearch.zeroOFAT(sim,{limit:0,recommendations:recommendations.filter(r=>r.tier==='ZERO')}).groups.map(g=>({
       priority:g.priority,changes:[{...g.levels[0],effective:g.baselineEffective}],tier:'ZERO'
     }));
-    const plans=[zero,STScenarios.mediumPlan(sim).candidates,STScenarios.highPlan(sim).candidates];
+    const plans=[zero,STScenarios.mediumPlan(sim).candidates,prepared?.controlsOnly?[]:STScenarios.highPlan(sim).candidates];
     function seconds(r){
       const zone=diagnostics.zones?.find(z=>z.equipmentId===r.equipmentId);
       const m=diagnostics.machines?.find(m=>m.equipmentId===r.equipmentId);
@@ -1269,6 +1269,29 @@ window.STMinimalMode=(function(){
     });
     return details;
   }
+  function renderLossAudit(host,sim,audit){
+    const name=id=>sim.equipment.find(e=>e.id===id)?.name||id;
+    const measured=audit.basis==='OUTPUT_WINDOWS',unit=audit.unit;
+    host.append(node('p',local('Mean output gap per round','Brecha media de salida por ronda')+' · '+number(audit.lineGap,0)+' '+unit));
+    host.append(node('p',measured?local('Net deficits in observed incident and recovery windows. Attribution is temporal.','Déficits netos en ventanas de incidente y recuperación. La relación es temporal.'):
+      local('Incomplete episode or output history. Priority uses exclusive reference time converted to equivalent units.','Historial de episodios o salida incompleto. La prioridad usa tiempo exclusivo de la referencia convertido a unidades equivalentes.')));
+    if(!audit.causes.length){host.append(node('p',local('Insufficient evidence for a ranked trigger. Inspect the reference counter and event coverage.','Evidencia insuficiente para priorizar un desencadenante. Revisa el contador de referencia y la cobertura del observador.')));return;}
+    const table=node('table',null,'equipment-editor-table'),head=table.createTHead().insertRow(),body=table.createTBody();
+    for(const title of [local('Trigger and affected equipment','Desencadenante y equipos afectados'),measured?local('Net deficit','Déficit neto'):local('Reference equivalents','Equivalentes de referencia'),local('Test and next step','Prueba y siguiente paso'),local('Output change per round','Cambio de salida por ronda')])head.append(node('th',title));
+    for(const c of audit.causes){
+      const row=body.insertRow(),ev=observationEvent(c.catalogId,document.documentElement.lang==='es');
+      const cell=row.insertCell();cell.append(node('strong',name(c.equipmentId)+' · '+ev.label),node('div',(c.members||[]).filter(id=>id!==c.equipmentId).map(name).join(', ')));
+      const example=c.examples?.[0];
+      if(example)cell.append(node('div',local('Recorded episode','Episodio registrado')+' · '+number(example.start,1)+'–'+number(example.end,1)+' s · '+local('Seed','Semilla')+' '+example.seed));
+      row.insertCell().textContent=number(c.units,0)+' '+unit+' · '+number(c.share*100,1)+'%';
+      row.insertCell().textContent=c.group?describeTraceGroups(sim,[c.group])+(c.error?' · '+c.error:''):local('Check the trigger and propagation on the line before choosing an adjustment.','Verificar el disparo y la propagación en planta antes de elegir un ajuste.');
+      row.insertCell().textContent=Number.isFinite(c.delta)?number(c.delta,0)+' '+unit+' · Δ OEE '+number(c.deltaOee,2)+' pp · Δ '+local('overflow','desbordamiento')+' '+number(c.deltaOverflow,1):'—';
+    }
+    const frame=node('div',null,'app-table-frame');frame.append(table);host.append(frame);
+    host.append(node('p',local('Coverage of the ranked positive losses','Cobertura de las pérdidas positivas clasificadas')+' · '+number(100*audit.share,1)+'%'));
+    const viable=audit.causes.some(c=>c.delta>0&&c.deltaOee>0&&c.deltaOverflow<=1e-6);
+    host.append(node('p',viable?local('Next: validate the leading adjustment with fresh matched seeds and check resolution sensitivity before a plant trial.','Siguiente paso: validar el mejor ajuste con semillas emparejadas nuevas y revisar sensibilidad a la resolución antes de probarlo en planta.'):local('Next: check the incident timing and the recovery at the line outlet before proposing another intervention.','Siguiente paso: verificar la secuencia del incidente y la recuperación en la salida antes de proponer otro ajuste.')));
+  }
   function renderPortfolio(sim,r){
     let host=el('minimal-joint-actions');
     if(!host){host=node('div');host.id='minimal-joint-actions';el('minimal-scenario-cards').after(host);}
@@ -1279,9 +1302,13 @@ window.STMinimalMode=(function(){
     el('minimal-portfolio-recalculate')?.remove();
     el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
+    if(p.methodology.lossAudit){
+      renderLossAudit(host,sim,p.methodology.lossAudit);
+      if(!p.groups.length)return;
+    }
     const historicalTest=(p.methodology?.confirmation||[]).slice().sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
     const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.rejectionReason||historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
-    const hasMeasuredResult=p.groups.some(g=>g.enabled)&&(!p.status||['DIRECT_COMPARISON','CONFIRMED_IMPROVEMENT'].includes(p.status));
+    const hasMeasuredResult=p.groups.some(g=>g.enabled)&&(!p.status||['LOSS_TRIAL','DIRECT_COMPARISON','CONFIRMED_IMPROVEMENT'].includes(p.status));
     const reviewOnly=!hasMeasuredResult&&!!bestTested?.groups?.length;
     const tableGroups=hasMeasuredResult?p.groups:bestTested?.groups||p.groups;
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
@@ -1289,7 +1316,7 @@ window.STMinimalMode=(function(){
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
     const draft=pendingPortfolio?.record===p?pendingPortfolio.groups:JSON.parse(JSON.stringify(tableGroups));
     const button=node('button',local('Recalculate selected adjustments','Recalcular con los ajustes seleccionados'));
-    button.id='minimal-portfolio-recalculate';button.type='button';button.disabled=locked||tableGroups.some(g=>g.tier==='DESIGN');window.STIcons?.button(button,'refresh');
+    button.id='minimal-portfolio-recalculate';button.type='button';button.disabled=locked||!!p.methodology.lossAudit||tableGroups.some(g=>g.tier==='DESIGN');window.STIcons?.button(button,'refresh');
     const clone=node('button',local('Clone simulation','Clonar simulación'));clone.id='minimal-portfolio-clone';
     clone.type='button';window.STIcons?.button(clone,'copy');
     function updateClone(){
@@ -1337,7 +1364,7 @@ window.STMinimalMode=(function(){
             copy.scenario={...copy.scenario,confirmationStatus:'UNCONFIRMED',sourceRejectionReason:bestTested.rejectionReason||null,plantValidated:false};
             copy.name=sim.name+local(' · Candidate for review',' · Candidato en revisión');
           }else{
-            copy.name=sim.name+(p.status==='DIRECT_COMPARISON'?local(' · Recommended design',' · Diseño recomendado'):local(' · Optimized',' · Optimizada'));
+            copy.name=sim.name+(p.status==='LOSS_TRIAL'?local(' · Observer trial',' · Prueba del observador'):p.status==='DIRECT_COMPARISON'?local(' · Recommended design',' · Diseño recomendado'):local(' · Optimized',' · Optimizada'));
           }
         });
       }catch(error){actions.error(error);}
@@ -1402,7 +1429,7 @@ window.STMinimalMode=(function(){
           const cell=row.insertCell();cell.style.textAlign='right';cell.textContent=value(amount);
         }
         for(const k of ['min','max']){
-          const input=node('input');input.type='number';input.step='any';input.disabled=locked||group.tier==='DESIGN';input.style.width='100%';
+          const input=node('input');input.type='number';input.step='any';input.disabled=locked||!!p.methodology.lossAudit||group.tier==='DESIGN';input.style.width='100%';
           input.value=c[k]==null?'':String(c[k]*scale);input.setAttribute('aria-label',info.equipment+' · '+info.parameter+' · '+k+' ('+unit+')');
           input.oninput=()=>{c[k]=input.value===''?null:input.valueAsNumber/scale;dirty();};
           const limitCell=row.insertCell();if(k==='max')limitCell.className='portfolio-max-limit';limitCell.append(input);
@@ -1460,7 +1487,7 @@ window.STMinimalMode=(function(){
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
     const config=STScenarioConfiguration.settings(state.activeCase),pack=config.selected;
-    const full=config.method==='DOE',designOnly=config.method==='DESIGN';
+    const full=config.method==='DOE',designOnly=config.method==='DESIGN',lossOnly=config.method==='LOSS';
     const classify=g=>g.tier==='DESIGN'?null:STScenarioConfiguration.classify(g,pack,sim);
     function allowed(groups){
       const matched=groups.map(classify);
@@ -1470,8 +1497,8 @@ window.STMinimalMode=(function(){
     const samePackage=prior?prior.method===config.method&&prior.package.id===pack.id&&JSON.stringify(prior.package.rules)===JSON.stringify(pack.rules):full&&pack.id==='current';
     const incumbent=allowed(!designOnly&&samePackage?previous?.groups.filter(g=>g.enabled)||[]:[]);
     const workflow=STScenarioSearch.createWorkflow(performance.now());
-    if(designOnly){
-      workflow.steps=[['RECOMMENDATIONS','Engineering recommendations','Recomendaciones de ingeniería'],['COMPARISON','Direct comparison','Comparación directa']]
+    if(designOnly||lossOnly){
+      workflow.steps=(lossOnly?[['PARETO','Output loss audit','Diagnóstico de pérdidas'],['TEST','Targeted trials','Pruebas dirigidas']]:[['RECOMMENDATIONS','Engineering recommendations','Recomendaciones de ingeniería'],['COMPARISON','Direct comparison','Comparación directa']])
         .map(([id,en,es],i)=>({id,en,es,number:i+1,state:'PENDING',elapsedMs:0,detail:''}));
     }
     window.STScenarioExplorer.combinedWorkflow={simulationId:sim.id,result:r,workflow};
@@ -1528,6 +1555,48 @@ window.STMinimalMode=(function(){
       const describe=groups=>describeTraceGroups(sim,groups);
       const diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
       const prioritizedLosses=(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
+      if(lossOnly){
+        const audit=STScenarioConfiguration.lossAudit(sim,plan.baseline,prioritizedLosses);
+        const options=jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses,controlsOnly:true})
+          .filter(g=>g.tier!=='HIGH'&&!g.changes.some(c=>/mtbf|mttr/i.test(c.path)))
+          .flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
+        const used=new Set(),observations=[];
+        for(const c of audit.causes){
+          const available=options.filter(g=>!g.changes.some(a=>used.has(a.equipmentId+'|'+a.path)));
+          c.group=available.find(g=>g.mechanismMatches?.some(m=>m.relationKey===c.key))||
+            available.find(g=>g.changes.some(a=>c.members.includes(a.equipmentId)))||null;
+          if(c.group)for(const a of c.group.changes)used.add(a.equipmentId+'|'+a.path);
+        }
+        const tests=audit.causes.filter(c=>c.group);workflowStep('TEST',tests.length+' '+local('matched comparisons','comparaciones emparejadas'));
+        for(const [i,c] of tests.entries()){
+          if(cancelled())return;
+          const groups=[c.group];let candidate;
+          try{
+            const model=jointModel(sim,groups);
+            candidate=await STScenarioExplorer.evaluate({...model,unitOfFlow:plan.baseline.unitOfFlow},[],cancelled,0,plan.run,f=>{
+              searchProgress=Math.min(99,100*(i+f)/tests.length);searchMessage=local('Targeted trial','Prueba dirigida')+' '+(i+1)+'/'+tests.length+' · '+Math.floor(100*f)+'%';workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
+            },true,plan.inputUnit,'HIGH');
+          }catch(error){if(cancelled()||!String(error.message).startsWith('SCENARIO_'))throw error;c.error=error.message;continue;}
+          if(candidate.durationSeconds!==plan.baseline.durationSeconds||candidate.unitOfFlow!==plan.baseline.unitOfFlow||candidate.roundMetrics?.length!==plan.baseline.roundMetrics.length||
+            !plan.baseline.roundMetrics.every((r,i)=>r.seed===candidate.roundMetrics[i].seed))throw Error('SCENARIO_COMPARISON_MISMATCH');
+          c.delta=candidate.outputCount-plan.baseline.outputCount;c.deltaOee=candidate.oee-plan.baseline.oee;
+          c.deltaOverflow=candidate.overflowUnits-plan.baseline.overflowUnits;
+          traceStep(local('Targeted trial','Prueba dirigida'),describe(groups),number(c.delta,0)+' '+audit.unit+' · Δ OEE '+number(c.deltaOee,2)+' pp');
+          observations.push({groups,candidate,baseline:plan.baseline,run:plan.run,stage:'ORIGINAL'});
+        }
+        if(cancelled()||sourceSignature(sim)!==signature)return;
+        const best=observations.filter(o=>o.candidate.oee>o.baseline.oee&&o.candidate.overflowUnits<=o.baseline.overflowUnits+1e-6).sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
+        const groups=best?.groups||[],oee=best?.candidate.oee??plan.baseline.oee;
+        if(best)groups[0].gain=oee-plan.baseline.oee;
+        if(cancelled()||sourceSignature(sim)!==signature)return;
+        STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());
+        sim.whatIf??={};sim.whatIf.jointOptimization={signature,input:r.inputSignature,status:'LOSS_TRIAL',workflow,groups,
+          oee,base:plan.baseline.oee,bestTested:best||null,trace:traceLines.map(row=>row.map(v=>v??null)),
+          methodology:{policy:'OBSERVER_OUTPUT_AUDIT_V1',configuration:{method:'LOSS',package:structuredClone(pack)},lossAudit:audit,originalVerification:observations}};
+        sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:pack.name,method:'LOSS',tested:observations.length,seed:plan.run.seed,durationSeconds:plan.run.durationSeconds,
+          resolution:plan.run.numericalResolution,finishedAt:new Date().toISOString(),elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:plan.baseline.oee,oee:best?oee:null,status:'LOSS_TRIAL'}].slice(-20);
+        pendingPortfolio=null;actions.markReset();searchSaving=true;await actions.save();searchProgress=100;progress('minimal-search-progress',100);searchMessage='';return;
+      }
       workflow.pareto=prioritizedLosses;
       workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+(prioritizedLosses.causalComplete?prioritizedLosses.chains:prioritizedLosses.states).filter(s=>s.primary).map(s=>(sim.equipment.find(e=>e.id===s.equipmentId)?.name||s.kind||s.key)+' '+Math.round(s.share*100)+'%').join(', '));
       workflowStep('FACTORS');

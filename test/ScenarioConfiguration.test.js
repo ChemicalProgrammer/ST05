@@ -79,3 +79,18 @@ test('scenario worksheet proposes zero only for missing measurements and preserv
   assert.equal(api.designWorksheet(measured,0,0),measured);
   assert.equal(empty.data.accumulation.restartToFirstPackageSeconds,undefined);
 });
+
+test('episode Pareto counts recovery and avoids assigning concurrent origins twice',()=>{
+  const incidents=[{key:'A',startSecond:0,endSecond:5,referenceLossSeconds:5},{key:'B',startSecond:20,endSecond:25,referenceLossSeconds:5}];
+  const row={seed:8,summary:{outputCount:20,idealBottleOutput:30},eventChains:{incidentCoverage:{complete:true},incidents,lossGroups:[{key:'A',seconds:5},{key:'B',seconds:5}]}};
+  const samples=[0,0,20,20].map((outputCount,i)=>({outputCount,virtualSecond:i*10}));
+  const sim={results:{batch:{rows:[row]},durationSeconds:30,replay:{seed:8,samples}}};
+  const plan={roundMetrics:[{seed:8,idealOutput:30}],unitOfFlow:'bottles',idealOutput:30,outputCount:20};
+  const pareto={causalComplete:true,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',chains:['A','B'].map(key=>({key,equipmentId:key,role:'TRIGGER',seconds:5}))};
+  const audit=()=>api.lossAudit(sim,plan,pareto);
+  assert.equal(audit().basis,'OUTPUT_WINDOWS');assert.equal(audit().causes.length,1);assert.equal(audit().causes[0].key,'B');assert.equal(audit().causes[0].units,10);
+  incidents.push({key:'A',startSecond:21,endSecond:23,referenceLossSeconds:2});
+  assert.equal(audit().causes.length,0);
+  row.eventChains.incidentCoverage.complete=false;
+  assert.equal(audit().basis,'REFERENCE_EXPOSURE');assert.equal(audit().causes[0].units,5);
+});

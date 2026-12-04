@@ -16,7 +16,7 @@ window.STScenarioConfiguration=(()=>{
   // Magnitudes are absolute changes from the current setting, in display units.
   const units={length:['m',1000],backupSensorPositionMm:['m',1000],primeSensorPositionMm:['m',1000],lpPrimeMm:['m',1000],
     blockedTimeDelaySeconds:['s',1],clearTimeDelaySeconds:['s',1],conveyorSpeedMmPerSecond:['m/s',1000],conveyorSpeedFactorPercent:['pp',1]};
-  const methods={DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
+  const methods={LOSS:['Observer · lost output and targeted trials','Observador · pérdidas de salida y pruebas dirigidas'],DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
   const defaults=()=>Object.keys(kinds).map(kind=>({kind,tier:kind==='length'?'MEDIUM':kind==='replacement'?'HIGH':'ZERO',enabled:true,min:0,max:null}));
   const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
   function settings(record){
@@ -207,6 +207,66 @@ window.STScenarioConfiguration=(()=>{
       return [{id:unit.id,name:unit.name,status:g.status,reason:g.statusReason,assumedSeconds:ctx.source?.metadata?.firstPackageAnalysisOverride?seconds:null}];
     });
   }
+  // Attribute intervals only once. A window includes the recovery up to the next
+  // incident, or the end of the round. Incidents sharing a sampling interval
+  // are inseparable unless they have the same observer key.
+  function episodeOutput(row,replay,duration){
+    const chains=row.eventChains,samples=replay?.samples;
+    const ideal=row.summary?.idealBottleOutput??row.summary?.lineRateImpactDenominatorOutput;
+    if(!chains?.incidentCoverage?.complete||!Array.isArray(chains.incidents)||!Array.isArray(samples)||samples.length<2||
+      row.seed!==replay.seed||!Number.isFinite(ideal)||ideal<=0||!(duration>0)||(row.products?.timeline?.length||0)>1)return null;
+    if(samples[0].virtualSecond!==0||samples[0].outputCount!==0||
+      Math.abs(samples.at(-1).virtualSecond-duration)>1e-5||samples.at(-1).outputCount!==row.summary.outputCount)return null;
+    if(samples.some((s,i)=>!Number.isFinite(s.outputCount)||!Number.isFinite(s.virtualSecond)||
+      (i>0&&(s.virtualSecond<=samples[i-1].virtualSecond||s.outputCount<samples[i-1].outputCount))))return null;
+    const windows=[];
+    let pos=0;
+    for(const e of chains.incidents.filter(e=>e.referenceLossSeconds>0).sort((a,b)=>a.startSecond-b.startSecond)){
+      if(!e.key||!Number.isFinite(e.startSecond)||!Number.isFinite(e.endSecond)||e.startSecond<0||e.endSecond<e.startSecond||e.endSecond>duration+1e-5)return null;
+      while(pos+1<samples.length&&samples[pos+1].virtualSecond<=e.startSecond)pos++;
+      const last=windows.at(-1);
+      if(last&&(last.start===pos||samples[pos].virtualSecond<last.end)){
+        last.keys.add(e.key);last.end=Math.max(last.end,e.endSecond);
+      }else windows.push({start:pos,end:e.endSecond,keys:new Set([e.key])});
+    }
+    const units=new Map();
+    windows.forEach((w,i)=>{
+      const start=samples[w.start],end=samples[windows[i+1]?.start??samples.length-1];
+      const net=(end.virtualSecond-start.virtualSecond)*ideal/duration-(end.outputCount-start.outputCount);
+      const key=w.keys.size===1?[...w.keys][0]:'COMPETING_ORIGINS';
+      units.set(key,(units.get(key)||0)+net);
+    });
+    return units;
+  }
+  function lossAudit(sim,base,pareto){
+    const result=sim.results,rows=result.batch?.rows||[result],replays=[result.replay,...(result.batch?.replays||[])].filter(Boolean);
+    const windows=rows.map(row=>episodeOutput(row,replays.find(r=>r.seed===row.seed),row.durationSeconds??result.durationSeconds));
+    const measured=windows.every(w=>w!==null),mapped=new Map(pareto.chains.map(c=>[c.key,c]));
+    const totals=new Map();
+    for(const [i,row] of rows.entries()){
+      const duration=row.durationSeconds??result.durationSeconds;
+      const metric=base.roundMetrics.find(m=>m.seed===row.seed);
+      const vals=measured?windows[i]:new Map((row.eventChains?.lossGroups||[]).map(g=>[g.key,g.seconds*metric?.idealOutput/duration]));
+      for(const [key,value] of vals)if(Number.isFinite(value))totals.set(key,(totals.get(key)||0)+value/rows.length);
+    }
+    const all=[...totals].filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]);
+    const total=all.reduce((sum,[,n])=>sum+n,0),causes=[];let covered=0;
+    if(pareto.causalComplete&&pareto.incidentPolicy)for(const [key,units] of all){
+      const chain=mapped.get(key);
+      if(!chain?.equipmentId||['UNRESOLVED','CONCURRENT'].includes(chain.role))continue;
+      const examples=[];
+      for(const row of rows){
+        const incident=row.eventChains?.incidents?.find(e=>e.key===key&&e.referenceLossSeconds>0);
+        if(incident){examples.push({seed:row.seed,start:incident.startSecond,end:incident.endSecond});break;}
+      }
+      causes.push({key,examples,equipmentId:chain.equipmentId,catalogId:chain.catalogId,role:chain.role,links:chain.links||[],
+        members:chain.members||[],units,share:units/total,seconds:chain.seconds});
+      covered+=units;
+      if(causes.length===3||covered>=total*.8)break;
+    }
+    return {basis:measured?'OUTPUT_WINDOWS':'REFERENCE_EXPOSURE',completeRounds:windows.filter(Boolean).length,
+      rounds:rows.length,unit:base.unitOfFlow,lineGap:base.idealOutput-base.outputCount,share:total?covered/total:0,causes};
+  }
   function open(record,history,save){
     if(document.querySelector('dialog[open]'))return;
     const config=settings(record),packs=structuredClone(config.packs);
@@ -284,6 +344,6 @@ window.STScenarioConfiguration=(()=>{
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {settings,validate,classify,variants,open,designWorksheet,designReference,applyDesign,conveyorVerdicts};
+  return {settings,validate,classify,variants,open,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
 })();
 </script>

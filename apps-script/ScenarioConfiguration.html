@@ -1,0 +1,150 @@
+<style>
+.scenario-config{--dialog-width:64rem}.scenario-config .dialog-body{display:grid;gap:.8rem}.scenario-config .config-toolbar,.scenario-config .config-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}.scenario-config .config-row{padding:.45rem;border-bottom:1px solid var(--line)}.scenario-config .config-row span{flex:1;min-width:9rem}.scenario-config input[type=number]{width:5rem}.scenario-config fieldset{border:1px solid var(--line);border-radius:var(--radius-md);min-height:3rem}.scenario-config legend{font-weight:bold}.scenario-config [draggable=true]{cursor:grab}.scenario-config .config-toolbar label{display:grid;gap:.25rem}.scenario-config .drop-active{border-color:var(--accent);background:var(--surface-hover)}
+</style>
+<script>
+window.STScenarioConfiguration=(()=>{
+  const tiers=['ZERO','MEDIUM','HIGH'];
+  const t=(en,es)=>document.documentElement.lang==='es'?es:en;
+  const kinds={
+    blockedTimeDelaySeconds:['Block delay','Retardo de bloqueo'],clearTimeDelaySeconds:['Clear delay','Retardo de liberación'],
+    backupSensorPositionMm:['Backup sensor position','Posición del sensor de bloqueo'],primeSensorPositionMm:['Prime sensor position','Posición del sensor prime'],
+    lpPrimeMm:['Prime length','Longitud prime'],conveyorSpeedMmPerSecond:['Conveyor speed','Velocidad del conveyor'],
+    conveyorSpeedFactorPercent:['Conveyor speed factor','Factor de velocidad del conveyor'],
+    length:['Conveyor extension and supporting controls','Ampliación del conveyor y controles asociados'],
+    replacement:['Machine replacement and specifications','Reemplazo de máquina y sus especificaciones']
+  };
+  // Magnitudes are absolute changes from the current setting, in display units.
+  const units={length:['m',1000],backupSensorPositionMm:['m',1000],primeSensorPositionMm:['m',1000],lpPrimeMm:['m',1000],
+    blockedTimeDelaySeconds:['s',1],clearTimeDelaySeconds:['s',1],conveyorSpeedMmPerSecond:['m/s',1000],conveyorSpeedFactorPercent:['pp',1]};
+  const methods={DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
+  const defaults=()=>Object.keys(kinds).map(kind=>({kind,tier:kind==='length'?'MEDIUM':kind==='replacement'?'HIGH':'ZERO',enabled:true,min:0,max:null}));
+  const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
+  function settings(record){
+    const saved=record?.metadata?.scenarioPackages||{};
+    const packs=[builtin(),...(saved.packs||[])];
+    return {packs,selected:packs.find(p=>p.id===saved.selected)||packs[0],method:Object.hasOwn(methods,saved.method)?saved.method:'DOE'};
+  }
+  function validate(rules){
+    for(const r of rules){
+      if(!Object.hasOwn(kinds,r.kind)||!tiers.includes(r.tier))throw Error(t('Invalid action or level.','Acción o nivel inválido.'));
+      if(units[r.kind]&&(!Number.isFinite(r.min)||r.min<0||r.max!==null&&(!Number.isFinite(r.max)||r.max<=r.min)))throw Error(t('Check the limits of each change range.','Revisa los límites de cada rango de cambio.'));
+    }
+    for(const kind of Object.keys(units)){
+      const ranges=rules.filter(r=>r.enabled&&r.kind===kind).sort((a,b)=>a.min-b.min);
+      if(ranges.some((r,i)=>i&&r.min<(ranges[i-1].max??Infinity)))throw Error(t('Active ranges overlap','Los rangos activos se superponen')+' · '+t(...kinds[kind]));
+    }
+  }
+  function classify(group,pack,sim){
+    if(pack.id==='current'){if(!group.capexTier)return group;const {capexTier,...original}=group;return original;}
+    const length=group.changes.find(c=>c.path==='processData.geometry.lactMm');
+    const replacement=group.changes.some(c=>c.interventionType==='REPLACEMENT');
+    const primary=length?[length]:replacement?[group.changes[0]]:group.changes;
+    let level=-1;
+    for(const c of primary){
+      const kind=length?'length':replacement?'replacement':c.path.split('.').pop();
+      const base=c.before??c.effective;
+      if(kind==='length'&&Number.isFinite(base)&&c.after<=base)return null;
+      const delta=Number.isFinite(base)&&units[kind]?Math.abs(c.after-base)/units[kind][1]:null;
+      const rule=pack.rules.find(r=>r.enabled&&r.kind===kind&&(!units[kind]||(delta===null?r.min===0&&r.max===null:delta>=r.min&&delta<(r.max??Infinity))));
+      if(!rule)return null;
+      level=Math.max(level,tiers.indexOf(rule.tier));
+    }
+    return level<0?null:group.capexTier===tiers[level]?group:{...group,capexTier:tiers[level]};
+  }
+  function variants(group,pack,sim){
+    const original=classify(group,pack,sim);
+    const found=original?[original]:[];
+    const length=group.changes.find(c=>c.path==='processData.geometry.lactMm');
+    const scalar=length||(group.changes.length===1?group.changes[0]:null);
+    const kind=length?'length':scalar?.path.split('.').pop();
+    const base=scalar?.before??scalar?.effective;
+    if(pack.id==='current'||!units[kind]||!Number.isFinite(base))return found;
+    const delta=Math.abs(scalar.after-base)/units[kind][1];
+    for(const r of pack.rules.filter(r=>r.enabled&&r.kind===kind)){
+      const upper=Math.min(delta,r.max??delta);
+      if(upper<=r.min||delta>=r.min&&delta<(r.max??Infinity))continue;
+      const target=base+Math.sign(scalar.after-base)*units[kind][1]*(r.min+upper)/2;
+      const changes=group.changes.map(c=>{
+        if(c===scalar)return {...c,after:target};
+        if(length&&c.equipmentId===length.equipmentId&&c.path.endsWith('SensorPositionMm'))return {...c,after:c.after*target/length.after};
+        return c;
+      });
+      if(changes.some(c=>c.min!=null&&c.after<c.min||c.max!=null&&c.after>c.max))continue;
+      const variant=classify({...group,changes},pack,sim);
+      if(variant)found.push(variant);
+    }
+    return found;
+  }
+  function open(record,history,save){
+    if(document.querySelector('dialog[open]'))return;
+    const config=settings(record),packs=structuredClone(config.packs);
+    let selected=packs.find(p=>p.id===config.selected.id),drag=null;
+    function make(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;}
+    function button(label,run){const b=make('button',label,'ghost');b.type='button';b.onclick=run;return b;}
+    const dlg=make('dialog',null,'scenario-config'),head=make('header',null,'dialog-heading'),body=make('div',null,'dialog-body'),footer=make('footer',null,'dialog-actions');
+    const title=make('h2',t('Combined scenario configuration','Configuración de escenarios combinados'));title.id='scenario-config-title';dlg.setAttribute('aria-labelledby',title.id);head.append(title);
+    const toolbar=make('div',null,'config-toolbar');
+    function field(parent,label,input){const l=make('label',label);input.setAttribute('aria-label',label);l.append(input);parent.append(l);}
+    function option(select,value,label){const o=make('option',label);o.value=value;select.append(o);}
+    const choose=make('select'),method=make('select'),name=make('input'),rules=make('div'),notice=make('div');notice.setAttribute('role','alert');
+    field(toolbar,t('Consideration package','Paquete de consideraciones'),choose);
+    field(toolbar,t('Method','Método'),method);for(const [id,names] of Object.entries(methods))option(method,id,t(...names));method.value=config.method;
+    const edit=make('div',null,'config-toolbar');
+    field(edit,t('Package name','Nombre del paquete'),name);name.maxLength=80;
+    name.oninput=()=>{selected.name=name.value;choose.selectedOptions[0].textContent=name.value;};
+    edit.append(button(t('Duplicate package','Duplicar paquete'),()=>{
+      selected={id:crypto.randomUUID(),name:selected.name+t(' (copy)',' (copia)'),rules:structuredClone(selected.rules)};
+      packs.push(selected);refresh();name.select();name.focus();
+    }));
+    function refresh(){choose.replaceChildren();for(const p of packs)option(choose,p.id,p.name);choose.value=selected.id;name.value=selected.name;name.disabled=selected.id==='current';render();}
+    choose.onchange=()=>{selected=packs.find(p=>p.id===choose.value);refresh();notice.textContent='';};
+    function move(row,tier){
+      const from=rules.querySelector('[data-index="'+selected.rules.indexOf(row)+'"]').getBoundingClientRect();row.tier=tier;render();
+      const el=rules.querySelector('[data-index="'+selected.rules.indexOf(row)+'"]'),to=el.getBoundingClientRect();
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)el.animate([{transform:'translate('+ (from.left-to.left)+'px,'+(from.top-to.top)+'px)',opacity:.6},{transform:'none',opacity:1}],{duration:230,easing:'ease-out'});
+      el.querySelector('select')?.focus({preventScroll:true});
+    }
+    function render(){
+      rules.replaceChildren();const locked=selected.id==='current';
+      for(const tier of tiers){
+        const box=make('fieldset');box.append(make('legend',tier+' CAPEX'));rules.append(box);
+        box.ondragover=e=>{if(drag&&!locked){e.preventDefault();box.classList.add('drop-active');}};
+        box.ondragleave=()=>box.classList.remove('drop-active');
+        box.ondrop=e=>{e.preventDefault();if(drag&&!locked)move(drag,tier);drag=null;};
+        for(const [i,row] of selected.rules.entries()){
+          if(row.tier!==tier)continue;
+          const line=make('div',null,'config-row');line.dataset.index=i;line.draggable=!locked;line.ondragstart=e=>{drag=row;e.dataTransfer.setData('text/plain',String(i));};line.ondragend=()=>{drag=null;box.classList.remove('drop-active');};
+          const check=make('input');check.type='checkbox';check.checked=row.enabled;check.disabled=locked;check.setAttribute('aria-label',t(...kinds[row.kind]));check.onchange=()=>row.enabled=check.checked;
+          if(!locked){const handle=make('strong','⠿');handle.title=t('Drag to another CAPEX level','Arrastrar a otro nivel CAPEX');handle.draggable=true;line.append(handle);}
+          line.append(check,make('span',t(...kinds[row.kind])));
+          if(units[row.kind]){
+            for(const key of ['min','max']){
+              const inp=make('input');inp.type='number';inp.step='any';inp.min='0';inp.disabled=locked;inp.value=row[key]??'';inp.placeholder=key==='min'?'0':'∞';
+              field(line,key==='min'?t('Change ≥ ','Cambio ≥ ')+units[row.kind][0]:t('Change < ','Cambio < ')+units[row.kind][0],inp);
+              inp.oninput=()=>row[key]=inp.validity.badInput?NaN:inp.value===''?(key==='min'?0:null):inp.valueAsNumber;
+            }
+            if(!locked)line.append(button(t('Duplicate range','Duplicar rango'),()=>{selected.rules.splice(i+1,0,{...row,enabled:false});render();}),button(t('Remove','Quitar'),()=>{if(selected.rules.filter(r=>r.kind===row.kind).length===1){row.enabled=false;}else selected.rules.splice(i,1);render();}));
+          }
+          if(!locked){const target=make('select');for(const id of tiers)option(target,id,id);target.value=tier;target.setAttribute('aria-label',t('Move to CAPEX level','Mover al nivel CAPEX'));target.onchange=()=>move(row,target.value);line.append(target);}
+          box.append(line);
+        }
+      }
+    }
+    body.append(toolbar,edit,rules,notice);
+    if(history?.length){
+      const table=make('table',null,'equipment-editor-table');const h=table.createTHead().insertRow();
+      for(const label of [t('Package','Paquete'),t('Method','Método'),t('Trials','Ensayos'),t('Time (s)','Tiempo (s)'),t('Seed','Semilla'),t('Horizon (min)','Duración (min)'),t('Base OEE','OEE base'),t('Confirmed OEE','OEE confirmado')])h.append(make('th',label));
+      const tbody=table.createTBody();for(const item of history.slice().reverse()){const row=tbody.insertRow();for(const v of [item.name,t(...methods[item.method]),item.tested,Math.round(item.elapsedSeconds),item.seed,item.durationSeconds/60,item.baseline.toFixed(2)+'%',item.oee==null?'—':item.oee.toFixed(2)+'%'])row.insertCell().textContent=v;}body.append(table);
+    }
+    const submit=button(t('Save','Guardar'),async()=>{
+      try{
+        if(new Set(packs.map(p=>p.name.trim().toLowerCase())).size!==packs.length)throw Error(t('Use a different name for each package.','Usa un nombre distinto para cada paquete.'));
+        for(const p of packs){if(!p.name.trim())throw Error(t('Enter a package name.','Escribe un nombre para el paquete.'));validate(p.rules);}
+        submit.disabled=true;await save({selected:selected.id,method:method.value,packs:packs.filter(p=>p.id!=='current')});dlg.close();
+      }catch(error){notice.textContent=error.message;submit.disabled=false;}
+    });
+    footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
+  }
+  return {settings,validate,classify,variants,open};
+})();
+</script>

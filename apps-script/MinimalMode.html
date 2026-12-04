@@ -1079,7 +1079,7 @@ window.STMinimalMode=(function(){
     return groups.flatMap(g=>g.changes.map(c=>{
       const info=STWhatIf.changeInfo(c,sim.equipment),[scale,unit]=scaledChange(c);
       const value=x=>x==null?'—':number(x*scale,5);
-      return g.tier+' · '+info.equipment+' · '+tr(info.parameter)+' '+value(c.before??c.effective)+' → '+value(c.after)+' '+unit;
+      return (g.capexTier||g.tier)+' · '+info.equipment+' · '+tr(info.parameter)+' '+value(c.before??c.effective)+' → '+value(c.after)+' '+unit;
     })).join(' + ');
   }
 
@@ -1349,7 +1349,7 @@ window.STMinimalMode=(function(){
         if(!index){
           const check=node('input');check.type='checkbox';check.checked=group.enabled;check.disabled=locked;
           check.setAttribute('aria-label',labels[0]+' · '+info.equipment);check.onchange=()=>{group.enabled=check.checked;dirty();};const includeCell=grouped();includeCell.style.textAlign='center';check.style.margin='0';includeCell.append(check);
-          grouped().textContent=tr({ZERO:'Zero CAPEX',MEDIUM:'Medium CAPEX',HIGH:'High CAPEX'}[group.tier]);
+          grouped().textContent=tr({ZERO:'Zero CAPEX',MEDIUM:'Medium CAPEX',HIGH:'High CAPEX'}[group.capexTier||group.tier]);
         }
         const value=x=>x==null?'—':number(x*scale,5)+' '+unit;
         row.insertCell().textContent=info.equipment;
@@ -1377,6 +1377,12 @@ window.STMinimalMode=(function(){
     const machines=new Set(),extensions=new Set(),controls=new Set();
     for(const group of groups){
       for(const c of group.changes){
+        if(group.capexTier){
+          if(group.capexTier==='HIGH')machines.add(c.equipmentId);
+          else if(group.capexTier==='MEDIUM')extensions.add(c.equipmentId);
+          else controls.add(c.equipmentId+'|'+c.path);
+          continue;
+        }
         if(c.interventionType==='REPLACEMENT'||(c.originTier||group.tier)==='HIGH')machines.add(c.equipmentId);
         else if(c.interventionType==='ACCUMULATION'||(c.originTier||group.tier)==='MEDIUM')extensions.add(c.equipmentId);
         else controls.add(c.equipmentId+'|'+c.path);
@@ -1409,7 +1415,16 @@ window.STMinimalMode=(function(){
     if(busy()||state.saving||state.activeCase?.archived||!result()||actions.capturePlantLimits?.()===false)return;
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
-    const incumbent=portfolio(sim)?.groups.filter(g=>g.enabled);
+    const config=STScenarioConfiguration.settings(state.activeCase),pack=config.selected;
+    const full=config.method==='DOE';
+    const classify=g=>STScenarioConfiguration.classify(g,pack,sim);
+    function allowed(groups){
+      const matched=groups.map(classify);
+      return matched.every(Boolean)?matched:null;
+    }
+    const previous=portfolio(sim),prior=previous?.methodology?.configuration;
+    const samePackage=prior?prior.method===config.method&&prior.package.id===pack.id&&JSON.stringify(prior.package.rules)===JSON.stringify(pack.rules):full&&pack.id==='current';
+    const incumbent=allowed(samePackage?previous?.groups.filter(g=>g.enabled)||[]:[]);
     const workflow=STScenarioSearch.createWorkflow(performance.now());
     window.STScenarioExplorer.combinedWorkflow={simulationId:sim.id,result:r,workflow};
     function workflowStep(id,detail='',status='RUNNING'){STScenarioSearch.advanceWorkflow(workflow,id,performance.now(),detail,status);window.STMinimalMode?.renderSearchWorkflow?.(workflow);}
@@ -1433,8 +1448,9 @@ window.STMinimalMode=(function(){
       const priorityEquipmentIds=(prioritizedLosses.chains||[]).filter(c=>c.primary&&c.equipmentId&&!['CONCURRENT','UNRESOLVED'].includes(c.role)).map(c=>c.equipmentId);
       const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value,{priorityEquipmentIds,results:sim.results,requiredDesignPoints:16});
       const screen=searchPlan.explorationRun;
-      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature);
-      const candidates=draft||jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses});
+      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
+      if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
+      const candidates=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
       const designBudget=Math.max(2,searchPlan.maxCandidates-benchmarks.length-(incumbent?.length?1:0)+1);
       const selection=!draft&&STScenarioSearch.selectMechanisms?STScenarioSearch.selectMechanisms(candidates,prioritizedLosses,{maxFactors:Math.min(8,Math.max(2,Math.floor((designBudget-1)/2))),maxDesignPoints:designBudget}):{groups:candidates,coverage:null,deferred:[]};
       const pool=selection.groups,active=pool.filter(g=>g.enabled);
@@ -1456,9 +1472,9 @@ window.STMinimalMode=(function(){
         }
       }
       tests=[...benchmarks,...(incumbent?.length?[incumbent]:[]),...tests];
-      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
+      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
       // Full small factorials retain interactions, including weak isolated actions.
-      const screenFactors=STScenarioSearch.designMechanisms?[]:active.slice(0,3);
+      const screenFactors=config.method==='SMALL'||full&&!STScenarioSearch.designMechanisms?active.slice(0,3):[];
       for(let mask=1;!draft&&mask<2**screenFactors.length;mask++)tests.push(screenFactors.filter((_,i)=>mask&(1<<i)));
       // A packaging format can accept generic units and report normalized bottle equivalents.
       // Replay the original input unit while validating throughput against the baseline output unit.
@@ -1521,6 +1537,8 @@ window.STMinimalMode=(function(){
       }
       async function trial(groups,protectedReference=false){
         if(cancelled())throw Error('BATCH_CANCELLED');
+        groups=allowed(groups);
+        if(!groups)return;
         const id=configurationKey(groups);
         if(seen.has(id)||!groups.length||done>=candidateLimit||!protectedReference&&!explorationAvailable())return;
         seen.add(id);
@@ -1540,7 +1558,20 @@ window.STMinimalMode=(function(){
       const protectedTests=tests.slice(0,benchmarks.length+(incumbent?.length?1:0));
       const factorialTests=!draft?Array.from({length:2**screenFactors.length-1},(_,i)=>screenFactors.filter((_,j)=>(i+1)&(1<<j))):[];
       for(const groups of protectedTests)await trial(groups,true);
-      if(!draft&&STScenarioSearch.designMechanisms&&active.length){
+      if(!draft&&!full){
+        if(config.method==='SMALL'){
+          for(const groups of factorialTests)await trial(groups);
+        }else{
+          for(const g of active)await trial([g]);
+          const combined=[],fields=new Set();
+          for(const row of rank.filter(row=>row.groups.length===1&&row.oee>baseScreen).sort((a,b)=>b.oee-a.oee)){
+            const g=row.groups[0],keys=g.changes.map(c=>JSON.stringify([c.equipmentId,c.path]));
+            if(keys.some(k=>fields.has(k)))continue;
+            combined.push(g);keys.forEach(k=>fields.add(k));
+          }
+          await trial(combined);
+        }
+      }else if(!draft&&STScenarioSearch.designMechanisms&&active.length){
         const design=STScenarioSearch.designMechanisms(active,{maxDesignPoints:Math.max(2,searchPlan.maxCandidates-done+1),validateCombination:groups=>{jointModel(sim,groups);return true;}});
         methodology.experimentalDesign=design;
         workflow.experimentalDesign={type:design.type,status:design.status,model:design.model,factors:design.factors,points:design.designPoints?.length||0,deferredInteractions:design.deferredInteractions};
@@ -1563,7 +1594,7 @@ window.STMinimalMode=(function(){
         methodology.factorials.push({design,observations});
       }
       const compare=(a,b)=>b.oee-a.oee||a.groups.length-b.groups.length;
-      if(!draft){
+      if(!draft&&full){
         for(const row of rank.filter(row=>row.groups.length===2)){
           const [a,b]=row.groups;
           if(singles.has(a)&&singles.has(b))traceStep(local('Interaction','Interacción'),describe(row.groups),number(row.oee-singles.get(a)-singles.get(b)+baseScreen,3)+' pp','OEE(AB) − OEE(A) − OEE(B) + OEE(base)');
@@ -1584,7 +1615,7 @@ window.STMinimalMode=(function(){
 
         for(let mask=1;mask<2**benchmarks.length;mask++){
           const chosen=benchmarks.filter((_,i)=>mask&(1<<i)),groups=chosen.flat();
-          await trial(groups);
+          if(full||chosen.length===1)await trial(groups);
           if(chosen.length===1){
             const key=configurationKey(groups);
             const option=rank.find(row=>configurationKey(row.groups)===key);
@@ -1592,7 +1623,7 @@ window.STMinimalMode=(function(){
           }
         }
       }
-      if(!draft){
+      if(!draft&&full){
         if(incumbent?.length){
           await trial(incumbent);
         }
@@ -1633,7 +1664,7 @@ window.STMinimalMode=(function(){
       explorationLimit=searchPlan.maxCandidates;
       if(methodology.explorationStop==='SCREENING_ALLOCATION')delete methodology.explorationStop;
       const lead=rank.slice().sort(compare)[0];
-      if(lead&&!draft&&explorationAvailable()){
+      if(lead&&!draft&&full&&explorationAvailable()){
         const continuous=lead.groups.flatMap(g=>g.changes).filter(c=>!c.external&&!c.analysisOnly&&Number.isFinite(c.before)&&c.before!==c.after).slice(0,searchPlan.continuousFactors);
         const factors=continuous.map(c=>({...c,low:Math.min(c.before,c.after),high:Math.max(c.before,c.after)}));
         const design=factors.length?STScenarioDOE.design(factors):null;
@@ -1642,11 +1673,14 @@ window.STMinimalMode=(function(){
         const surface=design&&STScenarioSearch.surfacePlan(design,fixed);
         if(surface?.ready){
           function regroup(changes){
-            // Keep atomic investments together with their supporting controls.
-            const tier=lead.groups.some(g=>g.tier==='HIGH')?'HIGH':lead.groups.some(g=>g.tier==='MEDIUM')?'MEDIUM':'ZERO';
-            // Medium and High are separate interventions when both are present.
-            return changes.reduce((out,c)=>{const kind=c.originTier==='MEDIUM'?'MEDIUM':c.originTier==='HIGH'?'HIGH':tier;
-              let group=out.find(g=>g.tier===kind);if(!group){group={tier:kind,enabled:true,changes:[]};out.push(group);}group.changes.push(c);return out;},[]);
+            const grouped=new Map();
+            for(const c of changes){
+              const tier=c.originTier||lead.groups.find(g=>g.changes.some(field=>field.equipmentId===c.equipmentId&&field.path===c.path))?.tier||'ZERO';
+              const key=JSON.stringify([tier,c.equipmentId,c.packageId||c.path]);
+              if(!grouped.has(key))grouped.set(key,{tier,enabled:true,changes:[]});
+              grouped.get(key).changes.push(c);
+            }
+            return [...grouped.values()];
           }
           const observations=[];
           for(const point of design.designPoints){
@@ -1679,14 +1713,14 @@ window.STMinimalMode=(function(){
       }
       const byScreen=(a,b)=>Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,a.metrics))-Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,b.metrics))||compare(a,b);
       const bestInScope=limit=>rank.filter(row=>scopeLevel(row.groups)<=limit).sort(byScreen)[0];
-      if(!draft&&hasCandidates){
+      if(!draft&&full&&hasCandidates){
         // Keep the original unrestricted DOE intact. Budget additional, bounded trials per ceiling.
         function reserve(trials){candidateLimit+=trials;phase.total+=trials;}
         function screen(groups){return trial(groups,true);}
         const source=[...benchmarks.flat(),...candidates];
         const distinct=items=>[...new Map(items.map(g=>[configurationKey([g]),g])).values()];
-        const controls=distinct(source.filter(g=>scopeLevel([g])===0));
-        const extensions=distinct(source.filter(g=>scopeLevel([g])===1));
+        const controls=distinct(source.filter(g=>g.tier==='ZERO'));
+        const extensions=distinct(source.filter(g=>g.tier==='MEDIUM'));
         const field=c=>c.equipmentId+'|'+c.path;
         function addControl(groups,control){
           const adjusted=new Map(control.changes.map(c=>[field(c),c])),used=new Set();
@@ -1721,15 +1755,16 @@ window.STMinimalMode=(function(){
         const zero=bestInScope(0)?.groups||[];
         reserve(16);
         for(const extension of extensions.slice(0,4)){
-          let merged=[extension];
-          for(const control of zero)merged=addControl(merged,control);
+          const extensionSites=new Set(extension.changes.map(c=>c.equipmentId));
+          let merged=[...zero.filter(g=>g.tier!=='ZERO'&&!g.changes.some(c=>extensionSites.has(c.equipmentId))),extension];
+          for(const control of zero.filter(g=>g.tier==='ZERO'))merged=addControl(merged,control);
           const earlier=bestInScope(1)?.groups;
           await screen(merged);
           if(earlier&&scopeLevel(earlier)===1){
             const occupied=new Set(extension.changes.map(c=>c.equipmentId));
-            const remaining=earlier.filter(g=>scopeLevel([g])===0||!g.changes.some(c=>occupied.has(c.equipmentId)));
-            let combined=[...remaining.filter(g=>scopeLevel([g])>0),extension];
-            for(const control of remaining.filter(g=>scopeLevel([g])===0))combined=addControl(combined,control);
+            const remaining=earlier.filter(g=>g.tier==='ZERO'||!g.changes.some(c=>occupied.has(c.equipmentId)));
+            let combined=[...remaining.filter(g=>g.tier!=='ZERO'),extension];
+            for(const control of remaining.filter(g=>g.tier==='ZERO'))combined=addControl(combined,control);
             await screen(combined);
           }
         }
@@ -1737,7 +1772,7 @@ window.STMinimalMode=(function(){
         const anchor=bestInScope(1)?.groups||[];
         const machines=[],sites=new Set();
         const highOptions=[...(rank.slice().sort(byScreen)[0]?.groups||[]),...active,...source];
-        for(const g of distinct(highOptions.filter(g=>scopeLevel([g])===2))){
+        for(const g of distinct(highOptions.filter(g=>g.tier==='HIGH'))){
           const ids=g.changes.map(c=>c.equipmentId);
           if(ids.some(id=>sites.has(id)))continue;
           ids.forEach(id=>sites.add(id));machines.push(g);
@@ -1760,6 +1795,20 @@ window.STMinimalMode=(function(){
         const high=bestInScope(2);
         if(high&&scopeLevel(high.groups)===2){reserve(8);await tune(high.groups,controls);}
       }
+      if(full&&!draft&&pack.id!=='current'){
+        // The mechanism design may collapse conflicting range variants at a single site.
+        // Measure a feasible representative of each configured band before selecting pilots.
+        for(const rule of pack.rules.filter(r=>r.enabled&&(r.min>0||r.max!==null))){
+          const band={...pack,rules:[rule]};
+          const alternatives=candidates.filter(g=>STScenarioConfiguration.classify(g,band,sim));
+          if(alternatives.some(g=>rank.some(row=>configurationKey(row.groups)===configurationKey([g]))))continue;
+          for(const g of alternatives){
+            if(seen.has(configurationKey([g])))continue;
+            candidateLimit++;phase.total++;await trial([g],true);
+            if(rank.some(row=>configurationKey(row.groups)===configurationKey([g])))break;
+          }
+        }
+      }
       rank.sort(compare);
       let best={oee:plan.baseline.oee,groups:[]};
       const unrestrictedPilots=STScenarioSearch.pilotCandidates(rank,[...required],searchPlan.maxFinalists);
@@ -1774,7 +1823,7 @@ window.STMinimalMode=(function(){
       for(const option of pilotCandidates){const measured=await metric(jointModel(sim,option.groups),pilotRun,progressTrial);pilotObservations.push({option,result:measured});}
       const overflowFailure=row=>STScenarioSearch.candidateRejection(pilotBase,row.result)==='OVERFLOW_REGRESSION';
       const productive=row=>row.result.throughput>pilotBase.throughput&&row.result.oee>=pilotBase.oee;
-      if(!draft&&pilotObservations.length&&pilotObservations.every(row=>productive(row)&&overflowFailure(row))){
+      if(!draft&&full&&pilotObservations.length&&pilotObservations.every(row=>productive(row)&&overflowFailure(row))){
         const lead=pilotObservations.slice().sort((a,b)=>a.result.overflowUnits-b.result.overflowUnits||b.result.oee-a.result.oee)[0];
         const baseZones=new Map((pilotBase.controlDiagnostics?.zones||[]).map(z=>[z.equipmentId,z]));
         const zones=(lead.result.controlDiagnostics?.zones||[]).map(z=>({
@@ -1803,7 +1852,8 @@ window.STMinimalMode=(function(){
                 if(audit.attempts.length>=audit.limit||!Number.isFinite(target)||low>high)continue;
                 const after=Math.min(high,Math.max(low,target));
                 const revised={...group,changes:group.changes.map(c=>c===change?{...c,after}:c)};
-                const groups=present?lead.option.groups.map(g=>g===present?revised:g):[...lead.option.groups,revised];
+                const groups=allowed(present?lead.option.groups.map(g=>g===present?revised:g):[...lead.option.groups,revised]);
+                if(!groups)continue;
                 const key=configurationKey(groups);
                 if(visited.has(key))continue;
                 visited.add(key);
@@ -1954,6 +2004,9 @@ window.STMinimalMode=(function(){
       workflowStep('CONFIRMATION',methodology.outcome+(bestTested?.rejectionReason?' · '+bestTested.rejectionReason:''),finalists.length?'RUNNING':'SKIPPED');
       STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());window.STMinimalMode?.renderSearchWorkflow?.(workflow);
       sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={status:methodology.outcome,bestTested,workflow,signature,input:r.inputSignature,base:best.groups.length?finalBaseline.oee:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups,methodology,analysisOnly:groups.some(g=>g.changes.some(c=>c.analysisOnly)),trace:traceLines.map(row=>row.map(value=>value??null))};pendingPortfolio=null;
+      sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:pack.name,package:structuredClone(pack),method:config.method,tested:methodology.exploration.testedCandidates,
+        seed:plan.run.seed,durationSeconds:plan.run.durationSeconds,resolution:searchPlan.numericalResolution,finishedAt:new Date().toISOString(),
+        elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:best.groups.length?finalBaseline.oee:plan.baseline.oee,oee:best.groups.length?best.oee:null,status:methodology.outcome}].slice(-20);
       actions.markReset();searchSaving=true;await actions.save();
       searchProgress=100;progress('minimal-search-progress',100);searchMessage='';
     }catch(error){STScenarioSearch.finishWorkflow(workflow,cancelled()?'CANCELLED':'FAILED',performance.now());window.STMinimalMode?.renderSearchWorkflow?.(workflow);searchMessage=cancelled()?'':error.message||tr('Evaluation failed');traceStep(local('End of search','Fin de la búsqueda'),null,local('Interrupted','Interrumpida'),searchMessage||local('Search stopped','Búsqueda detenida'));}
@@ -2067,12 +2120,35 @@ window.STMinimalMode=(function(){
   }
   function init(current,callbacks){
     state=current;actions=callbacks;if(initialized)return;initialized=true;
-    let twoDimensionalPrefix=0;
+    let twoDimensionalPrefix=0,eventPrefix=null,eventTimer=null;
+    function finishEventPrefix(open){
+      const pending=eventPrefix;eventPrefix=null;clearTimeout(eventTimer);
+      if(open&&pending&&pending===state.activeCase&&isMinimal()&&(!document.querySelector('dialog[open]')||el('minimal-event-catalogue')?.open))toggleEventCatalogue();
+    }
+    window.addEventListener('blur',()=>finishEventPrefix(false));
+    document.addEventListener('keyup',event=>{
+      if(!eventPrefix)return;
+      if(!event.ctrlKey||!event.shiftKey)finishEventPrefix(true);
+      else if(event.code==='KeyE')eventTimer=setTimeout(()=>finishEventPrefix(true),750);
+    },true);
     const clear2DPrefix=()=>{twoDimensionalPrefix=0;};
     window.addEventListener('blur',clear2DPrefix);
     document.addEventListener('keyup',event=>{if(!event.ctrlKey||!event.shiftKey)clear2DPrefix();},true);
     window.addEventListener('st-simulation2d-running-change',()=>sync(state));
     document.addEventListener('keydown',event=>{
+      if(eventPrefix&&event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&!event.isComposing&&event.code==='KeyC'){
+        event.preventDefault();event.stopImmediatePropagation();const record=eventPrefix;finishEventPrefix(false);
+        if(!event.repeat&&record===state.activeCase&&!record.archived&&!busy()&&!state.saving){
+          el('minimal-event-catalogue')?.close();
+          STScenarioConfiguration.open(record,owner()?.whatIf?.packageTrials,async settings=>{
+            if(record!==state.activeCase||busy()||state.saving)throw Error(local('Case is busy or changed.','El caso está ocupado o cambió.'));
+            record.metadata={...record.metadata,scenarioPackages:settings};actions.markReset();
+            const response=await actions.save();if(response===false||response?.ok===false)throw Error(local('Could not save the case.','No se pudo guardar el caso.'));
+          });
+        }
+        return;
+      }
+      if(eventPrefix&&event.code!=='KeyE')finishEventPrefix(false);
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&!event.isComposing&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){
         if(['Digit2','Numpad2'].includes(event.code)){
           event.preventDefault();if(!event.repeat)twoDimensionalPrefix=Date.now();return;
@@ -2085,7 +2161,7 @@ window.STMinimalMode=(function(){
       clear2DPrefix();
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&event.key?.toLowerCase()==='e'&&isMinimal()&&state.activeCase&&(!document.querySelector('dialog[open]')||el('minimal-event-catalogue')?.open)){
         event.preventDefault();
-        if(!event.repeat)toggleEventCatalogue();
+        if(!event.repeat){finishEventPrefix(false);eventPrefix=state.activeCase;}
         return;
       }
       if(event.ctrlKey&&event.shiftKey&&!event.altKey&&!event.metaKey&&isMinimal()&&state.activeCase&&!document.querySelector('dialog[open]')){

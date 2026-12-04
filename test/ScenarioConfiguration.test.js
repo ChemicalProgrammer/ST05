@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const ctx={window:{},document:{documentElement:{lang:'es'}}};
+vm.runInNewContext(fs.readFileSync('apps-script/ScenarioConfiguration.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1],ctx);
+const api=ctx.window.STScenarioConfiguration;
+const builtin=api.settings({}).selected;
+const belt={tier:'MEDIUM',changes:[{equipmentId:'belt',path:'processData.geometry.lactMm',before:10000,after:39000},{equipmentId:'belt',path:'processData.accumulation.backupSensorPositionMm',after:1300}]};
+const rule=(tier,min,max)=>({kind:'length',tier,min,max,enabled:true});
+test('legacy cases retain physical packages and current DOE',()=>{
+  assert.equal(api.settings({}).method,'DOE');
+  assert.equal(api.classify(belt,builtin,{}),belt);
+});
+test('adjacent rules classify by added metres and preserve the installation package',()=>{
+  const pack={id:'custom',rules:[rule('MEDIUM',0,10),rule('HIGH',10,null)]};
+  api.validate(pack.rules);
+  const [large,small]=api.variants(belt,pack,{});
+  assert.equal(large.capexTier,'HIGH');assert.equal(large.tier,'MEDIUM');
+  assert.equal(small.capexTier,'MEDIUM');assert.equal(small.changes[0].after,15000);assert.equal(small.changes.length,2);
+  const edge={...belt,changes:[{...belt.changes[0],after:20000}]};
+  assert.equal(api.classify(edge,pack,{}).capexTier,'HIGH');
+  pack.rules[1].enabled=false;assert.equal(api.classify(edge,pack,{}),null);
+  pack.rules[1]={...rule('HIGH',9,20)};assert.throws(()=>api.validate(pack.rules));
+});
+test('individual controls respect disabled rules and signed changes in display units',()=>{
+  const change={tier:'ZERO',changes:[{path:'processData.accumulation.conveyorSpeedMmPerSecond',before:1000,after:700}]};
+  const pack={id:'custom',rules:[{...rule('MEDIUM',.2,.4),kind:'conveyorSpeedMmPerSecond'}]};
+  assert.equal(api.classify(change,pack,{}).capexTier,'MEDIUM');
+  pack.rules[0].enabled=false;assert.equal(api.variants(change,pack,{}).length,0);
+});

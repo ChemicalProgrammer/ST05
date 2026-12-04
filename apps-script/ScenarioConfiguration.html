@@ -16,7 +16,7 @@ window.STScenarioConfiguration=(()=>{
   // Magnitudes are absolute changes from the current setting, in display units.
   const units={length:['m',1000],backupSensorPositionMm:['m',1000],primeSensorPositionMm:['m',1000],lpPrimeMm:['m',1000],
     blockedTimeDelaySeconds:['s',1],clearTimeDelaySeconds:['s',1],conveyorSpeedMmPerSecond:['m/s',1000],conveyorSpeedFactorPercent:['pp',1]};
-  const methods={LOSS:['Observer · lost output and targeted trials','Observador · pérdidas de salida y pruebas dirigidas'],DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
+  const methods={TOC:['Theory of Constraints · Pareto + DOE','Teoría de Restricciones · Pareto + DOE'],LOSS:['Observer · lost output and targeted trials','Observador · pérdidas de salida y pruebas dirigidas'],DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
   const defaults=()=>Object.keys(kinds).map(kind=>({kind,tier:kind==='length'?'MEDIUM':kind==='replacement'?'HIGH':'ZERO',enabled:true,min:0,max:null}));
   const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
   function settings(record){
@@ -74,6 +74,36 @@ window.STScenarioConfiguration=(()=>{
       if(variant)found.push(variant);
     }
     return found;
+  }
+  function observedConstraint(diagnostics){
+    const rounds=diagnostics?.eventChainRounds||[];
+    if(!rounds.length||rounds.length!==diagnostics.rounds)return null;
+    const seconds=new Map();
+    let tied=0;
+    for(const round of rounds){
+      const data=round?.dynamicBottlenecks;
+      if(!data?.coverage?.complete||!(data.observedSeconds>0)||!Number.isFinite(data.tiedSeconds)||!Array.isArray(data.machines))return null;
+      tied+=data.tiedSeconds;
+      for(const machine of data.machines){
+        if(!machine.equipmentId||!Number.isFinite(machine.soleIndicatorSeconds))return null;
+        seconds.set(machine.equipmentId,(seconds.get(machine.equipmentId)||0)+machine.soleIndicatorSeconds);
+      }
+    }
+    const [leader,second]=[...seconds].sort((a,b)=>b[1]-a[1]);
+    return leader&&leader[1]>(second?.[1]||0)+tied?leader[0]:null;
+  }
+  function constraintScope(groups,plan,diagnostics){
+    const referenceId=observedConstraint(diagnostics)||plan.referenceId;
+    if(!referenceId)return [];
+    const primary=new Set((plan.chains||[]).filter(c=>c.primary).map(c=>c.key));
+    const states=new Set((plan.states||[]).filter(s=>s.primary).map(s=>s.kind));
+    const nearby=new Set((diagnostics?.zones||[]).filter(z=>
+      states.has('STARVATION')&&z.downstreamId===plan.referenceId||
+      states.has('BLOCKING')&&z.upstreamId===plan.referenceId).map(z=>z.equipmentId));
+    const focused=groups.filter(g=>g.mechanismMatches?.some(m=>primary.has(m.relationKey))||
+      g.changes.some(c=>c.equipmentId===referenceId||!plan.causalComplete&&nearby.has(c.equipmentId)));
+    const extensions=new Set(focused.flatMap(g=>g.changes.filter(c=>c.path==='processData.geometry.lactMm').map(c=>c.equipmentId)));
+    return groups.filter(g=>focused.includes(g)||g.tier==='ZERO'&&g.changes.every(c=>extensions.has(c.equipmentId)));
   }
   const geometryPath='processData.geometry.',accPath='processData.accumulation.';
   const designPaths=new Set(['nominalRatePerSecond',geometryPath+'lactMm',geometryPath+'lpPrimeMm',
@@ -429,6 +459,6 @@ window.STScenarioConfiguration=(()=>{
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {settings,validate,classify,variants,open,feedEvidence,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
+  return {observedConstraint,constraintScope,settings,validate,classify,variants,open,feedEvidence,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
 })();
 </script>

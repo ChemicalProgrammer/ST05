@@ -1517,15 +1517,15 @@ window.STMinimalMode=(function(){
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
     const config=STScenarioConfiguration.settings(state.activeCase),pack=config.selected;
-    const full=config.method==='DOE',designOnly=config.method==='DESIGN',lossOnly=config.method==='LOSS';
+    const toc=config.method==='TOC',full=toc||config.method==='DOE',designOnly=config.method==='DESIGN',lossOnly=config.method==='LOSS';
     const classify=g=>g.tier==='DESIGN'?null:STScenarioConfiguration.classify(g,pack,sim);
     function allowed(groups){
       const matched=groups.map(classify);
       return matched.every(Boolean)?matched:null;
     }
     const previous=portfolio(sim),prior=previous?.methodology?.configuration;
-    const samePackage=prior?prior.method===config.method&&prior.package.id===pack.id&&JSON.stringify(prior.package.rules)===JSON.stringify(pack.rules):full&&pack.id==='current';
-    const incumbent=allowed(!designOnly&&samePackage?previous?.groups.filter(g=>g.enabled)||[]:[]);
+    const samePackage=prior?prior.method===config.method&&prior.package.id===pack.id&&JSON.stringify(prior.package.rules)===JSON.stringify(pack.rules):config.method==='DOE'&&pack.id==='current';
+    const incumbent=allowed(!designOnly&&!toc&&samePackage?previous?.groups.filter(g=>g.enabled)||[]:[]);
     const workflow=STScenarioSearch.createWorkflow(performance.now());
     if(designOnly||lossOnly){
       workflow.steps=(lossOnly?[['PARETO','Output loss audit','Diagnóstico de pérdidas'],['TEST','Targeted trials','Pruebas dirigidas']]:[['RECOMMENDATIONS','Engineering recommendations','Recomendaciones de ingeniería'],['COMPARISON','Direct comparison','Comparación directa']])
@@ -1724,9 +1724,14 @@ window.STMinimalMode=(function(){
       const priorityEquipmentIds=(prioritizedLosses.chains||[]).filter(c=>c.primary&&c.equipmentId&&!['CONCURRENT','UNRESOLVED'].includes(c.role)).map(c=>c.equipmentId);
       const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value,{priorityEquipmentIds,results:sim.results,requiredDesignPoints:16});
       const screen=searchPlan.explorationRun;
-      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
+      const benchmarks=draft||toc?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
       if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
-      const candidates=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
+      const proposed=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
+      const candidates=toc&&!draft?STScenarioConfiguration.constraintScope(proposed,prioritizedLosses,diagnostics):proposed;
+      const observed=toc?STScenarioConfiguration.observedConstraint(diagnostics):null;
+      if(toc)traceStep('TOC',local('Constraint under study','Restricción en estudio'),
+        sim.equipment.find(e=>e.id===(observed||prioritizedLosses.referenceId))?.name||observed||prioritizedLosses.referenceId||'—',
+        local('Eligible action packages','Paquetes de acciones elegibles')+' · '+candidates.length);
       const designBudget=Math.max(2,searchPlan.maxCandidates-benchmarks.length-(incumbent?.length?1:0)+1);
       const selection=!draft&&STScenarioSearch.selectMechanisms?STScenarioSearch.selectMechanisms(candidates,prioritizedLosses,{maxFactors:Math.min(8,Math.max(2,Math.floor((designBudget-1)/2))),maxDesignPoints:designBudget}):{groups:candidates,coverage:null,deferred:[]};
       const pool=selection.groups,active=pool.filter(g=>g.enabled);
@@ -1748,7 +1753,7 @@ window.STMinimalMode=(function(){
         }
       }
       tests=[...benchmarks,...(incumbent?.length?[incumbent]:[]),...tests];
-      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
+      const methodology={policy:toc?'TOC_PARETO_DOE_V1':'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
       // Full small factorials retain interactions, including weak isolated actions.
       const screenFactors=config.method==='SMALL'||full&&!STScenarioSearch.designMechanisms?active.slice(0,3):[];
       for(let mask=1;!draft&&mask<2**screenFactors.length;mask++)tests.push(screenFactors.filter((_,i)=>mask&(1<<i)));
@@ -1835,6 +1840,9 @@ window.STMinimalMode=(function(){
       const protectedTests=tests.slice(0,benchmarks.length+(incumbent?.length?1:0));
       const factorialTests=!draft?Array.from({length:2**screenFactors.length-1},(_,i)=>screenFactors.filter((_,j)=>(i+1)&(1<<j))):[];
       for(const groups of protectedTests)await trial(groups,true);
+      if(toc&&!draft){
+        for(const group of active.filter(g=>(g.capexTier||g.tier)==='ZERO'))await trial([group]);
+      }
       if(!draft&&!full){
         if(config.method==='SMALL'){
           for(const groups of factorialTests)await trial(groups);
@@ -2233,6 +2241,13 @@ window.STMinimalMode=(function(){
       const finalEquipment=jointModel(sim,best.groups).equipment;
       const finalReference=finalEquipment&&window.SimulatorEngine?.analyzeLinePerformance(finalEquipment,null)?.referenceId;
       methodology.finalPareto=STScenarioSearch.prioritizeLosses({referenceId:finalReference||methodology.pareto.referenceId,equipment:confirmedLeader?.controlDiagnostics?.machines||[]},confirmedLeader?.controlDiagnostics);
+      if(toc){
+        const before=observed;
+        const after=STScenarioConfiguration.observedConstraint(confirmedLeader?.controlDiagnostics);
+        methodology.constraintReview={referenceId:prioritizedLosses.referenceId,before,after,status:!after||!before?'UNVERIFIED':before===after?'SAME_INDICATOR':'INDICATOR_SHIFTED'};
+        traceStep('TOC',local('Constraint after confirmation','Restricción después de confirmar'),
+          after?(sim.equipment.find(e=>e.id===after)?.name||after):local('Unverified','Sin verificar'));
+      }
       best.groups=JSON.parse(JSON.stringify(best.groups));
       if(!best.groups.length&&bestTested?.groups)bestTested.groups=JSON.parse(JSON.stringify(bestTested.groups));
       const attributionGroups=best.groups.length?best.groups:bestTested?.groups||[];

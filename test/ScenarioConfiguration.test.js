@@ -111,3 +111,27 @@ test('feed evidence distinguishes depletion, Prime, overlapping faults and missi
   row.equipmentMetrics.ref=history([[14,null]]);assert.equal(read().observed,0);
   row.seed=10;assert.equal(read(),null);
 });
+
+test('TOC scopes physical packages to the reference loss and retains coupled controls',()=>{
+  const groups=['length','sensor','unrelated','reference'].map((id,i)=>({
+    id,tier:i===0?'MEDIUM':'ZERO',mechanismMatches:i===0?[{relationKey:'packer-failure'}]:[],
+    changes:[{equipmentId:['belt','belt','other','filler'][i],path:i===0?'processData.geometry.lactMm':'timer'}]
+  }));
+  const plan={referenceId:'filler',causalComplete:true,chains:[{primary:true,key:'packer-failure'}]};
+  assert.equal(api.settings({metadata:{scenarioPackages:{method:'TOC'}}}).method,'TOC');
+  assert.deepEqual(api.constraintScope(groups,plan,{}).map(g=>g.id),['length','sensor','reference']);
+  const aggregate={referenceId:'filler',states:[{kind:'STARVATION',primary:true}]};
+  assert.deepEqual(api.constraintScope(groups,aggregate,{zones:[{equipmentId:'belt',downstreamId:'filler'}]}).map(g=>g.id),['length','sensor','reference']);
+  assert.equal(api.constraintScope(groups,{},{}).length,0);
+});
+
+test('TOC uses a unique active-period leader and keeps ambiguous rounds unverified',()=>{
+  const round=(a,b,tied)=>({dynamicBottlenecks:{coverage:{complete:true},observedSeconds:a+b+tied,tiedSeconds:tied,
+    machines:[{equipmentId:'A',soleIndicatorSeconds:a},{equipmentId:'B',soleIndicatorSeconds:b}]}});
+  const diagnostics={rounds:2,eventChainRounds:[round(8,1,1),round(6,3,1)]};
+  assert.equal(api.observedConstraint(diagnostics),'A');
+  diagnostics.eventChainRounds[1]=round(0,9,1);
+  assert.equal(api.observedConstraint(diagnostics),null);
+  diagnostics.eventChainRounds.pop();
+  assert.equal(api.observedConstraint(diagnostics),null);
+});

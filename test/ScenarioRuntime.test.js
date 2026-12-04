@@ -28,14 +28,14 @@ test('search windows respect shorter sources, material rare failures and schedul
  assert.equal(combinedScenarioSearchPlan({...original,eventsEnabled:false,commands:[{}]},[],'FAST').explorationRun.durationSeconds,300);
 });
 
-async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false,synergy=false,overflowConfirmation=false}={}){
+async function combinedFixture({method='DOE',resolution='FAST',secondsPerBatch=1,cancelStage,regressConfirmation=false,noReferences=false,delayedWinner=false,regressOriginal=false,noCandidates=false,synergy=false,overflowConfirmation=false}={}){
  const runtime={window:{}};vm.runInNewContext(script('SimulationEngine'),runtime);
  const api=runtime.window.STScenarioSearch,DOE=runtime.window.STScenarioDOE;
- const source=fs.readFileSync('apps-script/MinimalMode.html','utf8'),runSource=source.slice(source.indexOf('  async function runPortfolio('),source.indexOf('  function stopSearch('));
+ const source=fs.readFileSync('apps-script/MinimalMode.html','utf8'),runSource=source.slice(source.indexOf('  function investmentCounts('),source.indexOf('  function stopSearch('));
  const groups=Array.from({length:9},(_,i)=>({tier:i<3?'ZERO':i<6?'MEDIUM':'HIGH',enabled:true,changes:[{equipmentId:'site'+i,path:i<3?'processData.accumulation.blockedTimeDelaySeconds':i<6?'processData.geometry.lactMm':'nominalRatePerSecond',before:1,after:2,originTier:i<3?'ZERO':i<6?'MEDIUM':'HIGH',...(i>=3?{interventionType:i<6?'ACCUMULATION':'REPLACEMENT',external:i>=6}:{}),unit:'s'}]}));
  if(synergy)for(const g of groups.slice(0,2)){g.tier='HIGH';Object.assign(g.changes[0],{path:'nominalRatePerSecond',originTier:'HIGH',interventionType:'REPLACEMENT',external:true});}
  const references=[[groups[0],groups[3]],[groups[1],groups[4]],[groups[2],groups[5],groups[8]]];
- const r={},sim={id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
+ const r={},sim={equipment:groups.map(g=>({id:g.changes[0].equipmentId})),id:'line',whatIf:{},results:r},calls=[],snapshots=[],traces=[];let now=0,stopping=false,saves=0;
  const label={textContent:''};
  const metrics=(gs,run)=>{const units=gs.flatMap(g=>g.changes).reduce((n,c)=>n+c.after-c.before,0);let oee=50+(regressConfirmation&&run.seed===(23+1000003)||regressOriginal&&run.durationSeconds===original.durationSeconds?-units:units);if(delayedWinner&&gs.length){const id=gs[0].changes[0].equipmentId;oee=50+(gs.length!==1?-5:id==='site0'?(run.durationSeconds<3600?10:-3):id==='site3'?(run.durationSeconds<3600?2:5):-5);}if(synergy){const ids=new Set(gs.flatMap(g=>g.changes.map(c=>c.equipmentId)));oee=50+(ids.has('site0')?2:0)+(ids.has('site1')?3:0)+(ids.has('site0')&&ids.has('site1')?4:0);}return {oee,throughput:oee,overflowUnits:overflowConfirmation&&units>0&&run.seed===original.seed+1000003?1:0,durationSeconds:run.durationSeconds,unitOfFlow:'bottles',scenarioFidelity:run.scenarioFidelity,roundMetrics:Array.from({length:run.rounds},(_,i)=>({seed:run.seed+i,durationSeconds:run.durationSeconds,oee,throughput:oee}))};};
  // This control-flow fixture stubs physical measurements. Its source has no
@@ -52,7 +52,8 @@ async function combinedFixture({resolution='FAST',secondsPerBatch=1,cancelStage,
   for(const f of [0,.2,.5,1]){now+=secondsPerBatch*250;onProgress(f,Math.floor(f*run.rounds),run.rounds);snapshots.push({label:explorer.combinedWorkflow?.workflow.batch?.detail||'',f});if(cancelStage&&explorer.combinedWorkflow?.workflow.batch?.detail?.includes(cancelStage))stopping=true;if(cancelled())throw Error('BATCH_CANCELLED');}
   return metrics(model.groups||[],run);
  }};
- const context={STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer,window:{STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer},STScenarios:{diagnose:()=>({referenceId:'reference',equipment:[]})},state:{saving:false},performance:{now:()=>now},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>!stopping,local:a=>a,tr:a=>a,el:id=>id==='minimal-scenario-resolution'?{value:resolution}:label,progress:(_id,p)=>snapshots.push({progress:p}),sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>noCandidates?[]:groups,separateSearchConfigurations:()=>noReferences?[]:references,jointModel:(_s,gs)=>({groups:gs}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{saves++;},capturePlantLimits:()=>true}};
+ const conf={window:{},document:{documentElement:{lang:'es'}}};vm.runInNewContext(script('ScenarioConfiguration'),conf);
+ const context={STScenarioConfiguration:conf.window.STScenarioConfiguration,STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer,window:{STScenarioSearch:search,STScenarioDOE:DOE,STScenarioExplorer:explorer},STScenarios:{diagnose:()=>({referenceId:'site0',equipment:[]})},state:{saving:false,activeCase:{metadata:{scenarioPackages:{method}}}},performance:{now:()=>now},document:{documentElement:{lang:'en'}},busy:()=>false,result:()=>r,owner:()=>sim,ownerKey:()=>sim.id,sourceSignature:()=> 'source',portfolio:()=>null,isMinimal:()=>!stopping,local:a=>a,tr:a=>a,el:id=>id==='minimal-scenario-resolution'?{value:resolution}:label,progress:(_id,p)=>snapshots.push({progress:p}),sync:()=>{},traceStep:(...args)=>traces.push(args),describeTraceGroups:()=>'',jointCandidates:()=>noCandidates?[]:groups,separateSearchConfigurations:()=>noReferences?[]:references,jointModel:(_s,gs)=>({groups:gs}),boundedGroup:(_s,g)=>g,number:x=>String(x),rejectionReason:x=>x,setTimeout,actions:{markReset(){},save:async()=>{saves++;},capturePlantLimits:()=>true}};
  const execute=new Function(...Object.keys(context),`let searching=false,stopRequested=false,searchSaving=false,searchStartedAt=null,searchProgress=0,searchMessage='',tierMessage=false,traceOwner,traceResult,traceLines=[],traceDialog=null,pendingPortfolio;${runSource};return runPortfolio;`)(...Object.values(context));
  await execute();return {sim,calls,snapshots,traces,references,saves};
 }
@@ -124,4 +125,13 @@ test('a candidate rejected for overflow still receives diagnostic contributions 
  const h=await combinedFixture({overflowConfirmation:true}),out=h.sim.whatIf.jointOptimization;
  assert.equal(out.status,'NO_CONFIRMED_IMPROVEMENT');assert.equal(out.oee,50);assert.equal(out.groups.length,0);assert.equal(out.bestTested.rejectionReason,'OVERFLOW_REGRESSION');
  assert.equal(out.methodology.attribution.target,'REVIEW_CANDIDATE');assert.equal(out.methodology.attribution.status,'COMPLETE');assert(out.bestTested.groups.every(g=>Number.isFinite(g.gain)));assert.equal(out.methodology.originalVerification.length,0);
+});
+
+test('TOC combined workflow screens the reference, confirms and saves history',async()=>{
+ const h=await combinedFixture({method:'TOC'});const out=h.sim.whatIf.jointOptimization;
+ assert.ok(out,JSON.stringify(h.traces.slice(-1)));
+ assert.equal(out.methodology.configuration.method,'TOC');
+ assert.equal(out.status,'CONFIRMED_IMPROVEMENT',JSON.stringify(h.traces.slice(-6)));
+ assert(h.calls.every(row=>row.groups.every(g=>g.changes.every(c=>c.equipmentId==='site0'))));
+ assert.equal(h.sim.whatIf.packageTrials.at(-1).method,'TOC');
 });

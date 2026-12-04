@@ -61,5 +61,5 @@ test('incomplete conveyor worksheet leaves missing recovery inputs intact and al
   assert.equal(candidate.equipment[1].processData.accumulation.backupSensorPositionMm,8);
   assert.equal(equipment[1].processData.accumulation.backupSensorPositionMm,2);
   assert.equal(candidate.equipment[1].processData.accumulation.restartToFirstPackageSeconds,undefined);
-  assert.ok(ref.alternatives.some(g=>g.changes.every(c=>c.equipmentId==='belt')));
+  assert.deepEqual(Array.from(ref.group.changes,c=>c.equipmentId),['m','belt']);
 });

@@ -104,7 +104,7 @@ window.STScenarioConfiguration=(()=>{
     const graph=window.STLinePerformance.designProfile(sim.results,sim.equipment);
     const analysis=window.STConveyorAnalysis;
     const resolve=()=>analysis.resolveProfiles(equipment,format,formats);
-    const baseline=resolve(),alternatives=[],preferred=[];
+    const baseline=resolve(),preferred=[];
     const statuses=equipment.map((unit,i)=>unit.type==='CONVEYOR'||unit.processData?.role==='CONVEYOR'
       ?analysis.calculate(analysis.worksheetContext(baseline,i)).geometry.status:null);
     const group=changes=>({tier:'DESIGN',enabled:true,changes});
@@ -183,15 +183,10 @@ window.STScenarioConfiguration=(()=>{
       options.sort((a,b)=>score(b.status)-score(a.status));
       const best=options[0];
       if(best?.edits.length)preferred.push(...best.edits);
-      for(const option of options)if(option.edits.length)alternatives.push(group([...rates,...option.edits]));
       checks.push({name:installed.name,before,after:best?.status??current.geometry.status,
         reason:[best?.status==='PASS'?'':best?.reason||current.geometry.statusReason,...errors].filter(Boolean).join(' · ')});
     }
-    if(rates.length){
-      alternatives.unshift(group(rates));
-      if(preferred.length)alternatives.splice(1,0,group(preferred));
-    }
-    return {checks,alternatives,group:group([...rates,...preferred])};
+    return {checks,group:group([...rates,...preferred])};
   }
   function conveyorVerdicts(sim){
     const analysis=window.STConveyorAnalysis,run=sim.dynamicConfig||{},formats=run.productCatalog||[];
@@ -258,12 +253,12 @@ window.STScenarioConfiguration=(()=>{
         }
       }
     }
-    const designNote=make('p',t('Tests available conveyor adjustments and V-Graph speeds against the baseline.','Prueba los ajustes disponibles de los conveyors y las velocidades del V-Graph contra la línea base.'));
+    const designNote=make('p',t('Evaluates one recommended configuration against the saved baseline at its original duration and resolution.','Evalúa una configuración recomendada contra la base guardada, a su duración y resolución originales.'));
     function syncMethod(){const fixed=method.value==='DESIGN';choose.disabled=fixed;edit.hidden=rules.hidden=fixed;edit.style.display=fixed?'none':'';designNote.hidden=!fixed;}
     method.onchange=syncMethod;syncMethod();body.append(toolbar,designNote,edit,rules,notice);
     if(history?.length){
       const table=make('table',null,'equipment-editor-table');const h=table.createTHead().insertRow();
-      for(const label of [t('Package','Paquete'),t('Method','Método'),t('Trials','Ensayos'),t('Time (s)','Tiempo (s)'),t('Seed','Semilla'),t('Horizon (min)','Duración (min)'),t('Base OEE','OEE base'),t('Confirmed OEE','OEE confirmado')])h.append(make('th',label));
+      for(const label of [t('Package','Paquete'),t('Method','Método'),t('Trials','Ensayos'),t('Time (s)','Tiempo (s)'),t('Seed','Semilla'),t('Horizon (min)','Duración (min)'),t('Base OEE','OEE base'),t('Result OEE','OEE del resultado')])h.append(make('th',label));
       const tbody=table.createTBody();for(const item of history.slice().reverse()){const row=tbody.insertRow();for(const v of [item.name,t(...methods[item.method]),item.tested,Math.round(item.elapsedSeconds),item.seed,item.durationSeconds/60,item.baseline.toFixed(2)+'%',item.oee==null?'—':item.oee.toFixed(2)+'%'])row.insertCell().textContent=v;}body.append(table);
     }
     const submit=button(t('Save','Guardar'),async()=>{

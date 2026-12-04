@@ -871,7 +871,7 @@ window.STMinimalMode=(function(){
   let jointView=null, pendingPortfolio=null;
   function portfolio(sim){
     const p=sim?.whatIf?.jointOptimization;
-    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
+    return p&&['PARETO_CAPEX_RSM_V3','PARETO_CAPEX_RSM_V4','MECHANISM_GUIDED_CAPEX_DOE_V5','DIRECT_LINE_DESIGN_V1'].includes(p.methodology?.policy)&&p.input===sim.results?.inputSignature&&p.signature===sourceSignature(sim)?p:null;
   }
   let traceOwner=null, traceResult=null, traceLines=[], traceDialog=null;
   function appendTraceRow(body,entry,index){
@@ -943,7 +943,7 @@ window.STMinimalMode=(function(){
     if(!workflow){panel.append(node('p',local('This saved search has no structured workflow history.','Esta búsqueda guardada no tiene historial estructurado de etapas.')));return;}
     const active=workflow.steps.find(step=>step.id===workflow.currentId);
     const status={PENDING:local('Pending','Pendiente'),RUNNING:local('Running','En curso'),COMPLETED:local('Completed','Completado'),SKIPPED:local('Skipped','Omitido'),NOT_RUN:local('Not run','No ejecutado'),FAILED:local('Failed','Error'),CANCELLED:local('Cancelled','Cancelado')};
-    const title=node('p',active?local('Current step','Paso actual')+' '+active.number+'/7 · '+local(active.en,active.es):local('Process','Proceso')+' · '+(status[workflow.state]||workflow.state));title.className='minimal-workflow-current';panel.append(title);
+    const title=node('p',active?local('Current step','Paso actual')+' '+active.number+'/'+workflow.steps.length+' · '+local(active.en,active.es):local('Process','Proceso')+' · '+(status[workflow.state]||workflow.state));title.className='minimal-workflow-current';panel.append(title);
     if(workflow.batch){const detail=node('p',workflow.batch.detail,'minimal-workflow-batch');panel.append(detail);}
     const table=node('table',null,'equipment-editor-table'),head=table.createTHead().insertRow(),body=table.createTBody();
     for(const label of [local('Step','Paso'),local('State','Estado'),local('Time','Tiempo'),local('Details','Detalle')]){const th=node('th',label);th.scope='col';head.append(th);}
@@ -991,7 +991,7 @@ window.STMinimalMode=(function(){
   }
   function traceStep(step,action,result,reason){
     const workflow=activeSearchWorkflow(),current=workflow?.steps.find(s=>s.id===workflow.currentId);
-    const entry=[current?current.number+'/7 · '+local(current.en,current.es)+' · '+step:step,action,result,reason];traceLines.push(entry);
+    const entry=[current?current.number+'/'+workflow.steps.length+' · '+local(current.en,current.es)+' · '+step:step,action,result,reason];traceLines.push(entry);
     if(traceDialog?.open)appendTraceRow(traceDialog.querySelector('.minimal-search-trace-table tbody'),entry,traceLines.length);
   }
   function showSearchTrace(){
@@ -1238,9 +1238,9 @@ window.STMinimalMode=(function(){
     const p=record&&portfolio(sim);if(!p)return;
     const historicalTest=(p.methodology?.confirmation||[]).slice().sort((a,b)=>b.candidate.oee-a.candidate.oee)[0];
     const bestTested=p.bestTested||(historicalTest?{...historicalTest,stage:'CONFIRMATION',rejectionReason:historicalTest.rejectionReason||historicalTest.check?.reason||'NOT_CONFIRMED'}:null);
-    const hasConfirmed=p.groups.some(g=>g.enabled)&&(!p.status||p.status==='CONFIRMED_IMPROVEMENT');
-    const reviewOnly=!hasConfirmed&&!!bestTested?.groups?.length;
-    const tableGroups=hasConfirmed?p.groups:bestTested?.groups||p.groups;
+    const hasMeasuredResult=p.groups.some(g=>g.enabled)&&(!p.status||['DIRECT_COMPARISON','CONFIRMED_IMPROVEMENT'].includes(p.status));
+    const reviewOnly=!hasMeasuredResult&&!!bestTested?.groups?.length;
+    const tableGroups=hasMeasuredResult?p.groups:bestTested?.groups||p.groups;
     const wrap=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table minimal-portfolio-actions');
     const labels=[local('Include','Incluir'),'CAPEX',tr('Equipment'),local('Element','Elemento'),local('Quantity','Magnitud'),tr('Current'),local('Best tested','Mejor probado'),'Min','Max',local('Marginal OEE gain (pp)','Aporte marginal al OEE (pp)')];
     setupDiagnosisColumns(wrap,table,labels,document.documentElement.lang==='es',optimizationWidths);
@@ -1253,7 +1253,7 @@ window.STMinimalMode=(function(){
       const selected=draft.filter(g=>g.enabled);
       const editedLimits=draft.some((g,i)=>g.enabled&&g.changes.some((c,j)=>
         ['min','max'].some(k=>c[k]!==tableGroups[i].changes[j][k])));
-      clone.disabled=locked||cloningPortfolio||(!hasConfirmed&&!reviewOnly)||!selected.length||editedLimits;
+      clone.disabled=locked||cloningPortfolio||(!hasMeasuredResult&&!reviewOnly)||!selected.length||editedLimits;
       clone.title=editedLimits?local('Recalculate OEE to apply the edited limits.','Recalcula el OEE para aplicar los límites editados.'):reviewOnly?local('Clone the selected actions for manual simulation.','Clonar las acciones seleccionadas para simularlas manualmente.'):clone.textContent;
     }
     updateClone();
@@ -1294,7 +1294,7 @@ window.STMinimalMode=(function(){
             copy.scenario={...copy.scenario,confirmationStatus:'UNCONFIRMED',sourceRejectionReason:bestTested.rejectionReason||null,plantValidated:false};
             copy.name=sim.name+local(' · Candidate for review',' · Candidato en revisión');
           }else{
-            copy.name=sim.name+local(' · Optimized',' · Optimizada');
+            copy.name=sim.name+(p.status==='DIRECT_COMPARISON'?local(' · Recommended design',' · Diseño recomendado'):local(' · Optimized',' · Optimizada'));
           }
         });
       }catch(error){actions.error(error);}
@@ -1417,7 +1417,7 @@ window.STMinimalMode=(function(){
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
     const config=STScenarioConfiguration.settings(state.activeCase),pack=config.selected;
     const full=config.method==='DOE',designOnly=config.method==='DESIGN';
-    const classify=g=>designOnly?(g.tier==='DESIGN'?g:null):g.tier==='DESIGN'?null:STScenarioConfiguration.classify(g,pack,sim);
+    const classify=g=>g.tier==='DESIGN'?null:STScenarioConfiguration.classify(g,pack,sim);
     function allowed(groups){
       const matched=groups.map(classify);
       return matched.every(Boolean)?matched:null;
@@ -1426,19 +1426,61 @@ window.STMinimalMode=(function(){
     const samePackage=prior?prior.method===config.method&&prior.package.id===pack.id&&JSON.stringify(prior.package.rules)===JSON.stringify(pack.rules):full&&pack.id==='current';
     const incumbent=allowed(!designOnly&&samePackage?previous?.groups.filter(g=>g.enabled)||[]:[]);
     const workflow=STScenarioSearch.createWorkflow(performance.now());
+    if(designOnly){
+      workflow.steps=[['RECOMMENDATIONS','Engineering recommendations','Recomendaciones de ingeniería'],['COMPARISON','Direct comparison','Comparación directa']]
+        .map(([id,en,es],i)=>({id,en,es,number:i+1,state:'PENDING',elapsedMs:0,detail:''}));
+    }
     window.STScenarioExplorer.combinedWorkflow={simulationId:sim.id,result:r,workflow};
     function workflowStep(id,detail='',status='RUNNING'){STScenarioSearch.advanceWorkflow(workflow,id,performance.now(),detail,status);window.STMinimalMode?.renderSearchWorkflow?.(workflow);}
     traceOwner=key;traceResult=r;traceLines=[];if(traceDialog?.open)traceDialog.querySelector('.minimal-search-trace-table tbody').replaceChildren();
     traceStep(local('Starting combined optimization','Inicio de la optimización combinada'));
     searching=true;stopRequested=false;searchStartedAt=performance.now();searchProgress=0;searchMessage='';tierMessage=false;
     try{
-      workflowStep('PARETO');
+      workflowStep(designOnly?'RECOMMENDATIONS':'PARETO');
       if(sim.whatIf?.jointOptimization)await exitBeforeCalculation(el('minimal-joint-actions'));
       if(cancelled())return;
       sync(state);
       await new Promise(resolve=>setTimeout(resolve,0));
       const plan=STScenarioSearch.originalPlan(sim);
       if(!plan.ready)throw Error(tr('Optimization is unavailable for this configuration.')+' '+plan.reason);
+      if(designOnly){
+        const reference=STScenarioConfiguration.designReference(sim);
+        for(const c of reference.checks)traceStep(c.kind||'Conveyor',c.name,c.before?c.before+' → '+c.after:'—',c.reason||'');
+        const groups=reference.group.changes.length?[reference.group]:[];
+        const model=jointModel(sim,groups),base=plan.baseline,run=plan.run;
+        const label=local('Direct comparison','Comparación directa');
+        workflowStep('COMPARISON',run.durationSeconds/60+' min × '+run.rounds);
+        const report=f=>{
+          if(cancelled())return;
+          searchProgress=Math.min(99,Math.floor(100*f));
+          searchMessage=label+' · '+run.durationSeconds/60+' min × '+run.rounds+' · '+searchProgress+'%';
+          workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
+          window.STMinimalMode?.renderSearchWorkflow?.(workflow);
+        };
+        report(0);
+        const candidate=groups.length?await STScenarioExplorer.evaluate({...model,unitOfFlow:base.unitOfFlow},[],cancelled,0,run,report,true,plan.inputUnit,'HIGH'):base;
+        if(cancelled()||sourceSignature(sim)!==signature)return;
+        if(candidate.roundMetrics?.length!==base.roundMetrics.length||!base.roundMetrics.every((row,i)=>row.seed===candidate.roundMetrics[i].seed))
+          throw Error(local('The simulation rounds do not match the baseline.','Las rondas de simulación no coinciden con la base.'));
+        const delta=candidate.oee-base.oee;
+        if(groups.length)groups[0].gain=delta;
+        traceStep(label,groups.length?local('Recommended configuration','Configuración recomendada'):local('No applicable adjustments','Sin ajustes aplicables'),
+          'OEE '+number(base.oee,3)+'% → '+number(candidate.oee,3)+'% · Δ '+number(delta,3)+' pp');
+        const comparison={groups,baseline:base,candidate,stage:'ORIGINAL',run};
+        const outcome='DIRECT_COMPARISON';
+        const methodology={policy:'DIRECT_LINE_DESIGN_V1',configuration:{method:'DESIGN',package:structuredClone(pack)},outcome,
+          designChecks:reference.checks,evaluatedConveyors:STScenarioConfiguration.conveyorVerdicts(model),originalVerification:[comparison]};
+        for(const c of methodology.evaluatedConveyors)traceStep(local('Evaluated conveyor','Conveyor evaluado'),c.name,c.status,c.status==='PASS'?'':c.reason);
+        STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());
+        sim.whatIf??={};
+        sim.whatIf.jointOptimization={status:outcome,signature,input:r.inputSignature,groups,base:base.oee,oee:candidate.oee,
+          overflowIncreased:candidate.overflowUnits>base.overflowUnits,bestTested:comparison,workflow,methodology,trace:traceLines.map(row=>row.map(v=>v??null))};
+        sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:local('Whole line','Línea completa'),method:'DESIGN',tested:groups.length,
+          seed:run.seed,durationSeconds:run.durationSeconds,resolution:run.numericalResolution,finishedAt:new Date().toISOString(),
+          elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:base.oee,oee:candidate.oee,status:outcome}].slice(-20);
+        pendingPortfolio=null;actions.markReset();searchSaving=true;await actions.save();
+        searchProgress=100;progress('minimal-search-progress',100);searchMessage='';return;
+      }
       const describe=groups=>describeTraceGroups(sim,groups);
       const diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
       const prioritizedLosses=(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
@@ -1448,14 +1490,9 @@ window.STMinimalMode=(function(){
       const priorityEquipmentIds=(prioritizedLosses.chains||[]).filter(c=>c.primary&&c.equipmentId&&!['CONCURRENT','UNRESOLVED'].includes(c.role)).map(c=>c.equipmentId);
       const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value,{priorityEquipmentIds,results:sim.results,requiredDesignPoints:16});
       const screen=searchPlan.explorationRun;
-      const reference=designOnly?STScenarioConfiguration.designReference(sim):null;
-      if(reference){
-        for(const c of reference.checks)traceStep(c.kind||'Conveyor',c.name,c.before?c.before+' → '+c.after:'—',c.reason||'');
-        if(!reference.group.changes.length&&!reference.alternatives.length)traceStep(local('No supported adjustments','Sin ajustes sustentados por los datos'));
-      }
-      const benchmarks=designOnly?(reference.group.changes.length?[[reference.group]]:[]):draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
+      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
       if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
-      const candidates=designOnly?[]:draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
+      const candidates=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
       const designBudget=Math.max(2,searchPlan.maxCandidates-benchmarks.length-(incumbent?.length?1:0)+1);
       const selection=!draft&&STScenarioSearch.selectMechanisms?STScenarioSearch.selectMechanisms(candidates,prioritizedLosses,{maxFactors:Math.min(8,Math.max(2,Math.floor((designBudget-1)/2))),maxDesignPoints:designBudget}):{groups:candidates,coverage:null,deferred:[]};
       const pool=selection.groups,active=pool.filter(g=>g.enabled);
@@ -1477,7 +1514,7 @@ window.STMinimalMode=(function(){
         }
       }
       tests=[...benchmarks,...(incumbent?.length?[incumbent]:[]),...tests];
-      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',designChecks:reference?.checks,configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
+      const methodology={policy:'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
       // Full small factorials retain interactions, including weak isolated actions.
       const screenFactors=config.method==='SMALL'||full&&!STScenarioSearch.designMechanisms?active.slice(0,3):[];
       for(let mask=1;!draft&&mask<2**screenFactors.length;mask++)tests.push(screenFactors.filter((_,i)=>mask&(1<<i)));
@@ -1531,7 +1568,7 @@ window.STMinimalMode=(function(){
         return true;
       }
       function progressTrial(){} // Every actual batch reports through metric().
-      const hasCandidates=!!(active.length||benchmarks.length||reference?.alternatives.length||incumbent?.length);
+      const hasCandidates=!!(active.length||benchmarks.length||incumbent?.length);
       workflowStep('SCREENING',hasCandidates?'':local('No eligible factors.','No hay factores elegibles.'),hasCandidates?'RUNNING':'SKIPPED');
       const baseScreenMetrics=hasCandidates?await metric(sim,screen,progressTrial):plan.baseline;
       const baseScreen=baseScreenMetrics.oee;
@@ -1553,11 +1590,7 @@ window.STMinimalMode=(function(){
           traceStep(!draft&&groups.length===active.length?local('Full combination','Combinación completa'):local('Physical validation','Validación física'),describe(groups),local('Infeasible','No viable'),rejectionReason(error.message));
         }
         if(model){
-          let m;
-          try{m=await metric(model,screen,progressTrial);}catch(error){
-            if(!designOnly||!String(error.message).startsWith('SCENARIO_INVALID_PHYSICS'))throw error;
-            traceStep(local('Infeasible design','Diseño no viable'),describe(groups),error.message);done++;return;
-          }
+          const m=await metric(model,screen,progressTrial);
           rank.push({groups,oee:m.oee,metrics:m});
           if(groups.length===1)singles.set(groups[0],m.oee);
           traceStep(!draft&&groups.length===active.length?local('Full combination','Combinación completa'):local('Trial','Ensayo'),describe(groups),'OEE '+number(m.oee,3)+'%');
@@ -1569,9 +1602,7 @@ window.STMinimalMode=(function(){
       const factorialTests=!draft?Array.from({length:2**screenFactors.length-1},(_,i)=>screenFactors.filter((_,j)=>(i+1)&(1<<j))):[];
       for(const groups of protectedTests)await trial(groups,true);
       if(!draft&&!full){
-        if(designOnly){
-          for(const g of reference.alternatives)await trial([g]);
-        }else if(config.method==='SMALL'){
+        if(config.method==='SMALL'){
           for(const groups of factorialTests)await trial(groups);
         }else{
           for(const g of active)await trial([g]);
@@ -1631,7 +1662,7 @@ window.STMinimalMode=(function(){
           if(chosen.length===1){
             const key=configurationKey(groups);
             const option=rank.find(row=>configurationKey(row.groups)===key);
-            if(option){option.groups=groups;required.add(option);traceStep((designOnly?local('Whole-line design','Diseño de línea completa'):local('Independent CAPEX benchmark','Referencia CAPEX independiente')),describe(groups),local('Finalist','Finalista'),local('Retest the saved settings against the original baseline.','Verificar los ajustes guardados contra la base original.'));}
+            if(option){option.groups=groups;required.add(option);traceStep(local('Independent CAPEX benchmark','Referencia CAPEX independiente'),describe(groups),local('Finalist','Finalista'),local('Retest the saved settings against the original baseline.','Verificar los ajustes guardados contra la base original.'));}
           }
         }
       }
@@ -1965,11 +1996,6 @@ window.STMinimalMode=(function(){
       const bestTested=tested[0]||null;
       methodology.originalVerification=originalObservations;
       methodology.outcome=best.groups.length?'CONFIRMED_IMPROVEMENT':rank.length?'NO_CONFIRMED_IMPROVEMENT':'NO_FEASIBLE_CANDIDATES';
-      if(designOnly){
-        const evaluated=best.groups.length?best.groups:bestTested?.groups||[];
-        methodology.evaluatedConveyors=STScenarioConfiguration.conveyorVerdicts(jointModel(sim,evaluated));
-        for(const c of methodology.evaluatedConveyors)traceStep(local('Evaluated conveyor','Conveyor evaluado'),c.name,c.status,c.status==='PASS'?'':c.reason);
-      }
       const finalEquipment=jointModel(sim,best.groups).equipment;
       const finalReference=finalEquipment&&window.SimulatorEngine?.analyzeLinePerformance(finalEquipment,null)?.referenceId;
       methodology.finalPareto=STScenarioSearch.prioritizeLosses({referenceId:finalReference||methodology.pareto.referenceId,equipment:confirmedLeader?.controlDiagnostics?.machines||[]},confirmedLeader?.controlDiagnostics);
@@ -2021,7 +2047,7 @@ window.STMinimalMode=(function(){
       workflowStep('CONFIRMATION',methodology.outcome+(bestTested?.rejectionReason?' · '+bestTested.rejectionReason:''),finalists.length?'RUNNING':'SKIPPED');
       STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());window.STMinimalMode?.renderSearchWorkflow?.(workflow);
       sim.whatIf=sim.whatIf||{};sim.whatIf.jointOptimization={status:methodology.outcome,bestTested,workflow,signature,input:r.inputSignature,base:best.groups.length?finalBaseline.oee:plan.baseline.oee,oee:best.oee,overflowIncreased:!!best.overflowIncreased,groups,methodology,analysisOnly:groups.some(g=>g.changes.some(c=>c.analysisOnly)),trace:traceLines.map(row=>row.map(value=>value??null))};pendingPortfolio=null;
-      sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:designOnly?local('Whole line','Línea completa'):pack.name,package:structuredClone(pack),method:config.method,tested:methodology.exploration.testedCandidates,
+      sim.whatIf.packageTrials=[...(sim.whatIf.packageTrials||[]),{name:pack.name,package:structuredClone(pack),method:config.method,tested:methodology.exploration.testedCandidates,
         seed:plan.run.seed,durationSeconds:plan.run.durationSeconds,resolution:searchPlan.numericalResolution,finishedAt:new Date().toISOString(),
         elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:best.groups.length?finalBaseline.oee:plan.baseline.oee,oee:best.groups.length?best.oee:null,status:methodology.outcome}].slice(-20);
       actions.markReset();searchSaving=true;await actions.save();

@@ -124,3 +124,23 @@ test('effective runtime target uses gross speed loss and records actual calendar
  for(const key of ['rows','statistics','equipmentStatistics','representativeRound'])assert.deepEqual(basic.result.batch[key],normal.result.batch[key]);
  assert.deepEqual(basic.result.samples,normal.result.samples);
 });
+
+test('objective-only screening preserves each physical replication and omits diagnostic payloads',async()=>{
+ const data=input();
+ data.run={...data.run,durationSeconds:120,rounds:3,numericalResolution:'FAST'};
+ const full=await simulateBatch(data,{summaryOnly:true});
+ const screen=await simulateBatch({...data,run:{...data.run,scenarioObjectiveOnly:true}},{summaryOnly:true});
+ for(const [i,row] of full.result.batch.rows.entries()){
+   const compact=screen.result.batch.rows[i];
+   assert.equal(compact.seed,row.seed);
+   for(const key of ['outputCount','lineOeePercent','totalOverflowUnits','lineRateImpactDenominatorOutput']){
+     assert.equal(compact.summary[key],row.summary[key]);
+   }
+   assert.deepEqual(compact.products,row.products);
+   assert.deepEqual(compact.numerics,row.numerics);
+   assert.deepEqual(compact.equipmentMetrics,{});
+   assert.equal(compact.eventChains,undefined);
+ }
+ assert.deepEqual(screen.result.accumulationZoneMetrics,{});
+ assert(full.result.eventChains);
+});

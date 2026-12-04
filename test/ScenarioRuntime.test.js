@@ -60,7 +60,13 @@ async function combinedFixture({method='DOE',resolution='FAST',secondsPerBatch=1
 
 for(const resolution of ['FAST','BALANCED','PRECISE'])test('combined '+resolution+' stays bounded and performs full-horizon work only for confirmed finalists',async()=>{
  const h=await combinedFixture({resolution}),out=h.sim.whatIf.jointOptimization;assert(out,JSON.stringify(h.traces));
- assert(out.methodology.exploration.testedCandidates<=({FAST:24,BALANCED:48,PRECISE:96}[resolution]));
+ if(resolution==='FAST'){
+   const batches=h.calls.filter(c=>c.run.scenarioObjectiveOnly);
+   assert(batches.length>24,'spare screening time covers additional packages');
+   assert(batches.every(c=>c.run.rounds===3&&c.run.numericalResolution==='FAST'&&!c.run.scenarioControlEvidenceVersion));
+   assert(h.calls.filter(c=>c.run.numericalResolution==='PRECISE').every(c=>!c.run.scenarioObjectiveOnly));
+   assert(out.methodology.exploration.testedCandidates<=24+8+16+7+8);
+ }else assert(out.methodology.exploration.testedCandidates<=({BALANCED:48,PRECISE:96}[resolution]));
  assert(out.methodology.finalistSelection.count<=4);assert.equal(out.methodology.finalistSelection.protectedIndependentReferences,3);
  assert.equal(out.methodology.attribution.additionalFullHorizonRuns,0);
  const full=h.calls.filter(c=>c.run.durationSeconds===original.durationSeconds);assert(full.length>=2);assert(full.filter(c=>c.groups.length).length<=4);assert.equal(full.filter(c=>!c.groups.length).length,1,'finalists share one freshly measured full-horizon baseline');

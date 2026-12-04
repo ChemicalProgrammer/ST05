@@ -2259,6 +2259,7 @@ async function simulateLineAsync(input, options = {}) {
   if(input.run.shiftSeconds!==undefined&&(!Number.isFinite(input.run.shiftSeconds)||input.run.shiftSeconds<=0||input.run.shiftSeconds%input.run.tickSeconds!==0))throw new Error('INVALID_SHIFT_DURATION');
   const runtime = createRuntime(input);
   runtime.summaryOnly=options.summaryOnly===true;
+  runtime.objectiveOnly=runtime.summaryOnly&&input.run.scenarioObjectiveOnly===true;
   runtime.captureEvents=options.detail===true;
   runtime.captureStateTransitions=options.detail!==false&&!runtime.summaryOnly;
   // Dedicated lightweight Live telemetry is transient browser data. It does
@@ -2719,8 +2720,8 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
     updateMicroStops(runtime);
     advanceAccumulationZones(runtime);
     processLineFromDownstream(runtime);
-    recordZoneStatistics(runtime);
-    if(runtime.run.eventChainObservation!==false){
+    if(!runtime.objectiveOnly)recordZoneStatistics(runtime);
+    if(!runtime.objectiveOnly&&runtime.run.eventChainObservation!==false){
       if(!runtime.eventChains){
         runtime.eventChains=createEventChainObserver(resolveLineOeeReference(runtime.equipment)?.id);
         runtime.chainMachines=runtime.equipment.filter(e=>!isConveyorEquipment(e)).map(e=>({id:e.id,source:e}));
@@ -2752,7 +2753,7 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
       runtime.equipment.forEach(e=>{e.idealNativeOutput=(e.idealNativeOutput||0)+e.nominalRatePerSecond*runtime.run.tickSeconds;});
     }
     runtime.equipment.forEach((item,index) => {
-      accountNumericalState(runtime,item,index);
+      if(!runtime.objectiveOnly)accountNumericalState(runtime,item,index);
       item.stateSeconds[item.availabilityState] = (item.stateSeconds[item.availabilityState] || 0) + runtime.run.tickSeconds;
       if(!runtime.summaryOnly&&!runtime.playbackOnly){const rate=item.actualRatePerSecond||0;item.historySum=(item.historySum||0)+rate;item.historyMin=Math.min(item.historyMin??rate,rate);item.historyMax=Math.max(item.historyMax??rate,rate);}
     });
@@ -4611,9 +4612,9 @@ function createResult(runtime,partial=false) {
     plantCalendar: runtime.calendar.horizonSeconds ? {mode:'SCHEDULED',horizonSeconds:runtime.calendar.horizonSeconds,plannedStopSeconds:runtime.calendar.plannedStopSeconds,observedStopSeconds:runtime.calendarStopSeconds,events:runtime.calendar.events,restartPolicy:runtime.calendar.restartPolicy,completePeriod:Math.abs(duration-runtime.calendar.horizonSeconds)<runtime.run.tickSeconds+1e-8} : undefined,
     seed: runtime.run.seed,
     durationSeconds: duration,
-    summary: {...createSummary(runtime),failureOverlap:summarizeFailureOverlap(runtime.equipment.map(e=>e.failureHistory),runtime.virtualSecond)},
-    equipmentMetrics: Object.fromEntries(runtime.equipment.map((item) => [item.id, createEquipmentMetrics(item, duration, runtime.virtualSecond)])),
-    accumulationZoneMetrics: Object.fromEntries(runtime.zones.filter((zone) => zone.visible).map((zone) => [
+    summary: runtime.objectiveOnly?createSummary(runtime):{...createSummary(runtime),failureOverlap:summarizeFailureOverlap(runtime.equipment.map(e=>e.failureHistory),runtime.virtualSecond)},
+    equipmentMetrics: runtime.objectiveOnly?{}:Object.fromEntries(runtime.equipment.map((item) => [item.id, createEquipmentMetrics(item, duration, runtime.virtualSecond)])),
+    accumulationZoneMetrics: runtime.objectiveOnly?{}:Object.fromEntries(runtime.zones.filter((zone) => zone.visible).map((zone) => [
       zone.id,
       createZoneMetrics(zone, duration)
     ])),

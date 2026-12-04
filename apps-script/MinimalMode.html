@@ -1732,6 +1732,12 @@ window.STMinimalMode=(function(){
       const fast=searchPlan.numericalResolution==='FAST';
       const deadline=fast?searchStartedAt+600000:Infinity;
       const expired=()=>performance.now()>=deadline;
+      if(fast){
+        searchPlan.explorationRun={...searchPlan.explorationRun,scenarioObjectiveOnly:true};
+        delete searchPlan.explorationRun.scenarioControlEvidenceVersion;
+        // Corrective pilots use zone measurements. Full event attribution resumes in confirmation.
+        searchPlan.pilotRun={...searchPlan.pilotRun,eventChainObservation:false};
+      }
       const screen=searchPlan.explorationRun;
       const benchmarks=draft||toc?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
       if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
@@ -2036,9 +2042,9 @@ window.STMinimalMode=(function(){
       }
       const byScreen=(a,b)=>Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,a.metrics))-Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,b.metrics))||compare(a,b);
       const bestInScope=limit=>rank.filter(row=>scopeLevel(row.groups)<=limit).sort(byScreen)[0];
-      if(!draft&&full&&hasCandidates&&!fast){
+      if(!draft&&full&&hasCandidates){
         // Keep the original unrestricted DOE intact. Budget additional, bounded trials per ceiling.
-        function reserve(trials){candidateLimit+=trials;phase.total+=trials;}
+        function reserve(trials){candidateLimit+=trials;phase.total+=trials;if(fast)explorationLimit=candidateLimit;}
         function screen(groups){return trial(groups,true);}
         const source=[...benchmarks.flat(),...candidates];
         const distinct=items=>[...new Map(items.map(g=>[configurationKey([g]),g])).values()];

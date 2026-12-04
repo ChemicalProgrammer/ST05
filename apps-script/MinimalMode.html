@@ -1249,17 +1249,19 @@ window.STMinimalMode=(function(){
           const body=table.createTBody();
           for(const [side,model] of models.entries()){
             const label=side?local('Evaluated scenario','Escenario evaluado'):local('Baseline','Línea base');
-            const ctx=api.worksheetContext(model,i,{origin:'SCENARIO_DESIGN_REVIEW',simulationId:sim.id});
+            const ctx=STScenarioConfiguration.designWorksheet(model,i,side?record.methodology.configuration?.firstPackageSeconds:null,{origin:'SCENARIO_DESIGN_REVIEW',simulationId:sim.id});
             const worksheet=api.calculate(ctx),g=worksheet.geometry,z=ctx.zone,row=body.insertRow();
             const minimumSpeed=Math.max(...worksheet.profiles.map(profile=>api.recommendedSpeed(profile)));
             if(!side){const th=node('th',unit.name);th.scope='rowgroup';th.rowSpan=2;row.append(th);}
             row.insertCell().textContent=label;
-            const pill=api.createEvaluationButton(()=>api.open(unit.name+' · '+label,ctx));
+            const assumed=ctx.source?.metadata?.firstPackageAnalysisOverride;
+            const note=assumed?local('Assumed time to first package','Tiempo supuesto hasta el primer envase')+' · '+number(ctx.data.accumulation.restartToFirstPackageSeconds,3)+' s':'';
+            const pill=api.createEvaluationButton(()=>api.open([unit.name,label,note].filter(Boolean).join(' · '),ctx));
             api.paintEvaluationButton(pill,g);row.insertCell().append(pill);
             for(const value of [z.conveyorSpeedMmPerSecond,minimumSpeed*1000,g.lact,g.minimumLength,z.backupSensorPositionMm,z.primeSensorPositionMm,g.recovery.value]){
               row.insertCell().textContent=Number.isFinite(value)?number(value/1000,3):'—';
             }
-            row.insertCell().textContent=g.status==='PASS'?'—':g.statusReason;
+            row.insertCell().textContent=[note,g.status==='PASS'?'':g.statusReason].filter(Boolean).join(' · ')||'—';
           }
         }
         const frame=node('div',null,'app-table-frame');frame.append(table);details.append(frame);
@@ -1486,7 +1488,7 @@ window.STMinimalMode=(function(){
       const plan=STScenarioSearch.originalPlan(sim);
       if(!plan.ready)throw Error(tr('Optimization is unavailable for this configuration.')+' '+plan.reason);
       if(designOnly){
-        const reference=STScenarioConfiguration.designReference(sim);
+        const reference=STScenarioConfiguration.designReference(sim,config.firstPackageSeconds);
         for(const c of reference.checks)traceStep(c.kind||'Conveyor',c.name,c.before?c.before+' → '+c.after:'—',c.reason||'');
         const groups=reference.group.changes.length?[reference.group]:[];
         const model=jointModel(sim,groups),base=plan.baseline,run=plan.run;
@@ -1510,9 +1512,9 @@ window.STMinimalMode=(function(){
           'OEE '+number(base.oee,3)+'% → '+number(candidate.oee,3)+'% · Δ '+number(delta,3)+' pp');
         const comparison={groups,baseline:base,candidate,stage:'ORIGINAL',run};
         const outcome='DIRECT_COMPARISON';
-        const methodology={policy:'DIRECT_LINE_DESIGN_V1',configuration:{method:'DESIGN',package:structuredClone(pack)},outcome,
-          designChecks:reference.checks,evaluatedConveyors:STScenarioConfiguration.conveyorVerdicts(model),originalVerification:[comparison]};
-        for(const c of methodology.evaluatedConveyors)traceStep(local('Evaluated conveyor','Conveyor evaluado'),c.name,c.status,c.status==='PASS'?'':c.reason);
+        const methodology={policy:'DIRECT_LINE_DESIGN_V1',configuration:{method:'DESIGN',firstPackageSeconds:config.firstPackageSeconds,package:structuredClone(pack)},outcome,
+          designChecks:reference.checks,evaluatedConveyors:STScenarioConfiguration.conveyorVerdicts(model,config.firstPackageSeconds),originalVerification:[comparison]};
+        for(const c of methodology.evaluatedConveyors)traceStep(local('Evaluated conveyor','Conveyor evaluado'),c.name,c.status,[c.assumedSeconds!=null?local('Assumed time to first package','Tiempo supuesto hasta el primer envase')+' · '+number(c.assumedSeconds,3)+' s':'',c.status==='PASS'?'':c.reason].filter(Boolean).join(' · '));
         STScenarioSearch.finishWorkflow(workflow,'COMPLETED',performance.now());
         sim.whatIf??={};
         sim.whatIf.jointOptimization={status:outcome,signature,input:r.inputSignature,groups,base:base.oee,oee:candidate.oee,

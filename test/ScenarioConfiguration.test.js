@@ -56,7 +56,7 @@ test('incomplete recovery keeps its pending verdict while applying a supported b
     recommendedSpeed(){return .8;},
     calculate(){return {profiles:[{}],geometry:{status:'NOT EVALUATED',statusReason:'Missing first-package time',lact:100,lp:10,requiredLbu:8,overflow:{partial:false},recovery:{partial:true}}};}
   };
-  const ref=api.designReference(sim),candidate=api.applyDesign(sim,ref.group);
+  const ref=api.designReference(sim,null),candidate=api.applyDesign(sim,ref.group);
   assert.equal(ref.checks[0].after,'NOT EVALUATED');
   assert.equal(candidate.equipment[0].nominalRatePerSecond,3);
   assert.equal(candidate.equipment[1].processData.accumulation.backupSensorPositionMm,8);
@@ -64,5 +64,18 @@ test('incomplete recovery keeps its pending verdict while applying a supported b
   assert.equal(candidate.equipment[1].processData.accumulation.restartToFirstPackageSeconds,undefined);
   assert.equal(candidate.equipment[1].processData.accumulation.conveyorSpeedMmPerSecond,800);
   equipment[1].processData.accumulation.conveyorSpeedMmPerSecond=950;
-  assert.ok(!api.designReference(sim).group.changes.some(c=>c.path.endsWith('conveyorSpeedMmPerSecond')));
+  assert.ok(!api.designReference(sim,null).group.changes.some(c=>c.path.endsWith('conveyorSpeedMmPerSecond')));
+});
+
+test('scenario worksheet proposes zero only for missing measurements and preserves saved choices',()=>{
+  const empty={data:{accumulation:{}}};
+  const measured={data:{accumulation:{restartToFirstPackageSeconds:3}}};
+  ctx.window.STConveyorAnalysis={worksheetContext:line=>line,withFirstPackageSeconds:(line,seconds)=>({...line,assumed:seconds})};
+  assert.equal(api.settings({}).firstPackageSeconds,0);
+  assert.equal(api.settings({metadata:{scenarioPackages:{firstPackageSeconds:null}}}).firstPackageSeconds,null);
+  assert.equal(api.designWorksheet(empty,0,0).assumed,0);
+  assert.equal(api.designWorksheet(empty,0,2).assumed,2);
+  assert.equal(api.designWorksheet(empty,0,null),empty);
+  assert.equal(api.designWorksheet(measured,0,0),measured);
+  assert.equal(empty.data.accumulation.restartToFirstPackageSeconds,undefined);
 });

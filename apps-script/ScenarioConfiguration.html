@@ -22,7 +22,7 @@ window.STScenarioConfiguration=(()=>{
   function settings(record){
     const saved=record?.metadata?.scenarioPackages||{};
     const packs=[builtin(),...(saved.packs||[])];
-    return {packs,selected:packs.find(p=>p.id===saved.selected)||packs[0],method:Object.hasOwn(methods,saved.method)?saved.method:'DOE'};
+    return {firstPackageSeconds:saved.firstPackageSeconds===null?null:Number.isFinite(saved.firstPackageSeconds)&&saved.firstPackageSeconds>=0?saved.firstPackageSeconds:0,packs,selected:packs.find(p=>p.id===saved.selected)||packs[0],method:Object.hasOwn(methods,saved.method)?saved.method:'DOE'};
   }
   function validate(rules){
     for(const r of rules){
@@ -97,7 +97,14 @@ window.STScenarioConfiguration=(()=>{
     }
     return {...sim,equipment};
   }
-  function designReference(sim){
+  function designWorksheet(line,i,seconds,metadata){
+    const api=window.STConveyorAnalysis,ctx=api.worksheetContext(line,i,metadata);
+    // This is an engineering input, never a change to the installed equipment or simulator timing.
+    if(!Number.isFinite(seconds)||seconds<0||ctx.data?.accumulation?.restartToFirstPackageSeconds!=null||
+      ctx.designProfiles?.some(p=>p.models[i]?.processData?.accumulation?.restartToFirstPackageSeconds!=null))return ctx;
+    return api.withFirstPackageSeconds(ctx,seconds);
+  }
+  function designReference(sim,seconds=0){
     const equipment=structuredClone(sim.equipment),changes=[],checks=[];
     const run=sim.dynamicConfig||{},formats=run.productCatalog||[];
     const format=formats.find(f=>f.id===(run.initialFormatId??run.initialProductId));
@@ -128,7 +135,7 @@ window.STScenarioConfiguration=(()=>{
     const resolved=resolve();
     for(const [i,installed] of equipment.entries()){
       if(installed.type!=='CONVEYOR'&&installed.processData?.role!=='CONVEYOR')continue;
-      const worksheet=line=>analysis.calculate(analysis.worksheetContext(line,i));
+      const worksheet=line=>analysis.calculate(designWorksheet(line,i,seconds));
       const before=statuses[i];
       const current=worksheet(resolved),acc=installed.processData?.accumulation||{};
       const targets=current.profiles.map(p=>analysis.recommendedSpeed(p)*1000);
@@ -145,7 +152,7 @@ window.STScenarioConfiguration=(()=>{
             set(unit,accPath+'conveyorSpeedMmPerSecond',target,edits);
             if(acc.inputValues?.beltSpeedMmPerSecond!=null)set(unit,accPath+'inputValues.beltSpeedMmPerSecond',target,edits);
           }
-          const ctx=analysis.worksheetContext(resolve(),i);
+          const ctx=designWorksheet(resolve(),i,seconds);
           const automatic={...ctx.data.accumulation};delete automatic.manualLbaMm;delete automatic.backupSensorPositionMm;
           const g=analysis.calculate({...ctx,data:{...ctx.data,accumulation:automatic}}).geometry;
           const limits=unit.characteristics?.plantLimits||{};
@@ -189,14 +196,15 @@ window.STScenarioConfiguration=(()=>{
     }
     return {checks,group:group([...rates,...preferred])};
   }
-  function conveyorVerdicts(sim){
+  function conveyorVerdicts(sim,seconds){
     const analysis=window.STConveyorAnalysis,run=sim.dynamicConfig||{},formats=run.productCatalog||[];
     const format=formats.find(f=>f.id===(run.initialFormatId??run.initialProductId));
     const resolved=analysis.resolveProfiles(sim.equipment,format,formats);
     return sim.equipment.flatMap((unit,i)=>{
       if(unit.type!=='CONVEYOR'&&unit.processData?.role!=='CONVEYOR')return [];
-      const g=analysis.calculate(analysis.worksheetContext(resolved,i)).geometry;
-      return [{id:unit.id,name:unit.name,status:g.status,reason:g.statusReason}];
+      const ctx=designWorksheet(resolved,i,seconds);
+      const g=analysis.calculate(ctx).geometry;
+      return [{id:unit.id,name:unit.name,status:g.status,reason:g.statusReason,assumedSeconds:ctx.source?.metadata?.firstPackageAnalysisOverride?seconds:null}];
     });
   }
   function open(record,history,save){
@@ -255,8 +263,12 @@ window.STScenarioConfiguration=(()=>{
       }
     }
     const designNote=make('p',t('Evaluates one recommended configuration against the saved baseline at its original duration and resolution.','Evalúa una configuración recomendada contra la base guardada, a su duración y resolución originales.'));
-    function syncMethod(){const fixed=method.value==='DESIGN';choose.disabled=fixed;edit.hidden=rules.hidden=fixed;edit.style.display=fixed?'none':'';designNote.hidden=!fixed;}
-    method.onchange=syncMethod;syncMethod();body.append(toolbar,designNote,edit,rules,notice);
+    const assumption=make('label',t('Assumed time to first package after restart, when missing (s)','Tiempo supuesto hasta el primer envase tras el rearranque, si falta (s)'));
+    const seconds=make('input');seconds.type='number';seconds.min='0';seconds.step='any';seconds.value=config.firstPackageSeconds??'';
+    seconds.placeholder=t('Pending','Pendiente');assumption.append(seconds);
+    assumption.append(make('small',t('Zero assumes immediate discharge. Leave blank to keep the input pending.','Cero supone salida inmediata. Deja el campo vacío para mantener el dato pendiente.')));
+    function syncMethod(){const fixed=method.value==='DESIGN';assumption.hidden=!fixed;choose.disabled=fixed;edit.hidden=rules.hidden=fixed;edit.style.display=fixed?'none':'';designNote.hidden=!fixed;}
+    method.onchange=syncMethod;syncMethod();body.append(toolbar,designNote,assumption,edit,rules,notice);
     if(history?.length){
       const table=make('table',null,'equipment-editor-table');const h=table.createTHead().insertRow();
       for(const label of [t('Package','Paquete'),t('Method','Método'),t('Trials','Ensayos'),t('Time (s)','Tiempo (s)'),t('Seed','Semilla'),t('Horizon (min)','Duración (min)'),t('Base OEE','OEE base'),t('Result OEE','OEE del resultado')])h.append(make('th',label));
@@ -266,11 +278,12 @@ window.STScenarioConfiguration=(()=>{
       try{
         if(new Set(packs.map(p=>p.name.trim().toLowerCase())).size!==packs.length)throw Error(t('Use a different name for each package.','Usa un nombre distinto para cada paquete.'));
         for(const p of packs){if(!p.name.trim())throw Error(t('Enter a package name.','Escribe un nombre para el paquete.'));validate(p.rules);}
-        submit.disabled=true;await save({selected:selected.id,method:method.value,packs:packs.filter(p=>p.id!=='current')});dlg.close();
+        if(!seconds.reportValidity())return;
+        submit.disabled=true;await save({firstPackageSeconds:seconds.value===''?null:seconds.valueAsNumber,selected:selected.id,method:method.value,packs:packs.filter(p=>p.id!=='current')});dlg.close();
       }catch(error){notice.textContent=error.message;submit.disabled=false;}
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {settings,validate,classify,variants,open,designReference,applyDesign,conveyorVerdicts};
+  return {settings,validate,classify,variants,open,designWorksheet,designReference,applyDesign,conveyorVerdicts};
 })();
 </script>

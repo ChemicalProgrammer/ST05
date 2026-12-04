@@ -1177,9 +1177,9 @@ window.STMinimalMode=(function(){
         const limits=sim.equipment.find(e=>e.id===c.equipmentId)?.characteristics?.plantLimits?.[c.path];
         packages.get(key).changes.push({...c,min:limits?.min??null,max:limits?.max??null});
       }
-      configs.push([...packages.values()]);
+      configs.push({groups:[...packages.values()],verified:entry.originalVerification?.passed===true&&entry.independentCheck?.passed===true});
     }
-    return configs;
+    return configs.sort((a,b)=>Number(b.verified)-Number(a.verified)).map(c=>c.groups);
   }
   function scaledChange(change){
     if(change.path==='nominalRatePerSecond')return [60,tr('units/min')];
@@ -1327,8 +1327,12 @@ window.STMinimalMode=(function(){
     if(!host){host=node('div');host.id='minimal-joint-actions';el('minimal-scenario-cards').after(host);}
     const record=r&&sim?.whatIf?.jointOptimization;
     const locked=busy()||state.saving||!!state.activeCase?.archived;
-    if(jointView?.sim===sim&&jointView.r===r&&jointView.record===record&&jointView.lang===document.documentElement.lang&&jointView.locked===locked)return;
-    jointView={sim,r,record,lang:document.documentElement.lang,locked};host.replaceChildren();
+    const verifiedTier=record?.status==='FAST_TIME_LIMIT'&&(sim.whatIf.evaluations||[]).filter(e=>
+      e.sourceSimulationId===sim.id&&e.sourceSignature===record.signature&&e.independentCheck?.passed&&e.originalVerification?.passed&&
+      Number.isFinite(e.originalVerification.candidate?.oee)&&Number.isFinite(e.originalVerification.baseline?.oee))
+      .sort((a,b)=>b.originalVerification.candidate.oee-a.originalVerification.candidate.oee)[0];
+    if(jointView?.sim===sim&&jointView.r===r&&jointView.record===record&&jointView.verifiedTier===verifiedTier&&jointView.lang===document.documentElement.lang&&jointView.locked===locked)return;
+    jointView={sim,r,record,verifiedTier,lang:document.documentElement.lang,locked};host.replaceChildren();
     el('minimal-portfolio-recalculate')?.remove();
     el('minimal-portfolio-clone')?.remove();
     const p=record&&portfolio(sim);if(!p)return;
@@ -1342,6 +1346,12 @@ window.STMinimalMode=(function(){
     const reviewOnly=!hasMeasuredResult&&!!bestTested?.groups?.length;
     const tableGroups=hasMeasuredResult?p.groups:bestTested?.groups||p.groups;
     if(p.status==='FAST_TIME_LIMIT')host.append(node('p',local('FAST reached its 10-minute search limit. Confirmation is incomplete.','FAST alcanzó su límite de búsqueda de 10 minutos. La confirmación quedó pendiente.')));
+    if(verifiedTier){
+      const measured=verifiedTier.originalVerification;
+      host.append(node('p',local('Independent scenario verified at the original duration','Escenario independiente verificado a duración original')+
+        ' · '+(verifiedTier.searchScope||verifiedTier.tier)+' · OEE '+number(measured.baseline.oee,2)+'% → '+number(measured.candidate.oee,2)+'%'+
+        (verifiedTier.status==='ENGINEERING_REVIEW_REQUIRED'?local(' · Engineering review required',' · Requiere revisión de ingeniería'):'')));
+    }
     if(p.status==='NO_CONFIRMED_IMPROVEMENT'){
       const outcome=local('Search completed without a confirmed improvement.','Búsqueda terminada sin mejora confirmada.');
       host.append(node('p',reviewOnly&&bestTested.rejectionReason?outcome+' '+rejectionReason(bestTested.rejectionReason):outcome));
@@ -1739,7 +1749,7 @@ window.STMinimalMode=(function(){
         searchPlan.pilotRun={...searchPlan.pilotRun,eventChainObservation:false};
       }
       const screen=searchPlan.explorationRun;
-      const benchmarks=draft||toc?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
+      const benchmarks=draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
       if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
       const proposed=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
       const candidates=toc&&!draft?STScenarioConfiguration.constraintScope(proposed,prioritizedLosses,diagnostics):proposed;
@@ -2141,7 +2151,7 @@ window.STMinimalMode=(function(){
       rank.sort(compare);
       let best={oee:plan.baseline.oee,groups:[]};
       const unrestrictedPilots=STScenarioSearch.pilotCandidates(rank,[...required],searchPlan.maxFinalists);
-      const pilotCandidates=fast?STScenarioSearch.pilotCandidates(rank,[...required],Math.max(2,required.size)):[...new Set([...unrestrictedPilots,...scopeLeaders(rank.slice().sort(byScreen),r=>r.groups)])];
+      const pilotCandidates=fast?STScenarioSearch.pilotCandidates(rank,[...required],Math.max(2,required.size+1)):[...new Set([...unrestrictedPilots,...scopeLeaders(rank.slice().sort(byScreen),r=>r.groups)])];
       methodology.exploration={testedCandidates:done,maxCandidates:candidateLimit,stopReason:methodology.explorationStop||'COMPLETED',elapsedMs:performance.now()-explorationStarted};
       methodology.finalistSelection={pilotCount:pilotCandidates.length,protectedIndependentReferences:required.size,maximum:searchPlan.maxFinalists};
       if(workflow.steps.find(s=>s.id==='RSM').state==='PENDING')workflowStep('RSM',local('No complete continuous region was available.','No hubo una región continua completa disponible.'),'SKIPPED');
@@ -2211,7 +2221,7 @@ window.STMinimalMode=(function(){
       });
       methodology.finalistSelection.pilotCount=pilotObservations.length;
       const finalists=[...required];
-      const finalistLimit=fast?Math.max(1,required.size):Math.min(searchPlan.maxFinalists,Math.max(2,searchPlan.optionalFinalists,required.size+1));
+      const finalistLimit=fast?Math.min(searchPlan.maxFinalists,required.size+1):Math.min(searchPlan.maxFinalists,Math.max(2,searchPlan.optionalFinalists,required.size+1));
       for(const row of pilotObservations){if(finalists.length>=finalistLimit)break;if(!finalists.includes(row.option))finalists.push(row.option);}
       for(const row of fast?[]:scopeLeaders(pilotObservations,r=>r.option.groups)){
         if(!finalists.includes(row.option))finalists.push(row.option);
@@ -2257,7 +2267,11 @@ window.STMinimalMode=(function(){
       methodology.fullHorizonConfirmation=fullPlan?.ready?{policy:fullPlan.policy,run:finalRun,baseline:finalBaseline,sharedSeeds:true}:null;
       if(!confirmedOptions.length)workflow.batch={detail:local('No candidate passed independent confirmation; original-run verification was not performed.','Ningún candidato pasó la confirmación independiente; no se ejecutó la verificación original.')};
       for(const {option,confirmed} of confirmedOptions){
-        const measured=await metric(jointModel(sim,option.groups),finalRun,progressTrial);
+        let measured;
+        try{measured=await metric(jointModel(sim,option.groups),finalRun,progressTrial);}
+        catch(error){if(error.message==='FAST_TIME_LIMIT'&&!cancelled()&&originalObservations.some(row=>!row.rejectionReason)){
+            methodology.fullHorizonConfirmation.timeLimitReached=true;break;
+          }throw error;}
         const fullConfirmationPlan=fullPlan?.ready?{...confirmationPlans.get(option),...fullPlan.confirmationPlan,comparisonDurationSeconds:finalRun.durationSeconds,comparisonUnitOfFlow:finalBaseline.unitOfFlow,rounds:finalRun.rounds,plannedHalfWidth:null,requiredRounds:null}:null;
         const finalCheck=fullConfirmationPlan?STScenarioSearch.confirm(finalBaseline,measured,fullConfirmationPlan,familyMethodology):null;
         const rejectionReason=STScenarioSearch.fullConfirmationPlan&&!fullPlan?.ready?(fullPlan?.reason||'FULL_HORIZON_CONFIRMATION_UNAVAILABLE'):STScenarioSearch.candidateRejection(finalBaseline,measured,finalCheck,true);

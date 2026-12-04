@@ -439,6 +439,21 @@ window.STScenarioExplorer=(function(){
   function metric(result){if(STScenarioSearch.objectiveMetrics)return STScenarioSearch.objectiveMetrics(result);return {overflowEvidenceVersion:2,durationSeconds:result.durationSeconds,unitOfFlow:result.unitOfFlow||'units',overflowUnits:result.batch?.statistics?.totalOverflowUnits?.mean??result.summary.totalOverflowUnits??null,roundMetrics:result.batch?.rows?.map(row=>({seed:row.seed,durationSeconds:row.durationSeconds??result.durationSeconds,outputCount:row.summary.outputCount,oee:row.summary.lineOeePercent,throughput:row.summary.outputCount/(row.durationSeconds??result.durationSeconds)*60})),oee:result.batch?.statistics?.lineOeePercent?.mean??result.summary.lineOeePercent,throughput:result.batch?.statistics?.throughputPerMinute?.mean??result.summary.outputCount/result.durationSeconds*60};}
   function config(sim){var r=Object.assign({durationSeconds:300,tickSeconds:.25,sampleEverySeconds:5,seed:1,commands:[],rounds:1},sim.dynamicConfig||{});if(r.durationMode==='SHIFTS')r.durationSeconds=(r.shiftHours||8)*(r.shiftCount||1)*3600;return r;}
   function evaluationWarnings(candidate,value){var warnings=(candidate.scenarioWarnings||[]).slice();if(value.overflowUnits>1e-6)warnings.push({equipmentId:'LINE',rule:'SIMULATED_OVERFLOW',before:'No spill accepted as an approved recommendation',after:value.overflowUnits});return warnings;}
+  function savedVerificationMetric(sim,key,run,unit){
+    const matches=value=>value?.inputSignature===key&&value.objectiveEvidenceVersion===1&&
+      value.scenarioFidelity===run.scenarioFidelity&&Number.isFinite(value.overflowUnits)&&
+      (!run.scenarioControlEvidenceVersion||value.controlDiagnostics?.version===run.scenarioControlEvidenceVersion)&&
+      validMetrics(value,run.rounds||1,run.durationSeconds,unit)&&
+      value.roundMetrics.every((row,i)=>row.seed===((Number(run.seed)+i)>>>0));
+    const combined=sim.whatIf?.jointOptimization?.methodology;
+    const checks=[...(sim.whatIf?.evaluations||[]).flatMap(entry=>[entry.originalVerification,entry.independentCheck]),
+      combined?.fullHorizonConfirmation,...(combined?.originalVerification||[]),...(combined?.confirmation||[])];
+    for(const check of checks){
+      if(check?.baseline&&matches(check.baseline))return check.baseline;
+      if(check?.candidate&&matches(check.candidate))return check.candidate;
+    }
+    return null;
+  }
   async function evaluate(sim,changes,cancelled,seedOffset,runConfig,onProgress,silent,inputUnitOverride,tier='ZERO'){
     if(!zeroEngineReady())throw Error('SCENARIO_ZERO_VERSION_MISMATCH');
     if(!changes.every(c=>allowedChange(c,tier,sim.equipment)))throw Error('SCENARIO_ZERO_FLOW_ONLY');
@@ -468,6 +483,10 @@ window.STScenarioExplorer=(function(){
     var live=(caseProvider?.()?.simulations||[]).find(s=>s.id===sim.id)||sim;
     if(key&&!cached){var stored=(live.whatIf?.measurements||[]).find(e=>e.key===key&&validMetrics(e.value,rounds,input.run.durationSeconds,outputUnit)&&(!input.run.scenarioFidelity||e.value.scenarioFidelity===input.run.scenarioFidelity)&&(!input.run.scenarioControlEvidenceVersion||e.value.controlDiagnostics?.version===input.run.scenarioControlEvidenceVersion));if(stored){cached=stored.value;cacheSource='SAVED_EVALUATION';}}
     if(objectiveReference&&cached?.objectiveEvidenceVersion!==1)cached=null;
+    if(!cached&&key&&objectiveReference&&input.run.scenarioFidelity){
+      cached=savedVerificationMetric(live,key,input.run,outputUnit);
+      if(cached)cacheSource='SAVED_VERIFICATION';
+    }
     if(key&&!cached&&!input.run.scenarioFidelity){
       var records=[sim,...(caseProvider?.()?.simulations||[])];
       var matching=records.find(s=>s.results?.inputSignature===key&&s.results.replicationStatus?.state==='COMPLETE'&&s.results.summary&&s.results.durationSeconds===input.run.durationSeconds);
@@ -477,7 +496,7 @@ window.STScenarioExplorer=(function(){
     if(tier==='MEDIUM'&&!cached?.conveyorLoss)cached=null;
     const needsObserver=['MEDIUM','ZERO'].includes(tier)&&input.run.scenarioFidelity!=='FLUID_SCREEN_V1';
     if(needsObserver&&cached?.controlDiagnostics?.observerSchema!==1)cached=null;
-    if(cached){rememberMetrics(key,cached);rememberBaseline(cached);onProgress?.(1,rounds,rounds);return Object.assign({},comparable(cached),{...(inputUnitOverride?{inputSignature:key}:{}),cacheSource:cacheSource,warnings:evaluationWarnings(candidate,cached)});}
+    if(cached){if(cacheSource!=='SAVED_VERIFICATION'){rememberMetrics(key,cached);rememberBaseline(cached);}onProgress?.(1,rounds,rounds);return Object.assign({},comparable(cached),{...(inputUnitOverride?{inputSignature:key}:{}),cacheSource:cacheSource,warnings:evaluationWarnings(candidate,cached)});}
     var response=await SimulatorEngine.simulateBatch(input,{cancelled:cancelled,summaryOnly:true,progress:onProgress});
     if(!response.ok)throw Error(response.error?.message||JSON.stringify(response.errors||response));
     if(cancelled?.())throw Error('BATCH_CANCELLED');

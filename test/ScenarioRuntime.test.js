@@ -134,7 +134,7 @@ test('a candidate rejected for overflow still receives diagnostic contributions 
 });
 
 test('TOC combined workflow screens the reference, confirms and saves history',async()=>{
- const h=await combinedFixture({method:'TOC'});const out=h.sim.whatIf.jointOptimization;
+ const h=await combinedFixture({method:'TOC',noReferences:true});const out=h.sim.whatIf.jointOptimization;
  assert.ok(out,JSON.stringify(h.traces.slice(-1)));
  assert.equal(out.methodology.configuration.method,'TOC');
  assert.equal(out.status,'CONFIRMED_IMPROVEMENT',JSON.stringify(h.traces.slice(-6)));
@@ -143,7 +143,7 @@ test('TOC combined workflow screens the reference, confirms and saves history',a
 });
 
 test('FAST saves a measured TOC candidate when the final comparison exceeds ten minutes',async()=>{
- const h=await combinedFixture({method:'TOC',secondsPerBatch:100});
+ const h=await combinedFixture({method:'TOC',noReferences:true,secondsPerBatch:100});
  const saved=h.sim.whatIf.jointOptimization;
  assert.ok(saved,JSON.stringify(h.traces.slice(-2)));
  assert.equal(saved.status,'FAST_TIME_LIMIT');
@@ -153,4 +153,28 @@ test('FAST saves a measured TOC candidate when the final comparison exceeds ten 
  const history=h.sim.whatIf.packageTrials.at(-1);
  assert.equal(history.elapsedSeconds,600);
  assert.equal(history.oee,null);
+});
+
+test('TOC retains independent benchmark packages and also pilots a new configuration',async()=>{
+ const h=await combinedFixture({method:'TOC'}),m=h.sim.whatIf.jointOptimization.methodology;
+ assert.equal(m.finalistSelection.protectedIndependentReferences,h.references.length);
+ assert(m.pilotRanking.length>h.references.length);
+ for(const groups of h.references)assert(m.confirmation.some(c=>JSON.stringify(c.groups)===JSON.stringify(groups)));
+});
+
+test('full-duration evidence is reused only for the same input, fidelity, seeds and observer coverage',()=>{
+ const src=script('ScenarioExplorer');
+ const block=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)));
+ const lookup=new Function(block('  function validMetrics','  let checkpointDatabase')+
+   block('  function savedVerificationMetric','  async function evaluate(')+'return savedVerificationMetric;')();
+ const run={durationSeconds:300,rounds:1,seed:12,scenarioFidelity:'PHYSICAL_FAST_V1',scenarioControlEvidenceVersion:1};
+ const metric={inputSignature:'exact',durationSeconds:300,overflowEvidenceVersion:2,objectiveEvidenceVersion:1,unitOfFlow:'bottles',
+   oee:50,throughput:100,overflowUnits:2,scenarioFidelity:run.scenarioFidelity,controlDiagnostics:{version:1},
+   roundMetrics:[{durationSeconds:300,seed:12,oee:50,throughput:100}]};
+ const sim={whatIf:{evaluations:[{originalVerification:{candidate:metric}}]}};
+ assert.equal(lookup(sim,'exact',run,'bottles'),metric);
+ assert.equal(lookup(sim,'other',run,'bottles'),null);
+ for(const patch of [{seed:13},{scenarioFidelity:'PHYSICAL_PRECISE_V1'},{scenarioControlEvidenceVersion:2},{rounds:2}]){
+   assert.equal(lookup(sim,'exact',{...run,...patch},'bottles'),null);
+ }
 });

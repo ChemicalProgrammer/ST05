@@ -999,7 +999,7 @@ window.STMinimalMode=(function(){
     const record=portfolio(owner());
     let rows=traceOwner===ownerKey()&&traceResult===result()&&traceLines.length?traceLines:record?.trace;
     if(!rows?.length&&record)rows=[[local('Saved result','Resultado guardado'),describeTraceGroups(owner(),record.groups.filter(g=>g.enabled)), 'OEE '+number(record.oee,3)+'%',local('The step history was not saved for this search.','Esta búsqueda se guardó sin historial de pasos.')]];
-    if(!rows?.length)return false;
+    rows=rows||[];
     if(!traceDialog){
       traceDialog=node('dialog',null,'minimal-table-dialog');traceDialog.style.cssText='width:min(82rem,94vw);max-width:94vw;max-height:88vh;padding:0;overflow:hidden;box-sizing:border-box';
       traceDialog.setAttribute('aria-labelledby','minimal-search-trace-title');
@@ -1007,7 +1007,14 @@ window.STMinimalMode=(function(){
       const close=node('button');close.type='button';close.onclick=()=>traceDialog.close();
       const wrapper=node('div',null,'app-table-frame'),table=node('table',null,'equipment-editor-table');table.classList.add('minimal-search-trace-table');table.createTBody();
       const heading=node('header',null,'dialog-heading'),footer=node('footer',null,'dialog-actions'),scroll=node('div');
-      heading.append(title);footer.append(close);
+      const setting=node('label'),margin=node('input');setting.className='minimal-capex-margin';
+      margin.type='number';margin.min='0';margin.max='100';margin.step='any';margin.required=true;margin.style.width='5rem';
+      setting.append(node('span'),margin);margin.onchange=()=>{
+        if(!margin.reportValidity()||!state.activeCase||busy()||state.activeCase.archived)return;
+        state.activeCase.metadata={...state.activeCase.metadata,capexOeeTolerancePp:margin.valueAsNumber};
+        actions.markReset();
+      };
+      heading.append(title);footer.append(setting,close);
       scroll.tabIndex=0;scroll.style.cssText='overflow:auto;min-height:0;padding:.75rem;overscroll-behavior:contain';
       wrapper.style.cssText='position:relative;overflow:visible;min-width:46rem;max-height:none';
       table.style.cssText='width:100%;table-layout:fixed';
@@ -1015,6 +1022,9 @@ window.STMinimalMode=(function(){
       wrapper.append(table);scroll.append(workflowPanel,wrapper);traceDialog.append(heading,scroll,footer);document.body.append(traceDialog);
       traceDialog.addEventListener('close',()=>traceDialog.style.removeProperty('display'));
     }
+    const marginLabel=traceDialog.querySelector('.minimal-capex-margin');
+    marginLabel.firstChild.textContent=local('OEE tolerance for next search (pp) ','Tolerancia OEE para la próxima búsqueda (pp) ');
+    marginLabel.lastChild.value=investmentMargin();marginLabel.lastChild.disabled=busy()||!!state.activeCase?.archived;
     traceDialog.querySelector('h2').textContent=local('Combined search details','Detalle de la búsqueda combinada');
     traceDialog.querySelector('button').textContent=local('Close','Cerrar');
     const es=document.documentElement.lang==='es',table=traceDialog.querySelector('.minimal-search-trace-table');
@@ -1363,6 +1373,38 @@ window.STMinimalMode=(function(){
     if(tableGroups.length)el('minimal-search').after(button,clone);
     wrap.append(table);host.append(wrap);
   }
+  function investmentCounts(groups){
+    const machines=new Set(),extensions=new Set(),controls=new Set();
+    for(const group of groups){
+      for(const c of group.changes){
+        if(c.interventionType==='REPLACEMENT'||(c.originTier||group.tier)==='HIGH')machines.add(c.equipmentId);
+        else if(c.interventionType==='ACCUMULATION'||(c.originTier||group.tier)==='MEDIUM')extensions.add(c.equipmentId);
+        else controls.add(c.equipmentId+'|'+c.path);
+      }
+    }
+    return [machines.size,extensions.size,controls.size];
+  }
+  function compareInvestment(a,b){
+    const left=investmentCounts(a),right=investmentCounts(b);
+    return left[0]-right[0]||left[1]-right[1]||left[2]-right[2];
+  }
+  function investmentMargin(){
+    const value=state.activeCase?.metadata?.capexOeeTolerancePp;
+    return Number.isFinite(value)&&value>=0&&value<=100?value:0.2;
+  }
+  function pairedLoss(maximum,alternative,confidenceLevel){
+    const pair=STScenarioSearch.pairedSummary(alternative,maximum,{confidenceLevel}).metrics.oee;
+    return {mean:pair?.mean??null,lower:pair?.zeroVariance?pair.mean:pair?.lower??null,upper:pair?.zeroVariance?pair.mean:pair?.upper??null};
+  }
+  function recommendInvestment(observations,tolerance,confidence){
+    const eligible=observations.filter(row=>!row.rejectionReason).sort((a,b)=>b.candidate.oee-a.candidate.oee);
+    if(!eligible.length)return null;
+    const maximum=eligible[0];
+    const comparisons=eligible.map(row=>({row,loss:pairedLoss(maximum.candidate,row.candidate,confidence)}));
+    const admitted=comparisons.filter(({row,loss})=>row===maximum||(loss.upper!==null&&loss.upper<=tolerance+1e-10));
+    admitted.sort((a,b)=>compareInvestment(a.row.groups,b.row.groups)||b.row.candidate.oee-a.row.candidate.oee);
+    return {maximum,comparisons,selected:admitted[0].row};
+  }
   async function runPortfolio(draft){
     if(busy()||state.saving||state.activeCase?.archived||!result()||actions.capturePlantLimits?.()===false)return;
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
@@ -1460,6 +1502,8 @@ window.STMinimalMode=(function(){
       }
       for(const g of active)traceStep(local('Selected for testing','Incluida en las pruebas'),describe([g]),local('Observed time','Tiempo observado')+' '+(Number.isFinite(g.observedSeconds)?number(g.observedSeconds/60,2)+' min':'—'),(g.mechanismMatches||[]).map(m=>(m.relationId||m.relationKey||local('Local evidence','Evidencia local'))+' · '+(m.causeEventIds||[]).join(',')+' · '+m.role+' · '+m.mechanism).join('; '));
       const rank=[],seen=new Set(),singles=new Map();let done=0;
+      const tolerancePp=investmentMargin();
+      let candidateLimit=searchPlan.maxCandidates;
       let explorationLimit=STScenarioSearch.designMechanisms?searchPlan.maxCandidates:searchPlan.maxCandidates-searchPlan.refinementReserve;
       function explorationAvailable(){
         if(done>=explorationLimit){methodology.explorationStop=done>=searchPlan.maxCandidates?'CANDIDATE_BUDGET':'SCREENING_ALLOCATION';return false;}
@@ -1478,7 +1522,7 @@ window.STMinimalMode=(function(){
       async function trial(groups,protectedReference=false){
         if(cancelled())throw Error('BATCH_CANCELLED');
         const id=configurationKey(groups);
-        if(seen.has(id)||!groups.length||done>=searchPlan.maxCandidates||!protectedReference&&!explorationAvailable())return;
+        if(seen.has(id)||!groups.length||done>=candidateLimit||!protectedReference&&!explorationAvailable())return;
         seen.add(id);
         let model;
         try{model=jointModel(sim,groups);}catch(error){
@@ -1629,10 +1673,98 @@ window.STMinimalMode=(function(){
           for(const point of sensitivity.trials){const groups=regroup(point.changes);await trial(groups);const row=rank.find(r=>configurationKey(r.groups)===configurationKey(groups));methodology.sensitivity.observations.push({path:point.path,equipmentId:point.equipmentId,after:point.after,metrics:row?.metrics||null});}
         }
       }
+      const scopeLevel=groups=>{const [high,medium]=investmentCounts(groups);return high?2:medium?1:0;};
+      function scopeLeaders(rows,getGroups){
+        return [...new Set([0,1,2].map(limit=>rows.find(row=>scopeLevel(getGroups(row))<=limit)).filter(Boolean))];
+      }
+      const byScreen=(a,b)=>Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,a.metrics))-Number(!!STScenarioSearch.candidateRejection(baseScreenMetrics,b.metrics))||compare(a,b);
+      const bestInScope=limit=>rank.filter(row=>scopeLevel(row.groups)<=limit).sort(byScreen)[0];
+      if(!draft&&hasCandidates){
+        // Keep the original unrestricted DOE intact. Budget additional, bounded trials per ceiling.
+        function reserve(trials){candidateLimit+=trials;phase.total+=trials;}
+        function screen(groups){return trial(groups,true);}
+        const source=[...benchmarks.flat(),...candidates];
+        const distinct=items=>[...new Map(items.map(g=>[configurationKey([g]),g])).values()];
+        const controls=distinct(source.filter(g=>scopeLevel([g])===0));
+        const extensions=distinct(source.filter(g=>scopeLevel([g])===1));
+        const field=c=>c.equipmentId+'|'+c.path;
+        function addControl(groups,control){
+          const adjusted=new Map(control.changes.map(c=>[field(c),c])),used=new Set();
+          const next=groups.map(g=>({...g,changes:g.changes.map(c=>{
+            if(!adjusted.has(field(c)))return c;
+            used.add(field(c));return {...c,after:adjusted.get(field(c)).after};
+          })}));
+          const additions=control.changes.filter(c=>!used.has(field(c)));
+          return additions.length?[...next,{...control,changes:additions}]:next;
+        }
+        async function tune(seed,options){
+          let leader=seed;
+          const sites=new Set(seed.filter(g=>scopeLevel([g])>0).flatMap(g=>g.changes.map(c=>c.equipmentId)));
+          const nearby=new Set();
+          for(const [i,item] of sim.equipment.entries())if(sites.has(item.id)){
+            for(const neighbor of sim.equipment.slice(Math.max(0,i-1),i+2))nearby.add(neighbor.id);
+          }
+          const localControl=g=>g.changes.some(c=>nearby.has(c.equipmentId));
+          const ordered=options.slice().sort((a,b)=>Number(localControl(b))-Number(localControl(a)));
+          for(const control of ordered.slice(0,4)){
+            for(const variant of [control,boundedGroup(sim,control,-1)]){
+              const groups=addControl(leader,variant);
+              await screen(groups);
+              const candidate=rank.find(r=>configurationKey(r.groups)===configurationKey(groups));
+              const previous=rank.find(r=>configurationKey(r.groups)===configurationKey(leader));
+              if(candidate&&(!previous||byScreen(candidate,previous)<0))leader=candidate.groups;
+            }
+          }
+        }
+        reserve(8);
+        await tune(bestInScope(0)?.groups||[],controls);
+        const zero=bestInScope(0)?.groups||[];
+        reserve(16);
+        for(const extension of extensions.slice(0,4)){
+          let merged=[extension];
+          for(const control of zero)merged=addControl(merged,control);
+          const earlier=bestInScope(1)?.groups;
+          await screen(merged);
+          if(earlier&&scopeLevel(earlier)===1){
+            const occupied=new Set(extension.changes.map(c=>c.equipmentId));
+            const remaining=earlier.filter(g=>scopeLevel([g])===0||!g.changes.some(c=>occupied.has(c.equipmentId)));
+            let combined=[...remaining.filter(g=>scopeLevel([g])>0),extension];
+            for(const control of remaining.filter(g=>scopeLevel([g])===0))combined=addControl(combined,control);
+            await screen(combined);
+          }
+        }
+        await tune(bestInScope(1)?.groups||zero,controls);
+        const anchor=bestInScope(1)?.groups||[];
+        const machines=[],sites=new Set();
+        const highOptions=[...(rank.slice().sort(byScreen)[0]?.groups||[]),...active,...source];
+        for(const g of distinct(highOptions.filter(g=>scopeLevel([g])===2))){
+          const ids=g.changes.map(c=>c.equipmentId);
+          if(ids.some(id=>sites.has(id)))continue;
+          ids.forEach(id=>sites.add(id));machines.push(g);
+          if(machines.length===3)break;
+        }
+        const arms=new Map();reserve(2**machines.length-1);
+        for(let mask=0;mask<2**machines.length;mask++){
+          const groups=[...anchor,...machines.filter((_,i)=>mask&(1<<i))];
+          await screen(groups);
+          const metrics=groups.length?rank.find(r=>configurationKey(r.groups)===configurationKey(groups))?.metrics:baseScreenMetrics;
+          if(metrics)arms.set(mask,metrics.oee);
+        }
+        methodology.replacementScreen={machines:machines.map(g=>g.changes[0].equipmentId),anchor,arms:[...arms]};
+        for(const [mask,oee] of arms){
+          for(const [i,g] of machines.entries()){
+            const without=mask&~(1<<i);
+            if(mask!==without&&arms.has(without))traceStep(local('Replacement screening','Cribado de reemplazos'),describe([g]),number(oee-arms.get(without),3)+' pp',local('Added to ','Añadido a ')+describe([...anchor,...machines.filter((_,j)=>without&(1<<j))]));
+          }
+        }
+        const high=bestInScope(2);
+        if(high&&scopeLevel(high.groups)===2){reserve(8);await tune(high.groups,controls);}
+      }
       rank.sort(compare);
       let best={oee:plan.baseline.oee,groups:[]};
-      const pilotCandidates=STScenarioSearch.pilotCandidates(rank,[...required],searchPlan.maxFinalists);
-      methodology.exploration={testedCandidates:done,maxCandidates:searchPlan.maxCandidates,stopReason:methodology.explorationStop||'COMPLETED',elapsedMs:performance.now()-explorationStarted};
+      const unrestrictedPilots=STScenarioSearch.pilotCandidates(rank,[...required],searchPlan.maxFinalists);
+      const pilotCandidates=[...new Set([...unrestrictedPilots,...scopeLeaders(rank.slice().sort(byScreen),r=>r.groups)])];
+      methodology.exploration={testedCandidates:done,maxCandidates:candidateLimit,stopReason:methodology.explorationStop||'COMPLETED',elapsedMs:performance.now()-explorationStarted};
       methodology.finalistSelection={pilotCount:pilotCandidates.length,protectedIndependentReferences:required.size,maximum:searchPlan.maxFinalists};
       if(workflow.steps.find(s=>s.id==='RSM').state==='PENDING')workflowStep('RSM',local('No complete continuous region was available.','No hubo una región continua completa disponible.'),'SKIPPED');
       workflowStep('ROBUSTNESS',pilotCandidates.length?local('Comparing diverse candidates in a longer common window.','Comparando candidatos distintos en una ventana común más larga.'):local('No candidates to compare.','No hay candidatos que comparar.'),pilotCandidates.length?'RUNNING':'SKIPPED');
@@ -1701,7 +1833,10 @@ window.STMinimalMode=(function(){
       const finalists=[...required];
       const finalistLimit=Math.min(searchPlan.maxFinalists,Math.max(2,searchPlan.optionalFinalists,required.size+1));
       for(const row of pilotObservations){if(finalists.length>=finalistLimit)break;if(!finalists.includes(row.option))finalists.push(row.option);}
-      methodology.finalistSelection.count=finalists.length;
+      for(const row of scopeLeaders(pilotObservations,r=>r.option.groups)){
+        if(!finalists.includes(row.option))finalists.push(row.option);
+      }
+      methodology.finalistSelection.maximum=Math.max(finalistLimit,finalists.length);methodology.finalistSelection.count=finalists.length;
       workflowStep('ROBUSTNESS',pilotObservations.length+' '+local('pilot candidates','candidatos piloto')+' → '+finalists.length+' '+local('finalists','finalistas'),pilotCandidates.length?'RUNNING':'SKIPPED');
       methodology.pilotRanking=pilotObservations.map(row=>({groups:row.option.groups,baseline:pilotBase,candidate:row.result,selected:finalists.includes(row.option)}));
       traceStep(local('Finalist selection','Selección de finalistas'),finalists.length+' / '+pilotObservations.length,local('Independent references retained; other candidates ranked by the longer common pilot.','Se conservan las referencias independientes; los demás se ordenan por el piloto común más largo.'));
@@ -1726,7 +1861,15 @@ window.STMinimalMode=(function(){
         traceStep(local('Independent confirmation','Confirmación independiente'),describe(option.groups),'OEE '+number(confirmationBase.oee,3)+'% → '+number(confirmed.oee,3)+'% · '+local('Overflow','Desbordamiento')+' '+number(confirmationBase.overflowUnits,3)+' → '+number(confirmed.overflowUnits,3),rejectionReason||local('Passed','Aprobada'));
         if(confirmEligible)confirmedOptions.push({option,confirmed});
       }
-      const fullPlan=confirmedOptions.length&&STScenarioSearch.fullConfirmationPlan?STScenarioSearch.fullConfirmationPlan(sim,confirmationPlans.get(confirmedOptions[0].option),{rounds:confirmationRounds}):null;
+      // Use the independent pilot to allocate the original-horizon sample before seeing its outcomes.
+      const confidence=1-(1-(sim.whatIf?.methodology?.replications?.confidenceLevel??.95))/Math.max(1,finalists.length*(finalists.length-1)/2);
+      const pilotMax=confirmedOptions.slice().sort((a,b)=>b.confirmed.oee-a.confirmed.oee)[0];
+      const uncertain=confirmedOptions.some(row=>{
+        if(compareInvestment(row.option.groups,pilotMax.option.groups)>=0)return false;
+        const loss=pairedLoss(pilotMax.confirmed,row.confirmed,confidence);
+        return (loss.lower===null||loss.lower<=tolerancePp)&&(loss.upper===null||loss.upper>tolerancePp);
+      });
+      const fullPlan=confirmedOptions.length&&STScenarioSearch.fullConfirmationPlan?STScenarioSearch.fullConfirmationPlan(sim,confirmationPlans.get(confirmedOptions[0].option),{rounds:uncertain?Math.max(12,confirmationRounds):confirmationRounds}):null;
       const finalRun=fullPlan?.ready?fullPlan.run:plan.run;
       setPhase(local('Full-horizon confirmation','Confirmación a duración original'),85,94,confirmedOptions.length+(fullPlan?.ready?1:0));
       const finalBaseline=confirmedOptions.length&&fullPlan?.ready?await metric(sim,finalRun):plan.baseline;
@@ -1738,21 +1881,22 @@ window.STMinimalMode=(function(){
         const finalCheck=fullConfirmationPlan?STScenarioSearch.confirm(finalBaseline,measured,fullConfirmationPlan,familyMethodology):null;
         const rejectionReason=STScenarioSearch.fullConfirmationPlan&&!fullPlan?.ready?(fullPlan?.reason||'FULL_HORIZON_CONFIRMATION_UNAVAILABLE'):STScenarioSearch.candidateRejection(finalBaseline,measured,finalCheck,true);
         traceStep(local('Final verification','Verificación final'),describe(option.groups),'OEE '+number(measured.oee,3)+'% · Δ '+number(measured.oee-finalBaseline.oee,3)+' pp · '+local('Overflow','Desbordamiento')+' '+number(measured.overflowUnits)+' / '+number(finalBaseline.overflowUnits),rejectionReason||local('Full-horizon matched comparison passed','Comparación emparejada a duración original aprobada'));
-        const originalEligible=!rejectionReason;
         originalObservations.push({groups:option.groups,baseline:finalBaseline,candidate:measured,stage:'ORIGINAL',run:finalRun,check:finalCheck,policy:fullPlan?.policy,rejectionReason});
-        if(originalEligible){
-          const complexity=groups=>Math.max(0,...groups.flatMap(g=>g.changes).map(c=>c.interventionType==='REPLACEMENT'?2:c.interventionType==='ACCUMULATION'?1:0)) * 100+groups.flatMap(g=>g.changes).length;
-          let prefer=!confirmedLeader;
-          if(confirmedLeader){
-            const paired=STScenarioSearch.pairedSummary(confirmedLeader,measured).metrics.oee;
-            const difference=measured.oee-confirmedLeader.oee;
-            const material=Math.abs(difference)>.01;
-            const clear=paired?.inferenceAvailable?(difference>0?paired.lower>0:paired.upper<0):paired?.zeroVariance===true;
-            prefer=material&&clear?difference>0:complexity(option.groups)<complexity(best.groups);
-          }
-          if(prefer){confirmedLeader=measured;best={groups:option.groups,oee:measured.oee,overflowIncreased:false};}
-        }
         done++;
+      }
+      const decision=recommendInvestment(originalObservations,tolerancePp,confidence);
+      if(decision){
+        const {maximum,comparisons,selected}=decision;
+        confirmedLeader=selected.candidate;best={groups:selected.groups,oee:confirmedLeader.oee,overflowIncreased:false};
+        methodology.investmentDecision={tolerancePp,confidence,maximumGroups:maximum.groups,maximumOee:maximum.candidate.oee,recommendedOee:best.oee,
+          gapPp:maximum.candidate.oee-best.oee,comparisons:comparisons.map(({row,loss})=>({counts:investmentCounts(row.groups),oee:row.candidate.oee,loss}))};
+        traceStep(local('Highest confirmed OEE','Máximo OEE confirmado'),describe(maximum.groups),number(maximum.candidate.oee,3)+'%');
+        for(const {row,loss} of comparisons){
+          if(row!==maximum)traceStep(local('Investment comparison','Comparación de inversión'),describe(row.groups),
+            number(row.candidate.oee,3)+'% · '+local('Upper bound on OEE loss','Límite superior de pérdida de OEE')+' '+number(loss.upper,3)+' pp',
+            loss.upper!==null&&loss.upper<=tolerancePp+1e-10?local('Within tolerance','Dentro de tolerancia'):local('Within-tolerance performance not established','Desempeño dentro de tolerancia sin demostrar'));
+        }
+        traceStep(local('Recommended investment','Inversión recomendada'),describe(best.groups),number(best.oee,3)+'%',local('Gap to maximum','Diferencia frente al máximo')+' '+number(maximum.candidate.oee-best.oee,3)+' pp · '+local('Tolerance','Tolerancia')+' '+number(tolerancePp,3)+' pp');
       }
       const tested=originalObservations.length?originalObservations:methodology.confirmation.length?methodology.confirmation.map(c=>({...c,stage:'CONFIRMATION'})):methodology.pilotRanking?.length?methodology.pilotRanking.map(c=>({...c,stage:'PILOT',rejectionReason:'NOT_CONFIRMED'})):rank.map(c=>({groups:c.groups,baseline:baseScreenMetrics,candidate:c.metrics,stage:'SCREENING',rejectionReason:'NOT_CONFIRMED'}));
       tested.sort((a,b)=>Number(!!a.rejectionReason)-Number(!!b.rejectionReason)||b.candidate.oee-a.candidate.oee);

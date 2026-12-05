@@ -45,19 +45,13 @@ test('the Spanish 2D observation view renders the current round and its own Pare
     model.control('feed','STOP');advance(model,20);
     const host=w.document.querySelector('main');
     w.STMinimalMode.render2DObservations(host,model.observations(),definitions,22,3);
-    assert.match(host.textContent,/prioridad de Pareto/);
-    assert.match(host.textContent,/Ronda 3 \/ semilla 22/);
-    assert.match(host.textContent,/Indicador dinámico/);
-    assert.match(host.textContent,/Cronología de cadenas de eventos/);
-    assert.match(host.textContent,/Precedente/);
-    assert.ok(host.querySelector("caption select option"));
-    assert.equal(host.querySelector('p,ol,h4'),null);
-    assert.match(host.querySelector('table:last-of-type.diagnosis-hypotheses-table').caption.textContent,/Hipótesis de mejora/);
-    const tables=host.querySelectorAll('table');
-    assert.ok(tables[tables.length-1].classList.contains('diagnosis-hypotheses-table'));
+    const captions=()=>Array.from(host.querySelectorAll('caption'),c=>c.textContent);
+    assert.deepEqual(captions(),['Eventos','Relaciones','Hipótesis']);
+    assert.doesNotMatch(host.textContent,/semilla|ronda|promedio/i);
+    assert.ok(host.querySelector('.diagnosis-events-table [data-event-id]'));
     w.STMinimalMode.render2DObservations(host,null,definitions,99,1);
-    assert.doesNotMatch(host.textContent,/semilla 22/);
-    assert.match(host.textContent,/Sin observaciones registradas/);
+    assert.deepEqual(captions(),['Eventos','Relaciones','Hipótesis']);
+    assert.equal(host.querySelector('[data-event-id]'),null);
   }finally{dom.window.close();}
 });
 test('2D records sensor, stop command and upstream response on the physical belt',()=>{
@@ -84,8 +78,9 @@ test('numerical observation tables use their own rounds and end with at most ten
     const rows=Array.from({length:12},(_,n)=>({key:n+':FAILURE',origin:'Station '+n,primary:true,referenceSeconds:60,share:1/12,cumulativeShare:(n+1)/12}));
     const data={language:'en',causal:{complete:true,rows,referenceName:'Filler'}};
     w.STMinimalMode.renderLineDiagnosis(host,data,[{round:1,seed:937}],{equipment:[]});
-    assert.match(host.textContent,/Numerical simulation/);
-    assert.match(host.textContent,/seed 937/);
+    assert.deepEqual(Array.from(host.querySelectorAll('caption'),c=>c.textContent),['Events · average durations','Relationships','Hypotheses']);
+    assert.equal((host.textContent.match(/average/gi)||[]).length,1);
+    assert.doesNotMatch(host.textContent,/seed|round/i);
     assert.equal(host.querySelector('.diagnosis-hypotheses-table tbody').rows.length,10);
     assert.equal(host.querySelector('p,h4,ol'),null);
     w.STMinimalMode.render2DObservations(host,null,definitions,41,1);

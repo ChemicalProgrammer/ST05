@@ -416,16 +416,15 @@ window.STMinimalMode=(function(){
     for(const m of [...equipment.values()].sort((a,b)=>b.sole/b.samples-a.sole/a.samples||b.tied/b.samples-a.tied/a.samples||a.id.localeCompare(b.id))){const row=body.insertRow();row.dataset.equipmentId=m.id;row.append(node('td',(names.get(m.id)||m.id)+(m.samples<n?' · '+m.samples+'/'+n:'')));for(const value of [m.active/m.samples,m.repair/m.samples,m.sole/m.samples,m.tied/m.samples,m.longest])row.append(node('td',number(value/60,3),'observation-minutes'));}
     enableDiagnosisSelection(body);
   }
-  function renderObservationTables(host,data,sim,es){
-    if(!data)return;
+  function renderObservationTables(host,data,sim,es,spatial){
     const t=(en,sp)=>es?sp:en,name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
     const byId=new Map(data.events.map(e=>[e.id,e]));
     const table=(title,headers,cls,widths)=>observationTable(host,title,headers,widths,es,cls);
-    const events=table(t('Separate events','Eventos separados')+t(' · mean minutes per round',' · minutos medios por ronda')+' ('+data.observedRounds+'/'+data.expectedRounds+')',[t('Event','Evento'),t('Equipment','Equipo'),t('Observation','Observación'),t('Duration (min)','Duración (min)')],'diagnosis-events-table',[8,23,49,20]);
+    const events=table(t('Events','Eventos')+(spatial?'':t(' · average durations',' · duraciones promedio')),[t('Event','Evento'),t('Equipment','Equipo'),t('Observation','Observación'),t('Duration (min)','Duración (min)')],'diagnosis-events-table',[8,23,49,20]);
     for(const event of data.events){const row=events.insertRow();row.dataset.eventId=event.id;for(const text of [event.id,name(event.equipmentId),observationEvent(event.catalogId,es).label])row.append(node('td',text));row.append(node('td',number(event.seconds/60,3),'observation-minutes'));}
     enableDiagnosisSelection(events);
     if(!data.events.length)observationStatus(events,t('No timed events are available in these results.','No hay eventos con tiempo disponibles en estos resultados.'));
-    const relations=table(t('Event relationships','Relaciones entre eventos')+(data.relationsComplete?'':t(' · partial evidence',' · evidencia parcial')),[t('Relationship','Relación'),t('Related events','Eventos relacionados'),t('Sum of event times (min)','Suma de tiempos (min)'),t('Proposed cause event','Evento causa propuesto'),t('Reference loss (min)','Pérdida en referencia (min)')],'diagnosis-relations-table',[10,25,17,30,18]);
+    const relations=table(t('Relationships','Relaciones')+(data.relationsComplete||!data.relations.length?'':t(' · partial evidence',' · evidencia parcial')),[t('Relationship','Relación'),t('Related events','Eventos relacionados'),t('Sum of event times (min)','Suma de tiempos (min)'),t('Proposed cause event','Evento causa propuesto'),t('Reference loss (min)','Pérdida en referencia (min)')],'diagnosis-relations-table',[10,25,17,30,18]);
     for(const relation of data.relations){const row=relations.insertRow();row.dataset.relationId=relation.id;
       const members=(relation.causeStatus==='UNRESOLVED'?t('Unresolved grouping: ','Agrupación sin resolver: '):'')+relation.events.map(e=>e.eventId+' ('+number(e.seconds/60,3)+' min)').join(' + ');
       const causes=relation.causeEventIds.map(id=>{const event=byId.get(id);return id+' · '+name(event?.equipmentId)+' · '+observationEvent(event?.catalogId,es).label;}).join('; ');
@@ -530,28 +529,14 @@ window.STMinimalMode=(function(){
     const es=document.documentElement.lang==='es',sim={equipment};
     const rounds=chains?.observedSeconds?[{seed,round,eventChains:chains,durationSeconds:chains.observedSeconds}]:[];
     const causal=rounds.length?causalObservationTable(sim,{eventChainRounds:[chains],rounds:1,durationSeconds:chains.observedSeconds}):null;
-    renderRunObservations(host,sim,rounds,causal,window.STScenarioSearch?.observationTables?.(rounds),es,true);
+    renderRunObservations(host,sim,causal,window.STScenarioSearch?.observationTables?.(rounds),es,true);
   }
-  function renderRunObservations(host,sim,rounds,causal,data,es,spatial){
+  function renderRunObservations(host,sim,causal,data,es,spatial){
     const t=(en,sp)=>es?sp:en;
     host.replaceChildren();
-    const summary=observationTable(host,spatial?t('2D simulation','Simulación 2D'):t('Numerical simulation','Simulación numérica'),es?['Ronda / semilla','Equipo de referencia','Inicio (min)','Fin (min)']:['Round / seed','Reference equipment','Start (min)','End (min)'],[27,33,20,20],es);
-    for(const r of rounds){
-      const c=r.eventChains,start=c?.observationStart??0;
-      const name=sim.equipment?.find(e=>e.id===c?.referenceId)?.name||c?.referenceId||'—';
-      observationRow(summary,[(es?'Ronda ':'Round ')+(r.round??'—')+(es?' / semilla ':' / seed ')+(r.seed??'—'),name,c?number(start/60,3):'—',c?number((start+c.observedSeconds)/60,3):'—']);
-    }
-    if(!rounds.length)observationStatus(summary,t('No observations recorded.','Sin observaciones registradas.'));
-    renderObservationTables(host,data,sim,es);
-    renderEpisodeTimeline(host,rounds,sim,es);
-    renderIncidentObservations(host,rounds,sim,es);
-    renderDynamicBottleneckObservations(host,rounds,sim,es);
+    renderObservationTables(host,data||{events:[],relations:[]},sim,es,spatial);
     const ranked=causal?.complete?causal.rows||[]:[];
-    if(ranked.length){
-      const pareto=observationTable(host,t('Origins and Pareto priority','Orígenes y prioridad de Pareto')+' · '+causal.referenceName,es?['Origen propuesto','Pérdida media (min)','Participación','Acumulado']:['Proposed origin','Mean loss (min)','Share','Cumulative'],[46,22,16,16],es,'diagnosis-causal-table');
-      for(const row of ranked)observationRow(pareto,[row.origin,number(row.referenceSeconds/60,3),number(row.share*100,1)+'%',number(row.cumulativeShare*100,1)+'%']);
-    }
-    const hypotheses=observationTable(host,t('Improvement hypotheses','Hipótesis de mejora'),es?['Origen observado','Hipótesis a probar']:['Observed origin','Hypothesis to test'],[38,62],es,'diagnosis-hypotheses-table');
+    const hypotheses=observationTable(host,t('Hypotheses','Hipótesis'),es?['Origen observado','Hipótesis a probar']:['Observed origin','Hypothesis to test'],[38,62],es,'diagnosis-hypotheses-table');
     const actions={
       FAILURE:t('Reducing own downtime could reduce the loss at the reference.','Reducir el tiempo de falla propia podría recuperar producción en la referencia.'),
       MICRO_STOP:t('Reducing repeated microstops could improve flow.','Reducir los microparos repetitivos podría mejorar el flujo.'),
@@ -719,7 +704,7 @@ window.STMinimalMode=(function(){
   function renderLineDiagnosis(host,data,rounds,sim){
     const es=data.language==='es';
     const tables=data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1});
-    renderRunObservations(host,sim,rounds||[],data.causal,tables,es,false);
+    renderRunObservations(host,sim,data.causal,tables,es,false);
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;

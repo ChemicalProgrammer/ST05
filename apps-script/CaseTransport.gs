@@ -17,16 +17,25 @@ function discardCaseTransfer_(token,count){
 function stageCaseTransfer_(request,user){
   var r=request||{},prefix=caseTransferToken_(r.token,r.count);caseTransferFormat_(r.format,r.bytes);
   if(!Number.isInteger(r.start)||r.start<0||!Array.isArray(r.parts)||!r.parts.length||r.parts.length>ST_CASE_TRANSFER_.batch||r.start+r.parts.length>r.count)caseTransferError_('Invalid case transfer segment.');
-  var cache=CacheService.getUserCache(),key=prefix+'meta',old=cache.get(key),meta=old?JSON.parse(old):null;
-  if(r.start===0){if(meta)caseTransferError_('Case transfer token already exists.');meta={owner:user.email,count:r.count,format:r.format,bytes:r.bytes,next:0};}
-  if(!meta||meta.owner!==user.email||meta.count!==r.count||meta.format!==r.format||meta.bytes!==r.bytes||meta.next!==r.start)caseTransferError_();
   var values={};r.parts.forEach(function(part,i){
     var index=r.start+i,last=index===r.count-1;
     if(typeof part!=='string'||!part.length||part.length>ST_CASE_TRANSFER_.partChars||(!last&&part.length!==ST_CASE_TRANSFER_.partChars)||!/^[A-Za-z0-9+/]+={0,2}$/.test(part)||(!last&&part.includes('=')))caseTransferError_('Invalid case transfer segment.');
     values[prefix+index]=part;
   });
-  meta.next+=r.parts.length;values[key]=JSON.stringify(meta);cache.putAll(values,ST_CASE_TRANSFER_.ttl);
-  return {received:meta.next,total:meta.count};
+  var lock=LockService.getUserLock();
+  lock.waitLock(10000);
+  try{
+    var cache=CacheService.getUserCache(),key=prefix+'meta',saved=cache.get(key),meta=saved?JSON.parse(saved):null;
+    if(!meta&&r.start===0)meta={owner:user.email,count:r.count,format:r.format,bytes:r.bytes,next:0};
+    if(!meta||meta.owner!==user.email||meta.count!==r.count||meta.format!==r.format||meta.bytes!==r.bytes||r.start>meta.next)caseTransferError_();
+    if(r.start<meta.next){
+      var keys=Object.keys(values),existing=cache.getAll(keys);
+      if(r.start+r.parts.length>meta.next||keys.some(function(k){return existing[k]!==values[k];}))caseTransferError_('Case transfer segment conflicts with previously received data.');
+    }else{
+      meta.next+=r.parts.length;values[key]=JSON.stringify(meta);cache.putAll(values,ST_CASE_TRANSFER_.ttl);
+    }
+    return {received:meta.next,total:meta.count};
+  }finally{lock.releaseLock();}
 }
 function decodeCasePayload_(payload,user){
   if(!payload||payload.__stCaseTransfer!==1){

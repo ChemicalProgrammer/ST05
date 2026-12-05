@@ -33,17 +33,13 @@ window.STCaseTransport=(function(){
     // Random tokens are never shared across accounts or reused across requests.
     const token=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
     const count=Math.ceil(encoded.length/PART);
-    try{
-      for(let start=0;start<count;start+=BATCH){
-        const parts=Array.from({length:Math.min(BATCH,count-start)},(_,i)=>encoded.slice((start+i)*PART,(start+i+1)*PART));
-        await request('stageCaseTransfer',[{token,count,start,format,bytes:blob.size,parts}]);
-      }
-      return {...envelope,token,count};
-    }catch(error){
-      // Best effort; the cache also expires automatically.
-      try{await request('discardCaseTransfer',[token,count]);}catch(_){}
-      throw error;
+    // A failed or delayed upload expires in the user cache. A competing
+    // request must not discard segments another request has acknowledged.
+    for(let start=0;start<count;start+=BATCH){
+      const parts=Array.from({length:Math.min(BATCH,count-start)},(_,i)=>encoded.slice((start+i)*PART,(start+i+1)*PART));
+      await request('stageCaseTransfer',[{token,count,start,format,bytes:blob.size,parts}]);
     }
+    return {...envelope,token,count};
   }
   return {pack,MAX_BYTES};
 })();

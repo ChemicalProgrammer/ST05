@@ -46,7 +46,7 @@ test('buffered and unknown incidents stay explicit; uninstrumented physical caus
  assert.equal(s.incidents.find(i=>i.role==='UNRESOLVED').referenceLossSeconds,1);
  assert(s.catalogObservations.every(v=>!['F03','F04','F15'].includes(v.catalogId)));
  for(const id of ['F03','F04','F15'])assert.equal(OBSERVER_EVENT_CATALOG.find(e=>e.id===id).support,'NOT_INSTRUMENTED');
- assert.equal(OBSERVER_EVENT_CATALOG.length,20);reconciles(s);
+ assert.equal(OBSERVER_EVENT_CATALOG.length,23);reconciles(s);
 });
 test('history, incident and observation limits never truncate Pareto or catalogue accounting',()=>{
  const o=createEventChainObserver('R',{historyLimit:1,incidentLimit:1,observationLimit:1});

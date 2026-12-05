@@ -336,6 +336,9 @@ window.STSimulation2DEngine=(function(){
       for(const [i,{belt,up,down}] of belts.entries()){
         const gate=gates[i],tail=belt.items.at(-1);
         const entryFull=!!tail&&tail.x-belt.packageLength/2+epsilon<belt.pitch;
+        gate.sensorOccupied=belt.backupOccupied;
+        gate.backupCommand=belt.backupBlocked;
+        gate.entryFull=entryFull;
         gate.blockedGate=belt.backupBlocked||entryFull;
         gate.emptyGate=belt.primeQueueUnits===0;
         gate.releaseWaiting=!entryFull&&belt.backupBlocked&&!belt.backupOccupied&&belt.backupElapsed>0;

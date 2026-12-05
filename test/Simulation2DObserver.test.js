@@ -48,5 +48,21 @@ test('the Spanish 2D observation view renders the current round and its own Pare
     assert.match(host.textContent,/prioridad de Pareto/);
     assert.match(host.textContent,/Ronda 3 \/ semilla 22/);
     assert.match(host.textContent,/Indicador dinámico/);
+    assert.match(host.textContent,/Cronología de cadenas de eventos/);
+    assert.match(host.textContent,/Precedente/);
+    assert.ok(host.querySelector("details select option"));
   }finally{dom.window.close();}
+});
+test('2D records sensor, stop command and upstream response on the physical belt',()=>{
+  const defs=[definitions[0],{...definitions[1],backup:60,blockDelay:.5,clearDelay:.5,responseDelay:.5,residual:0},definitions[2]];
+  const model=browser.STSimulation2DEngine.create(defs,1,undefined,{referenceId:'feed'});
+  model.configure({failures:false});model.control('fill','STOP');
+  advance(model,80);
+  const groups=model.observations().episodeTimeline.groups;
+  const group=groups.find(g=>g.events.some(e=>e.state==='BACKUP_STOP'));
+  assert.ok(group);
+  const stop=group.events.find(e=>e.state==='BACKUP_STOP');
+  const command=group.events.find(e=>e.id===stop.parentId);
+  assert.equal(command.catalogId,'F22');
+  assert.equal(group.events.find(e=>e.id===command.parentId).catalogId,'F21');
 });

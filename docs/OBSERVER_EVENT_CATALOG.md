@@ -9,7 +9,7 @@ y el Pareto de estados disponibles, con una advertencia explícita.
 
 ## Contrato de detección
 
-`ObserverEventCatalog.js` publica `LINE_EVENT_CATALOG_V1`. Cada entrada contiene
+`ObserverEventCatalog.js` publica `LINE_EVENT_CATALOG_V2`. Cada entrada contiene
 identificador, nombre, alcance, papel, evidencia necesaria y posible solución en
 español e inglés. Las soluciones son hipótesis para contrastar, no intervenciones
 demostradas ni ganancias de OEE.
@@ -36,6 +36,12 @@ demostradas ni ganancias de OEE.
 | F18 | Reinicio o rampa | STARTING/RAMPING_UP/transición productiva BACKUP_STOPPING. Exposición local de recuperación, no minutos de paro exclusivos. |
 | F19 | Parada programada | PLANNED_STOP. El tiempo propio de la referencia queda fuera del Pareto de paros. |
 | F20 | Descarte modelado | Incrementos reales de merma por macroparo o overflow; otras fallas de calidad no están instrumentadas. |
+| F21 | Sensor de Back-up ocupado | Señal de ocupación observada en el conveyor. |
+| F22 | Orden de paro activa | Salida de control de Back-up al equipo anterior. |
+| F23 | Entrada sin espacio | La entrada carece de espacio para otra unidad. |
+
+La cronología de cada ronda conserva el paso precedente y los instantes de apertura y cierre de cada señal. Un episodio permanece abierto mientras alguno de sus pasos siga activo. La duración del grupo abarca del primer inicio al último cierre. Las señales simultáneas se registran con la resolución del motor.
+
 
 Los eventos sin instrumentar aparecen en el catálogo, nunca como causas
 diagnosticadas automáticamente. Un paro ordenado no clasificado se conserva como

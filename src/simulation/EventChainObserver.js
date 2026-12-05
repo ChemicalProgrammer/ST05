@@ -12,6 +12,12 @@ export function createEventChainObserver(referenceId,{historyLimit=128,incidentL
 export function observeEventChains(observer,{second,tickSeconds,machines,zones}){
   const sameMachineStates=machines.length===observer.previous.size&&machines.every(m=>{const previous=observer.previous.get(m.id);return previous?.state===m.state&&previous.stamp===m.stamp;});
   const unchanged=observer.gateStates?.length===zones.length&&sameMachineStates&&zones.every((z,i)=>chainGatesUnchanged(observer.gateStates[i],z));
+  const previousSignals=observer.timeline?.signals;
+  if(!sameMachineStates||previousSignals?.length!==zones.length||zones.some((z,i)=>episodeSignalBits(z)!==previousSignals[i])){
+    updateEpisodeTimeline(observer,second,machines,zones);
+    observer.timeline.signals=zones.map(episodeSignalBits);
+  }
+  observer.timeline.through=second+tickSeconds;
   if(unchanged){chargeEventChainInterval(observer,second,tickSeconds);chargeCatalogQuantities(observer,machines,zones,second);return;}
   if(!sameMachineStates)prepareActivePeriodStates(observer.dynamicBottlenecks,machines,second);
   flushChainIncidentTime(observer);
@@ -128,7 +134,7 @@ function chargeEventChainInterval(observer,second,tickSeconds){
 export function snapshotEventChains(observer){
   if(!observer)return undefined;
   flushChainIncidentTime(observer);
-  return {schema:'LINE_EVENT_CHAINS_V1',referenceId:observer.referenceId,observedSeconds:observer.observedSeconds,referenceLossSeconds:observer.referenceLossSeconds,
+  return {episodeTimeline:snapshotEpisodeTimeline(observer.timeline),schema:'LINE_EVENT_CHAINS_V1',referenceId:observer.referenceId,observedSeconds:observer.observedSeconds,referenceLossSeconds:observer.referenceLossSeconds,
     catalogVersion:OBSERVER_EVENT_CATALOG_VERSION,incidentPolicy:'INCIDENT_ORIGIN_EXCLUSIVE_V1',eventExposurePolicy:'GROUPED_LOCAL_EXPOSURE_V1',dynamicBottlenecks:snapshotActivePeriods(observer.dynamicBottlenecks),
     incidentCoverage:{limit:observer.incidentLimit,recorded:observer.incidents.length,omitted:observer.incidentsDropped,complete:observer.incidentsDropped===0&&observer.incidents.every(i=>!i.observationDetailsTruncated),observationLimit:observer.observationLimit},
     incidents:observer.incidents.map(i=>({...i,parentIncidentIds:i.parentIncidentIds.slice(),observations:[...i.observations.values()].map(o=>({...o}))})),
@@ -252,4 +258,77 @@ function chargeCatalogQuantity(observer,items,previous,field,measure,second){
     event.total.units+=delta;if(event.row){event.row.units+=delta;event.row.lastSecond=second;}
     incident.endSecond=Math.max(incident.endSecond,second);
   }
+}
+
+// Each rising edge gets one immutable parent. An upstream symptom can outlive
+// its parent. A later signal never adopts an already open symptom retroactively.
+function episodeSignalBits(z){
+  return (z.sensorOccupied?1:0)|(z.backupCommand?2:0)|(z.entryFull?4:0)|(z.emptyGate?8:0);
+}
+function updateEpisodeTimeline(observer,second,machines,zones){
+  const t=observer.timeline??={active:new Map(),open:new Map(),closed:[],serial:0,dropped:0,start:second};
+  const signals=new Map(),states=new Map(machines.map(m=>[m.id,m.state]));
+  const key=(kind,id)=>JSON.stringify([kind,id]);
+  const machineKey=id=>key('machine',id);
+  function signal(id,equipmentId,catalogId,state,stamp){
+    const row={id,equipmentId,catalogId,state,stamp,parents:[]};
+    signals.set(id,row);return row;
+  }
+  for(const m of machines){
+    if(chainConstrained(m.state))signal(machineKey(m.id),m.id,observerStateEvent(m.state)||'U_STOP',m.state,m.stamp);
+  }
+  for(const z of zones){
+    const equipment=z.equipmentId||z.id,up=machineKey(z.upstreamId),down=machineKey(z.downstreamId);
+    const sensor=key('sensor',z.id),command=key('command',z.id),entry=key('entry',z.id);
+    const downstreamConstraint=chainIntrinsicStates.has(states.get(z.downstreamId))||chainBlockedStates.has(states.get(z.downstreamId));
+    for(const [active,id,code] of [[z.sensorOccupied,sensor,'F21'],[z.entryFull,entry,'F23']]){
+      if(active){
+        const row=signal(id,equipment,code,code);
+        if(downstreamConstraint)row.parents.push(down);
+      }
+    }
+    if(z.backupCommand)signal(command,equipment,'F22','F22').parents.push(sensor);
+    const upstream=signals.get(up),downstream=signals.get(down);
+    if(upstream&&chainBlockedStates.has(upstream.state)){
+      if(upstream.state==='BLOCKED'&&z.entryFull)upstream.parents.push(entry);
+      else if(z.backupCommand)upstream.parents.push(command);
+    }
+    if(downstream&&chainStarvedStates.has(downstream.state)&&z.emptyGate&&upstream&&
+      (chainIntrinsicStates.has(upstream.state)||chainStarvedStates.has(upstream.state)))downstream.parents.push(up);
+  }
+  for(const [id,live] of t.active){
+    const next=signals.get(id);
+    if(next?.state===live.event.state&&next.stamp===live.stamp)continue;
+    live.event.endSecond=second;live.group.active--;t.active.delete(id);
+  }
+  function begin(row){
+    if(t.active.has(row.id))return t.active.get(row.id);
+    if(row.visiting)return null;
+    row.visiting=true;
+    const candidates=[...new Set(row.parents)].map(id=>signals.get(id)).filter(Boolean);
+    const parent=candidates.length===1?begin(candidates[0]):null;
+    const id=++t.serial;
+    const group=parent?.group||{id,events:[],startSecond:second,endSecond:null,active:0,omitted:0};
+    const event={id,parentId:parent?.event.id??null,equipmentId:row.equipmentId,catalogId:row.catalogId,state:row.state,startSecond:second,endSecond:null};
+    const live={event,group,stamp:row.stamp};
+    if(group.events.length<256)group.events.push(event);else group.omitted++;
+    group.active++;t.open.set(group.id,group);t.active.set(row.id,live);
+    row.visiting=false;return live;
+  }
+  for(const row of signals.values())begin(row);
+  for(const [id,g] of t.open)if(!g.active){
+    g.endSecond=second;t.open.delete(id);t.closed.push(g);
+    if(t.closed.length>observer.incidentLimit){
+      // Prefer retaining propagated episodes over isolated package pulses.
+      const isolated=t.closed.findIndex(x=>x.events.length===1);
+      t.closed.splice(isolated<0?0:isolated,1);t.dropped++;
+    }
+  }
+}
+function snapshotEpisodeTimeline(t){
+  if(!t)return undefined;
+  return {startSecond:t.start,throughSecond:t.through,omittedGroups:t.dropped,
+    groups:[...t.closed,...t.open.values()].map(g=>({id:g.id,startSecond:g.startSecond,endSecond:g.endSecond,
+      durationSeconds:(g.endSecond??t.through)-g.startSecond,omittedEvents:g.omitted,
+      events:g.events.map(e=>({...e,durationSeconds:(e.endSecond??t.through)-e.startSecond}))}))};
 }

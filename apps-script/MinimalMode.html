@@ -424,6 +424,40 @@ window.STMinimalMode=(function(){
     if(!data.relations.length)host.append(node('p',t('No event relationships are available in the saved evidence.','No hay relaciones de eventos disponibles en la evidencia guardada.')));
 
   }
+  function renderEpisodeTimeline(host,rounds,sim,es){
+    const timelines=(rounds||[]).filter(r=>r.eventChains?.episodeTimeline);
+    if(!timelines.length)return;
+    const label=(en,sp)=>es?sp:en,names=new Map((sim?.equipment||[]).map(e=>[e.id,e.name]));
+    const panel=node('details'),title=label('Event chain timeline','Cronología de cadenas de eventos');
+    panel.append(node('summary',title));host.append(panel);
+    const entries=timelines.flatMap(r=>r.eventChains.episodeTimeline.groups.map(g=>({r,g})));
+    if(!entries.length){panel.append(node('p',label('No episodes observed.','Sin episodios observados.')));return;}
+    entries.sort((a,b)=>Number(b.g.events.length>1)-Number(a.g.events.length>1)||b.g.startSecond-a.g.startSecond);
+    const select=node('select'),target=node('div');
+    select.setAttribute('aria-label',label('Observed episode','Episodio observado'));
+    const minutes=s=>number(s/60,4),open=label('Open','En curso');
+    const duration=g=>minutes(g.durationSeconds)+' min';
+    const eventLabel=e=>(names.get(e.equipmentId)||e.equipmentId)+' · '+observationEvent(e.catalogId,es).label;
+    entries.forEach(({r,g},i)=>{
+      const option=node('option',label('Round ','Ronda ')+(r.round||1)+' · #'+g.id+' · '+eventLabel(g.events[0])+' · '+minutes(g.startSecond)+' min');
+      option.value=i;select.append(option);
+    });
+    function show(){
+      const {r,g}=entries[select.selectedIndex],wrapper=node('div',null,'table-scroll');
+      const table=node('table',null,'equipment-editor-table');
+      target.replaceChildren(node('p',label('First observed signal','Primera señal observada')+' · '+eventLabel(g.events[0])+' · '+minutes(g.startSecond)+' – '+(g.endSecond==null?open:minutes(g.endSecond))+' · '+duration(g)));
+      setupDiagnosisColumns(wrapper,table,es?['Paso','Precedente','Equipo y evento','Inicio (min)','Fin (min)','Duración (min)']:['Step','Predecessor','Equipment and event','Start (min)','End (min)','Duration (min)'],es,[8,12,38,14,14,14]);
+      const body=table.createTBody(),steps=new Map(g.events.map((e,i)=>[e.id,i+1]));
+      g.events.forEach((e,i)=>{
+        const row=body.insertRow();
+        for(const text of [i+1,steps.get(e.parentId)||'—',eventLabel(e),minutes(e.startSecond),e.endSecond==null?open:minutes(e.endSecond),minutes(e.durationSeconds)])row.append(node('td',text));
+      });
+      wrapper.append(table);target.append(wrapper);
+      const omitted=r.eventChains.episodeTimeline.omittedGroups;
+      if(omitted||g.omittedEvents)target.append(node('p',label('History limit · omitted episodes: ','Límite de historial · episodios omitidos: ')+omitted+label(' · omitted steps in this episode: ',' · pasos omitidos en este episodio: ')+g.omittedEvents));
+    }
+    select.addEventListener('change',show);panel.append(select,target);show();
+  }
   function renderIncidentObservations(host,rounds,sim,es){
     const histories=(rounds||[]).filter(r=>r.eventChains?.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1');
     if(!histories.length){host.append(node('p',es?'Estos resultados no contienen incidentes numerados. Vuelve a ejecutar la simulación base para obtener el catálogo temporal.':'These results have no numbered incidents. Rerun the base simulation to obtain the temporal catalogue.'));return;}
@@ -512,6 +546,7 @@ window.STMinimalMode=(function(){
     const rounds=[{seed,round,eventChains:chains,durationSeconds:chains.observedSeconds}];
     renderCausalObservations(host,causalObservationTable(sim,{eventChainRounds:[chains],rounds:1,durationSeconds:chains.observedSeconds}),es);
     renderObservationTables(host,window.STScenarioSearch?.observationTables?.(rounds),sim,es);
+    renderEpisodeTimeline(host,rounds,sim,es);
     renderIncidentObservations(host,rounds,sim,es);
     renderDynamicBottleneckObservations(host,rounds,sim,es);
   }
@@ -689,6 +724,7 @@ window.STMinimalMode=(function(){
     const es=data.language==='es';
     host.replaceChildren();
     renderObservationTables(host,data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1}),sim,es);
+    renderEpisodeTimeline(host,rounds,sim,es);
     const pareto=data.causal;
     host.append(node('h4',es?'Pareto · causas prioritarias':'Pareto · priority causes'));
     if(!pareto?.complete){

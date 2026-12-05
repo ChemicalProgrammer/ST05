@@ -633,6 +633,9 @@ function executeTicks(runtime, until = runtime.run.durationSeconds, limits) {
       for(const m of runtime.chainMachines){m.state=m.source.availabilityState;m.stamp=m.state==='FAILURE'?m.source.failureHistory?.episodes.length:undefined;m.scrapBottles=m.source.macroScrap?.actualBottles;}
       for(const z of runtime.chainZones){
         const zone=z.source,o=zone.observer,inventory=getZoneInventory(zone),full=inventory>=zone.capacityUnits-1e-8;
+        z.sensorOccupied=zone.hasBackupSensor&&zone.backupSignalState!=='CLEAR';
+        z.backupCommand=!!zone.backupActive;
+        z.entryFull=getZoneEntrySpace(zone)<1;
         z.blockedGate=zone.backupActive||full;z.emptyGate=inventory<=1e-8||zone.hasPrimeSensor&&zone.primeSignalState==='CLEAR';
         const up=getEquipment(runtime,z.upstreamId),down=getEquipment(runtime,z.downstreamId),at=runtime.virtualSecond;
         z.releaseWaiting=!!(zone.backupActive&&zone.backupSignalState==='CLEAR'&&zone.backupClearCandidateSeconds>0&&getZoneEntrySpace(zone)>=1);

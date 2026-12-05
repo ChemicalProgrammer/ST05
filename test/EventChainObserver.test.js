@@ -60,3 +60,25 @@ test('origin duration averages all rounds, including interruptions with no trans
  step(second,0,{A:'FAILURE',R:'RUNNING'},[belt('A','R')]);step(second,1,{A:'FAILURE',R:'RUNNING'},[belt('A','R')]);
  const p=prioritizeScenarioLosses({referenceId:'R',equipment:[]},{rounds:2,eventChainRounds:[snapshotEventChains(first),snapshotEventChains(second)]});assert.equal(p.chains[0].originSeconds,1.5);assert.equal(p.chains[0].seconds,.5);
 });
+test('Back-up cascades through two conveyors and closes only when the last upstream machine recovers',()=>{
+ const o=createEventChainObserver('A');
+ function tick(s){
+   const zone=(id,up,down,start,end)=>({...belt(up,down,id),sensorOccupied:s>=start&&s<end,
+     backupCommand:s>=start+1&&s<end+1,emptyGate:false});
+   step(o,s,{A:s>=5&&s<10?'BACKUP_STOP':'RUNNING',B:s>=2&&s<7?'BACKUP_STOP':'RUNNING',C:'RUNNING',unrelated:'STOPPED'},
+     [zone('AB','A','B',3,8),zone('BC','B','C',0,6)]);
+ }
+ for(let s=0;s<10;s++)tick(s);
+ const group=()=>snapshotEventChains(o).episodeTimeline.groups.find(g=>g.events[0].equipmentId==='BC');
+ assert.equal(group().endSecond,null);
+ tick(10);
+ const g=group();
+ assert.deepEqual(g.events.map(e=>[e.equipmentId,e.catalogId,e.startSecond,e.endSecond]),[
+   ['BC','F21',0,6],['BC','F22',1,7],['B','F06',2,7],['AB','F21',3,8],['AB','F22',4,9],['A','F06',5,10]
+ ]);
+ assert.deepEqual(g.events.map(e=>e.parentId),[null,...g.events.slice(0,-1).map(e=>e.id)]);
+ assert.equal(g.endSecond,10);assert.equal(g.durationSeconds,10);
+ assert.deepEqual(g.events.map(e=>e.durationSeconds),[6,6,5,5,5,5]);
+ tick(11);
+ assert.deepEqual(group(),g);
+});

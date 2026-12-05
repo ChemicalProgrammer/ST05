@@ -75,8 +75,8 @@ test('incident table groups equipment effects, reports reference minutes once an
   assert.match(table.tBodies[0].rows[0].textContent,/I000001/);assert.match(table.tBodies[0].rows[0].textContent,/Pérdida exclusiva en referencia: 0.05 min/);
   assert.equal((table.tBodies[0].textContent.match(/Pérdida exclusiva/g)||[]).length,1);
   assert.match(table.tBodies[0].textContent,/F01 · Falla propia/);assert.match(table.tBodies[0].textContent,/F05 · Falta de alimentación/);assert.match(table.tBodies[0].textContent,/Efecto propagado/);
-  assert.equal(host.querySelector('.diagnosis-catalog-table tbody').rows.length,20);assert.match(host.querySelector('.diagnosis-catalog-table').textContent,/No instrumentado/);
-  assert.equal(data.eventCatalogVersion,OBSERVER_EVENT_CATALOG_VERSION);assert.equal(data.eventCatalog.length,20);assert.equal(data.diagnosisCoverage.incidentPolicy,'INCIDENT_ORIGIN_EXCLUSIVE_V1');assert(data.diagnosisCoverage.incidentDetailsComplete);
+  assert.equal(host.querySelector('.diagnosis-catalog-table tbody').rows.length,23);assert.match(host.querySelector('.diagnosis-catalog-table').textContent,/No instrumentado/);
+  assert.equal(data.eventCatalogVersion,OBSERVER_EVENT_CATALOG_VERSION);assert.equal(data.eventCatalog.length,23);assert.equal(data.diagnosisCoverage.incidentPolicy,'INCIDENT_ORIGIN_EXCLUSIVE_V1');assert(data.diagnosisCoverage.incidentDetailsComplete);
   assert.equal(data.controlDiagnosis.eventChainRounds[0].incidents,undefined);assert(data.rounds[0].eventChains.incidents.length);
   h.d.documentElement.lang='en';const english=h.settings.conveyorObservationExport(sim,{id:'case'});h.api.renderLineDiagnosis(host,english.diagnosisTable,english.rounds,sim);assert.match(host.querySelector('.diagnosis-catalog-table').textContent,/Not instrumented/);assert.match(host.querySelector('.diagnosis-incidents-table').textContent,/Exclusive reference loss/);
  }finally{h.dom.window.close();}

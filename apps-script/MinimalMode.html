@@ -276,7 +276,7 @@ window.STMinimalMode=(function(){
       control.dataset.minimalSimulationLock='true';
     });
   }
-  let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='';
+  let diagnosisResult=null,diagnosisOwner=null,diagnosisLanguage='',diagnosisPackages;
   const diagnosisWidths=[16,20,12,24,28];
   const optimizationWidths=[6,9,13,14,13,10,10,7,7,11],traceWidths=[5,15,33,18,29];
   function setupDiagnosisColumns(wrapper,table,titles,es,widths=diagnosisWidths){
@@ -510,7 +510,7 @@ window.STMinimalMode=(function(){
     const labelState=state=>/^F\d\d$/.test(state)?observationEvent(state,es).label:({FAILURE:t('Failure','Falla'),MICRO_STOP:t('Microstop','Microparo'),PLANNED_STOP:t('Planned stop','Paro planificado'),EMERGENCY_STOP:t('Emergency stop','Paro de emergencia'),PAUSED:t('Pause','Pausa'),STOPPED:t('Stopped','Detenido'),STARVED:t('Starvation','Falta de alimentación'),WAITING_FOR_PRIME:t('Waiting for prime','Espera de prime'),BLOCKED:t('Blocking','Bloqueo'),BACKUP_STOP:t('Backup stop','Paro por backup'),BACKUP_STOPPING:t('Backup stopping','Paro en curso por backup')})[state]||state;
     const rootLabel=key=>{const i=key.lastIndexOf(':');return i<0?key:name(key.slice(0,i))+' · '+labelState(key.slice(i+1));};
     const unknown=t('Unresolved origin','Origen sin resolver'),competing=t('Competing origins','Orígenes concurrentes');
-    const rows=complete?pareto.chains.map(c=>({key:c.key,
+    const rows=complete?pareto.chains.map(c=>({key:c.key,sourceEquipmentId:c.equipmentId,links:c.links,
       origin:c.equipmentId?name(c.equipmentId)+' · '+labelState(c.state):c.key==='COMPETING_ORIGINS'?competing:unknown,
       relationship:(c.links?.map(l=>name(l.from)+' → '+name(l.to)+' ('+name(l.via)+')').join('; ')||(c.equipmentId===referenceId?t('Reference equipment own stop','Paro propio del equipo de referencia'):t('No identified propagation path','Sin ruta de propagación identificada')))+(c.key==='COMPETING_ORIGINS'?' · '+c.origins.map(rootLabel).join('; '):'')+(c.continuedSeconds?' · '+t('Persistent effect: ','Efecto persistente: ')+number(c.continuedSeconds,2)+' s':''),
       originSeconds:c.equipmentId?c.originSeconds:null,referenceSeconds:c.seconds,share:c.share,cumulativeShare:c.cumulativeShare,
@@ -537,16 +537,38 @@ window.STMinimalMode=(function(){
     renderObservationTables(host,data||{events:[],relations:[]},sim,es,spatial);
     const ranked=causal?.complete?causal.rows||[]:[];
     const hypotheses=observationTable(host,t('Hypotheses','Hipótesis'),es?['Origen observado','Hipótesis a probar']:['Observed origin','Hypothesis to test'],[38,62],es,'diagnosis-hypotheses-table');
-    const actions={
-      FAILURE:t('Reducing own downtime could reduce the loss at the reference.','Reducir el tiempo de falla propia podría recuperar producción en la referencia.'),
-      MICRO_STOP:t('Reducing repeated microstops could improve flow.','Reducir los microparos repetitivos podría mejorar el flujo.'),
-      F08:t('Filtering passage pulses could prevent unnecessary stops.','Filtrar los pulsos de paso podría evitar paros innecesarios.'),
-      F11:t('Shortening the release delay could allow an earlier restart.','Acortar el retardo de liberación podría adelantar el rearranque.'),
-      F13:t('Adjusting the Prime threshold could reduce waiting with product available.','Ajustar el umbral de Prime podría reducir la espera con producto disponible.')
-    };
-    const causes=ranked.filter(r=>r.referenceSeconds>0&&r.primary&&!['UNRESOLVED','COMPETING_ORIGINS'].includes(r.key)).slice(0,10);
-    for(const r of causes)observationRow(hypotheses,[r.origin,actions[r.key.split(':').pop()]||t('Shortening this interruption could reduce its impact at the reference.','Acortar esta interrupción podría reducir su impacto en la referencia.')]);
-    if(!causes.length)observationStatus(hypotheses,t('Insufficient evidence for a prioritized improvement.','Sin evidencia suficiente para priorizar una mejora.'));
+    const pack=window.STScenarioConfiguration?.settings(state?.activeCase).selected;
+    const enabled=new Set((pack?.rules||[]).filter(rule=>rule.enabled).map(rule=>rule.kind));
+    let count=0;
+    for(const r of ranked){
+      if(!r.primary||!(r.referenceSeconds>0))continue;
+      const cause=r.key.split(':').pop();
+      let action;
+      if(cause==='FAILURE'||cause==='MICRO_STOP'){
+        if(enabled.has('replacement'))action=t('Test a replacement with fewer or shorter interruptions.','Probar un reemplazo con interrupciones menos frecuentes o más cortas.');
+        else if(enabled.has('length')){
+          const via=r.links?.find(link=>link.from===r.sourceEquipmentId&&link.via)?.via;
+          if(via){
+            const conveyor=sim.equipment?.find(e=>e.id===via)?.name||via;
+            action=t('Test whether extending the conveyor buffers the interruption','Probar si ampliar el conveyor amortigua la interrupción')+' · '+conveyor;
+          }
+        }
+      }else if(cause==='F08'){
+        if(enabled.has('blockedTimeDelaySeconds'))action=t('Test a longer block delay to filter passage pulses.','Probar un mayor retardo de bloqueo para filtrar pulsos de paso.');
+        else if(enabled.has('backupSensorPositionMm'))action=t('Test a Back-up sensor position less exposed to passage pulses.','Probar una posición del sensor de Back-up menos expuesta a pulsos de paso.');
+      }else if(cause==='F11'&&enabled.has('clearTimeDelaySeconds')){
+        action=t('Test a shorter release delay to restart earlier.','Probar un retardo de liberación menor para adelantar el rearranque.');
+      }else if(cause==='F13'){
+        if(enabled.has('primeSensorPositionMm'))action=t('Test repositioning the Prime sensor to reduce waiting.','Probar otra posición del sensor de Prime para reducir la espera.');
+        else if(enabled.has('lpPrimeMm'))action=t('Test a different Prime length to reduce waiting.','Probar otra longitud de Prime para reducir la espera.');
+      }
+      if(action){
+        observationRow(hypotheses,[r.origin,action]);
+        if(++count===10)break;
+      }
+    }
+    if(!count)observationStatus(hypotheses,t('No prioritized origin supports an enabled action.','Ningún origen prioritario sustenta una acción habilitada.'));
+
   }
   function renderObservationIntervals(host,rounds,sim,es){
     const histories=(rounds||[]).filter(r=>r.eventChains?.schema==='LINE_EVENT_CHAINS_V1');
@@ -713,10 +735,11 @@ window.STMinimalMode=(function(){
     show('minimal-diagnosis',showBasicDiagnosis&&!!result);
     if(!showBasicDiagnosis&&result)return;
     const language=document.documentElement.lang;
-    if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage)return;
+    const packages=state.activeCase?.metadata?.scenarioPackages;
+    if(result===diagnosisResult&&sim===diagnosisOwner&&language===diagnosisLanguage&&packages===diagnosisPackages)return;
     if(result){const exported=settings.conveyorObservationExport(sim,state.activeCase);renderLineDiagnosis(host,exported.diagnosisTable||diagnosisTable(sim,null),exported.rounds,sim);}
     else host.replaceChildren();
-    diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;
+    diagnosisResult=result;diagnosisOwner=sim;diagnosisLanguage=language;diagnosisPackages=packages;
   }
   function inputReady(sim){
     if(!sim||reviewRequired(sim)||(sim.equipment||[]).length<2)return false;

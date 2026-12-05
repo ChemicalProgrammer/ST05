@@ -73,6 +73,7 @@ test('numerical observation tables use their own rounds and end with at most ten
   try{
     const w=dom.window,host=w.document.querySelector('main');
     w.STScenarioSearch=browser.STScenarioSearch;
+    w.eval(fs.readFileSync('apps-script/ScenarioConfiguration.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]);
     const script=fs.readFileSync('apps-script/MinimalMode.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
     w.eval(script.replace('return {render2DObservations,','return {renderLineDiagnosis,render2DObservations,'));
     const rows=Array.from({length:12},(_,n)=>({key:n+':FAILURE',origin:'Station '+n,primary:true,referenceSeconds:60,share:1/12,cumulativeShare:(n+1)/12}));
@@ -83,6 +84,19 @@ test('numerical observation tables use their own rounds and end with at most ten
     assert.doesNotMatch(host.textContent,/seed|round/i);
     assert.equal(host.querySelector('.diagnosis-hypotheses-table tbody').rows.length,10);
     assert.equal(host.querySelector('p,h4,ol'),null);
+    const rules=[{kind:'replacement',tier:'HIGH',enabled:false},{kind:'length',tier:'MEDIUM',enabled:true}];
+    const record={metadata:{scenarioPackages:{selected:'custom',packs:[{id:'custom',rules}]}}};
+    w.STMinimalMode.sync({activeCase:record});
+    rows[11].sourceEquipmentId='11';
+    rows[11].links=[{from:'11',via:'buffer',to:'Filler'}];
+    w.STMinimalMode.renderLineDiagnosis(host,data,[],{equipment:[{id:'buffer',name:'Feed belt'}]});
+    const hypotheses=host.querySelector('.diagnosis-hypotheses-table');
+    assert.equal(hypotheses.tBodies[0].rows.length,1);
+    assert.match(hypotheses.textContent,/Feed belt/);
+    assert.doesNotMatch(hypotheses.textContent,/replacement/);
+    rules[1].enabled=false;
+    w.STMinimalMode.renderLineDiagnosis(host,data,[],{equipment:[]});
+    assert.match(host.textContent,/No prioritized origin supports an enabled action/);
     w.STMinimalMode.render2DObservations(host,null,definitions,41,1);
     assert.doesNotMatch(host.textContent,/seed 937|Station 0/);
   }finally{dom.window.close();}

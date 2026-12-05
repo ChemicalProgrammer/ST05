@@ -50,7 +50,14 @@ test('the Spanish 2D observation view renders the current round and its own Pare
     assert.match(host.textContent,/Indicador dinámico/);
     assert.match(host.textContent,/Cronología de cadenas de eventos/);
     assert.match(host.textContent,/Precedente/);
-    assert.ok(host.querySelector("details select option"));
+    assert.ok(host.querySelector("caption select option"));
+    assert.equal(host.querySelector('p,ol,h4'),null);
+    assert.match(host.querySelector('table:last-of-type.diagnosis-hypotheses-table').caption.textContent,/Hipótesis de mejora/);
+    const tables=host.querySelectorAll('table');
+    assert.ok(tables[tables.length-1].classList.contains('diagnosis-hypotheses-table'));
+    w.STMinimalMode.render2DObservations(host,null,definitions,99,1);
+    assert.doesNotMatch(host.textContent,/semilla 22/);
+    assert.match(host.textContent,/Sin observaciones registradas/);
   }finally{dom.window.close();}
 });
 test('2D records sensor, stop command and upstream response on the physical belt',()=>{
@@ -65,4 +72,23 @@ test('2D records sensor, stop command and upstream response on the physical belt
   const command=group.events.find(e=>e.id===stop.parentId);
   assert.equal(command.catalogId,'F22');
   assert.equal(group.events.find(e=>e.id===command.parentId).catalogId,'F21');
+});
+test('numerical observation tables use their own rounds and end with at most ten supported hypotheses',async()=>{
+  const {JSDOM}=await import('jsdom');
+  const dom=new JSDOM('<html lang="en"><body><main></main></body></html>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window,host=w.document.querySelector('main');
+    w.STScenarioSearch=browser.STScenarioSearch;
+    const script=fs.readFileSync('apps-script/MinimalMode.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+    w.eval(script.replace('return {render2DObservations,','return {renderLineDiagnosis,render2DObservations,'));
+    const rows=Array.from({length:12},(_,n)=>({key:n+':FAILURE',origin:'Station '+n,primary:true,referenceSeconds:60,share:1/12,cumulativeShare:(n+1)/12}));
+    const data={language:'en',causal:{complete:true,rows,referenceName:'Filler'}};
+    w.STMinimalMode.renderLineDiagnosis(host,data,[{round:1,seed:937}],{equipment:[]});
+    assert.match(host.textContent,/Numerical simulation/);
+    assert.match(host.textContent,/seed 937/);
+    assert.equal(host.querySelector('.diagnosis-hypotheses-table tbody').rows.length,10);
+    assert.equal(host.querySelector('p,h4,ol'),null);
+    w.STMinimalMode.render2DObservations(host,null,definitions,41,1);
+    assert.doesNotMatch(host.textContent,/seed 937|Station 0/);
+  }finally{dom.window.close();}
 });

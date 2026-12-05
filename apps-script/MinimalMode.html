@@ -373,7 +373,6 @@ window.STMinimalMode=(function(){
       };
     }
   }
-  const causalObservationWidths=[20,32,14,17,17];
   function observationEvent(id,es){
     const entry=window.STScenarioSearch?.eventCatalog?.find(e=>e.id===id);
     return entry?{...entry,label:id+' · '+(es?entry.es:entry.en),evidence:es?entry.evidenceEs:entry.evidenceEn,solution:es?entry.solutionEs:entry.solutionEn}:{label:({U03:es?'Origen sin resolver':'Unresolved origin',U02:es?'Orígenes concurrentes':'Concurrent origins',U_STOP:es?'Paro ordenado / sin clasificar':'Commanded / unclassified stop'})[id]||id,evidence:es?'La evidencia no identifica una causa física única.':'Evidence does not identify a unique physical cause.',solution:es?'Revisar las señales y contrastar la hipótesis.':'Review signals and test the hypothesis.'};
@@ -382,38 +381,51 @@ window.STMinimalMode=(function(){
     const labels={TRIGGER:['Trigger','Desencadenante'],PROPAGATED:['Propagated effect','Efecto propagado'],MECHANISM:['Mechanism','Mecanismo'],CONTROL_HYPOTHESIS:['Control hypothesis','Hipótesis de control'],RECOVERY:['Recovery','Recuperación'],SCHEDULED:['Scheduled','Programado'],QUALITY:['Product discard','Descarte'],UNRESOLVED:['Unresolved','Sin resolver'],CONCURRENT:['Concurrent origins','Orígenes concurrentes']};
     return labels[role]?.[es?1:0]||role;
   }
+  function observationTable(host,title,headers,widths,es,cls=''){
+    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table '+cls);
+    table.createCaption().textContent=title;table.setAttribute('aria-label',title);
+    setupDiagnosisColumns(wrapper,table,headers,es,widths);
+    wrapper.append(table);host.append(wrapper);
+    return table.createTBody();
+  }
+  function observationRow(body,values){
+    const row=body.insertRow();
+    for(const value of values)row.append(node('td',value));
+    return row;
+  }
+  function observationStatus(body,message){
+    const cell=body.insertRow().insertCell();
+    cell.colSpan=body.closest('table').tHead.rows[0].cells.length;cell.textContent=message;
+  }
   function renderDynamicBottleneckObservations(host,rounds,sim,es){
     const t=(en,sp)=>es?sp:en,title=t('Dynamic flow-restriction indicator','Indicador dinámico de restricciones de flujo');
-    host.append(node('h4',title));
-    const expected=sim?.results?.replicationStatus?.rounds||sim?.results?.batch?.rounds||rounds?.length||1;
     const saved=(rounds||[]).filter(r=>r.eventChains?.dynamicBottlenecks?.schema==='ONLINE_ACTIVE_PERIODS_V1');
     const observed=saved.filter(r=>{const d=r.eventChains.dynamicBottlenecks,duration=r.durationSeconds||sim?.results?.durationSeconds;return d.observedSeconds>0&&Array.isArray(d.machines)&&(!duration||Math.abs(d.observedSeconds-duration)<=Math.max(1e-6,duration*1e-7));});
-    host.append(node('p',t('Rounds with comparable evidence: ','Rondas con evidencia comparable: ')+observed.length+'/'+expected));
-    if(!observed.length){host.append(node('p',t('These saved results have no comparable active-period indicator. Rerun the base simulation to observe changing flow restrictions. The saved causal Pareto remains available.','Estos resultados guardados no contienen un indicador comparable de períodos activos. Vuelve a ejecutar la simulación base para observar los cambios de restricción de flujo. El Pareto causal guardado sigue disponible.')));return;}
-    const names=new Map((sim?.equipment||[]).map(e=>[e.id,e.name])),equipment=new Map();let sole=0,tied=0,none=0,changes=0;
-    for(const round of observed){const d=round.eventChains.dynamicBottlenecks;sole+=d.soleSeconds||0;tied+=d.tiedSeconds||0;none+=d.noActiveSeconds||0;changes+=d.indicatorTransitions||0;
-      for(const m of d.machines){let row=equipment.get(m.equipmentId);if(!row){row={id:m.equipmentId,samples:0,active:0,repair:0,sole:0,tied:0,longest:0};equipment.set(m.equipmentId,row);}row.samples++;row.active+=m.activeSeconds||0;row.repair+=m.repairSeconds||0;row.sole+=m.soleIndicatorSeconds||0;row.tied+=m.tiedIndicatorSeconds||0;row.longest=Math.max(row.longest,m.longestActiveSeconds||0);}
+    if(!observed.length)return;
+    const names=new Map((sim?.equipment||[]).map(e=>[e.id,e.name])),equipment=new Map();
+    for(const round of observed){
+      for(const m of round.eventChains.dynamicBottlenecks.machines){
+        let row=equipment.get(m.equipmentId);
+        if(!row){row={id:m.equipmentId,samples:0,active:0,repair:0,sole:0,tied:0,longest:0};equipment.set(m.equipmentId,row);}
+        row.samples++;row.active+=m.activeSeconds||0;row.repair+=m.repairSeconds||0;row.sole+=m.soleIndicatorSeconds||0;row.tied+=m.tiedIndicatorSeconds||0;row.longest=Math.max(row.longest,m.longestActiveSeconds||0);
+      }
     }
     const n=observed.length;
-    host.append(node('p',t('Mean interval accounting: ','Contabilidad media de intervalos: ')+t('sole indicator ','indicador único ')+number(sole/n/60,3)+' min · '+t('tie ','empate ')+number(tied/n/60,3)+' min · '+t('no active machine ','sin equipo activo ')+number(none/n/60,3)+' min · '+t('indicator-set changes ','cambios del conjunto indicador ')+number(changes/n,2)));
-    host.append(node('p',t('This online indicator follows the longest elapsed active period. Active exposure includes processing, productive transitions and own repair; it is not availability or recoverable production loss. Tied machine memberships can overlap and must not be added to Pareto. Validate this indicator against event chains and intervention tests.','Este indicador en línea sigue el período activo transcurrido más largo. La exposición activa incluye procesamiento, transiciones productivas y reparación propia; no es disponibilidad ni pérdida de producción recuperable. Las membresías de empate pueden solaparse y no se suman a Pareto. Contrasta el indicador con las cadenas de eventos y las pruebas de intervención.')));
-    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-dynamic-table');table.setAttribute('aria-label',title);
-    setupDiagnosisColumns(wrapper,table,es?['Equipo','Activo medio (min)','Reparación media (min)','Indicador único medio (min)','Empate medio (min)','Mayor período activo (min)']:['Equipment','Mean active (min)','Mean repair (min)','Mean sole indicator (min)','Mean tie (min)','Longest active period (min)'],es,[22,13,13,18,16,18]);const body=table.createTBody();
+    const partial=observed.length!==rounds.length||observed.some(r=>!r.eventChains.dynamicBottlenecks.coverage?.complete);
+    const body=observationTable(host,title+(partial?t(' · partial coverage',' · cobertura parcial'):''),es?['Equipo','Activo medio (min)','Reparación media (min)','Indicador único medio (min)','Empate medio (min)','Mayor período activo (min)']:['Equipment','Mean active (min)','Mean repair (min)','Mean sole indicator (min)','Mean tie (min)','Longest active period (min)'],[22,13,13,18,16,18],es,'diagnosis-dynamic-table');
     for(const m of [...equipment.values()].sort((a,b)=>b.sole/b.samples-a.sole/a.samples||b.tied/b.samples-a.tied/a.samples||a.id.localeCompare(b.id))){const row=body.insertRow();row.dataset.equipmentId=m.id;row.append(node('td',(names.get(m.id)||m.id)+(m.samples<n?' · '+m.samples+'/'+n:'')));for(const value of [m.active/m.samples,m.repair/m.samples,m.sole/m.samples,m.tied/m.samples,m.longest])row.append(node('td',number(value/60,3),'observation-minutes'));}
-    enableDiagnosisSelection(body);wrapper.append(table);host.append(wrapper);
-    if(observed.length!==expected||observed.some(r=>r.eventChains.dynamicBottlenecks.coverage?.complete!==true))host.append(node('p',t('Dynamic-indicator coverage is partial: a round, known state or continuous equipment record is missing. Rerun the base simulation for complete comparable evidence.','La cobertura del indicador dinámico es parcial: falta una ronda, un estado conocido o un registro continuo de equipos. Vuelve a ejecutar la simulación base para obtener evidencia completa y comparable.')));
+    enableDiagnosisSelection(body);
   }
   function renderObservationTables(host,data,sim,es){
     if(!data)return;
     const t=(en,sp)=>es?sp:en,name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
     const byId=new Map(data.events.map(e=>[e.id,e]));
-    host.append(node('p',t('Mean minutes per observed round','Minutos medios por ronda observada')+' · '+data.observedRounds+'/'+data.expectedRounds));
-    function table(title,headers,cls,widths){host.append(node('h4',title));const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table '+cls);table.setAttribute('aria-label',title);setupDiagnosisColumns(wrapper,table,headers,es,widths);wrapper.append(table);host.append(wrapper);return table.createTBody();}
-    const events=table(t('Separate events','Eventos separados'),[t('Event','Evento'),t('Equipment','Equipo'),t('Observation','Observación'),t('Duration (min)','Duración (min)')],'diagnosis-events-table',[8,23,49,20]);
+    const table=(title,headers,cls,widths)=>observationTable(host,title,headers,widths,es,cls);
+    const events=table(t('Separate events','Eventos separados')+t(' · mean minutes per round',' · minutos medios por ronda')+' ('+data.observedRounds+'/'+data.expectedRounds+')',[t('Event','Evento'),t('Equipment','Equipo'),t('Observation','Observación'),t('Duration (min)','Duración (min)')],'diagnosis-events-table',[8,23,49,20]);
     for(const event of data.events){const row=events.insertRow();row.dataset.eventId=event.id;for(const text of [event.id,name(event.equipmentId),observationEvent(event.catalogId,es).label])row.append(node('td',text));row.append(node('td',number(event.seconds/60,3),'observation-minutes'));}
     enableDiagnosisSelection(events);
-    if(!data.events.length)host.append(node('p',t('No timed events are available in these results.','No hay eventos con tiempo disponibles en estos resultados.')));
-    const relations=table(t('Event relationships','Relaciones entre eventos'),[t('Relationship','Relación'),t('Related events','Eventos relacionados'),t('Sum of event times (min)','Suma de tiempos (min)'),t('Proposed cause event','Evento causa propuesto'),t('Reference loss (min)','Pérdida en referencia (min)')],'diagnosis-relations-table',[10,25,17,30,18]);
+    if(!data.events.length)observationStatus(events,t('No timed events are available in these results.','No hay eventos con tiempo disponibles en estos resultados.'));
+    const relations=table(t('Event relationships','Relaciones entre eventos')+(data.relationsComplete?'':t(' · partial evidence',' · evidencia parcial')),[t('Relationship','Relación'),t('Related events','Eventos relacionados'),t('Sum of event times (min)','Suma de tiempos (min)'),t('Proposed cause event','Evento causa propuesto'),t('Reference loss (min)','Pérdida en referencia (min)')],'diagnosis-relations-table',[10,25,17,30,18]);
     for(const relation of data.relations){const row=relations.insertRow();row.dataset.relationId=relation.id;
       const members=(relation.causeStatus==='UNRESOLVED'?t('Unresolved grouping: ','Agrupación sin resolver: '):'')+relation.events.map(e=>e.eventId+' ('+number(e.seconds/60,3)+' min)').join(' + ');
       const causes=relation.causeEventIds.map(id=>{const event=byId.get(id);return id+' · '+name(event?.equipmentId)+' · '+observationEvent(event?.catalogId,es).label;}).join('; ');
@@ -421,69 +433,48 @@ window.STMinimalMode=(function(){
       row.append(node('td',relation.id),node('td',members+(relation.eventIds.length===1?t(' · no other related events',' · sin otros eventos relacionados'):'')),node('td',number(relation.seconds/60,3),'observation-minutes'),node('td',cause),node('td',number(relation.referenceSeconds/60,3),'observation-minutes'));
     }
     enableDiagnosisSelection(relations);
-    if(!data.relations.length)host.append(node('p',t('No event relationships are available in the saved evidence.','No hay relaciones de eventos disponibles en la evidencia guardada.')));
+    if(!data.relations.length)observationStatus(relations,t('No event relationships are available in the saved evidence.','No hay relaciones de eventos disponibles en la evidencia guardada.'));
 
   }
   function renderEpisodeTimeline(host,rounds,sim,es){
     const timelines=(rounds||[]).filter(r=>r.eventChains?.episodeTimeline);
     if(!timelines.length)return;
     const label=(en,sp)=>es?sp:en,names=new Map((sim?.equipment||[]).map(e=>[e.id,e.name]));
-    const panel=node('details'),title=label('Event chain timeline','Cronología de cadenas de eventos');
-    panel.append(node('summary',title));host.append(panel);
+    const title=label('Event chain timeline','Cronología de cadenas de eventos');
     const entries=timelines.flatMap(r=>r.eventChains.episodeTimeline.groups.map(g=>({r,g})));
-    if(!entries.length){panel.append(node('p',label('No episodes observed.','Sin episodios observados.')));return;}
+    if(!entries.length)return;
     entries.sort((a,b)=>Number(b.g.events.length>1)-Number(a.g.events.length>1)||b.g.startSecond-a.g.startSecond);
-    const select=node('select'),target=node('div');
+    const select=node('select');
     select.setAttribute('aria-label',label('Observed episode','Episodio observado'));
     const minutes=s=>number(s/60,4),open=label('Open','En curso');
-    const duration=g=>minutes(g.durationSeconds)+' min';
     const eventLabel=e=>(names.get(e.equipmentId)||e.equipmentId)+' · '+observationEvent(e.catalogId,es).label;
     entries.forEach(({r,g},i)=>{
       const option=node('option',label('Round ','Ronda ')+(r.round||1)+' · #'+g.id+' · '+eventLabel(g.events[0])+' · '+minutes(g.startSecond)+' min');
       option.value=i;select.append(option);
     });
+    const body=observationTable(host,title,es?['Paso','Precedente','Equipo y evento','Inicio (min)','Fin (min)','Duración (min)']:['Step','Predecessor','Equipment and event','Start (min)','End (min)','Duration (min)'],[8,12,38,14,14,14],es);
+    body.closest('table').caption.append(' · ',select);
     function show(){
-      const {r,g}=entries[select.selectedIndex],wrapper=node('div',null,'table-scroll');
-      const table=node('table',null,'equipment-editor-table');
-      target.replaceChildren(node('p',label('First observed signal','Primera señal observada')+' · '+eventLabel(g.events[0])+' · '+minutes(g.startSecond)+' – '+(g.endSecond==null?open:minutes(g.endSecond))+' · '+duration(g)));
-      setupDiagnosisColumns(wrapper,table,es?['Paso','Precedente','Equipo y evento','Inicio (min)','Fin (min)','Duración (min)']:['Step','Predecessor','Equipment and event','Start (min)','End (min)','Duration (min)'],es,[8,12,38,14,14,14]);
-      const body=table.createTBody(),steps=new Map(g.events.map((e,i)=>[e.id,i+1]));
+      const {r,g}=entries[select.selectedIndex],steps=new Map(g.events.map((e,i)=>[e.id,i+1]));
+      body.replaceChildren();
+      observationRow(body,['—','—',label('Whole episode','Episodio completo'),minutes(g.startSecond),g.endSecond==null?open:minutes(g.endSecond),minutes(g.durationSeconds)]);
       g.events.forEach((e,i)=>{
         const row=body.insertRow();
         for(const text of [i+1,steps.get(e.parentId)||'—',eventLabel(e),minutes(e.startSecond),e.endSecond==null?open:minutes(e.endSecond),minutes(e.durationSeconds)])row.append(node('td',text));
       });
-      wrapper.append(table);target.append(wrapper);
       const omitted=r.eventChains.episodeTimeline.omittedGroups;
-      if(omitted||g.omittedEvents)target.append(node('p',label('History limit · omitted episodes: ','Límite de historial · episodios omitidos: ')+omitted+label(' · omitted steps in this episode: ',' · pasos omitidos en este episodio: ')+g.omittedEvents));
+      if(omitted||g.omittedEvents)observationStatus(body,label('History limit · omitted episodes: ','Límite de historial · episodios omitidos: ')+omitted+label(' · omitted steps in this episode: ',' · pasos omitidos en este episodio: ')+g.omittedEvents);
     }
-    select.addEventListener('change',show);panel.append(select,target);show();
+    select.addEventListener('change',show);show();
   }
   function renderIncidentObservations(host,rounds,sim,es){
-    const histories=(rounds||[]).filter(r=>r.eventChains?.incidentPolicy==='INCIDENT_ORIGIN_EXCLUSIVE_V1');
-    if(!histories.length){host.append(node('p',es?'Estos resultados no contienen incidentes numerados. Vuelve a ejecutar la simulación base para obtener el catálogo temporal.':'These results have no numbered incidents. Rerun the base simulation to obtain the temporal catalogue.'));return;}
-    const name=id=>(sim?.equipment||[]).find(e=>e.id===id)?.name||id||'—';
-    const entries=histories.flatMap(round=>(round.eventChains.incidents||[]).map(incident=>({round,incident})));
-    const title=es?'Incidentes y observaciones relacionadas':'Incidents and related observations';host.append(node('h4',title));
-    host.append(node('p',es?'Cada incidente conserva el desencadenante observado, sus efectos y la recuperación. La pérdida de referencia aparece una sola vez en el encabezado del incidente; los minutos locales de sus filas se pueden solapar. Los orígenes concurrentes se registran aparte, sin repartirles la misma pérdida completa.':'Each incident retains the observed trigger, its effects and recovery. Reference loss appears once in the incident header; local row minutes can overlap. Concurrent origins are recorded separately without assigning the full same loss to each origin.'));
-    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-incidents-table');table.setAttribute('aria-label',title);
-    setupDiagnosisColumns(wrapper,table,es?['Evento','Equipo','Papel en la cadena','Evidencia / causa propuesta','Posible solución','Medida local']:['Event','Equipment','Chain role','Evidence / proposed cause','Possible solution','Local measure'],es,[15,13,13,25,23,11]);
-    let shown=0,detailRows=0;
-    for(const {round,incident:i} of entries){
-      const observations=i.observations||[];if(shown>=50||detailRows+observations.length>240)break;
-      shown++;detailRows+=observations.length;
-      const body=table.createTBody();body.dataset.incidentId=i.id;body.dataset.round=round.round;
-      const row=body.insertRow(),cell=node('th');cell.colSpan=6;cell.scope='rowgroup';
-      cell.textContent=(es?'Ronda ':'Round ')+round.round+' / '+(es?'semilla ':'seed ')+round.seed+' · '+i.id+' · '+name(i.equipmentId)+' · '+observationEvent(i.catalogId,es).label+' · '+observationRole(i.role,es)+' · '+number(i.startSecond/60,3)+'–'+number(i.endSecond/60,3)+' min · '+(es?'Pérdida exclusiva en referencia: ':'Exclusive reference loss: ')+number(i.referenceLossSeconds/60,3)+' min'+(i.parentIncidentIds?.length?' · '+(es?'Incidentes relacionados: ':'Related incidents: ')+i.parentIncidentIds.join(', '):'');row.append(cell);
-      for(const o of observations){const detail=body.insertRow(),event=observationEvent(o.catalogId,es);
-        const measure=o.measure==='SECONDS'?number(o.seconds/60,3)+' min':o.measure==='COUNT'?String(o.count)+(es?' episodios':' episodes'):number(o.units,2)+(o.measure==='BOTTLES'?(es?' botellas':' bottles'):(es?' unidades del conveyor':' conveyor units'));
-        for(const text of [event.label,name(o.equipmentId),observationRole(o.role,es),event.evidence,event.solution,measure])detail.append(node('td',text));
-      }
-      if(i.observationDetailsTruncated){const td=node('td',es?'Detalle del incidente limitado; los acumulados del catálogo conservan toda la observación.':'Incident detail limited; catalogue totals retain the full observation.');td.colSpan=6;body.insertRow().append(td);}
-      enableDiagnosisSelection(body);
-    }
-    wrapper.append(table);host.append(wrapper);
-    host.append(node('p',(es?'Se muestran ':'Showing ')+shown+(es?' de ':' of ')+entries.length+(es?' incidentes guardados. El JSON conserva el detalle guardado y los acumulados del catálogo.':' saved incidents. JSON retains the saved detail and catalogue totals.')));
-    if(histories.some(r=>r.eventChains.incidentCoverage?.complete===false))host.append(node('p',es?'El registro de incidentes alcanzó su límite. Pareto y los acumulados siguen cubriendo toda la corrida; el detalle visible es parcial.':'The incident log reached its limit. Pareto and totals still cover the full run; visible detail is partial.'));
+    const entries=rounds.flatMap(r=>(r.eventChains?.incidents||[]).map(i=>({r,i})));
+    if(!entries.length)return;
+    const t=(en,sp)=>es?sp:en,shown=entries.slice(-50),partial=rounds.some(r=>r.eventChains?.incidentCoverage?.complete===false);
+    const title=t('Recorded incidents','Incidentes registrados')+' · '+shown.length+'/'+entries.length+(partial?t(' · partial history',' · historial parcial'):'');
+    const body=observationTable(host,title,es?['Ronda','Incidente','Equipo / evento','Inicio (min)','Última observación (min)','Pérdida en referencia (min)']:['Round','Incident','Equipment / event','Start (min)','Last observed (min)','Reference loss (min)'],[10,12,30,14,17,17],es);
+    const names=new Map((sim.equipment||[]).map(e=>[e.id,e.name]));
+    for(const {r,i} of shown)observationRow(body,[r.round??'—',i.id,(names.get(i.equipmentId)||i.equipmentId||'—')+' · '+observationEvent(i.catalogId,es).label,number(i.startSecond/60,3),number(i.endSecond/60,3),number(i.referenceLossSeconds/60,3)]);
   }
   function renderObservationCatalog(host,es){
     const entries=window.STScenarioSearch?.eventCatalog;if(!entries?.length)return;
@@ -536,36 +527,41 @@ window.STMinimalMode=(function(){
       emptyMessage:t('No constrained reference time was observed in this accounting. Other losses may still exist.','No se observó tiempo restringido en la referencia dentro de esta cuenta. Pueden existir otras pérdidas.'),rows};
   }
   function render2DObservations(host,chains,equipment,seed,round){
-    const es=document.documentElement.lang==='es';
-    if(!chains?.observedSeconds){
-      host.append(node('p',es?'Inicia o reanuda la simulación 2D para registrar observaciones.':'Start or resume the 2D simulation to record observations.'));
-      return;
+    const es=document.documentElement.lang==='es',sim={equipment};
+    const rounds=chains?.observedSeconds?[{seed,round,eventChains:chains,durationSeconds:chains.observedSeconds}]:[];
+    const causal=rounds.length?causalObservationTable(sim,{eventChainRounds:[chains],rounds:1,durationSeconds:chains.observedSeconds}):null;
+    renderRunObservations(host,sim,rounds,causal,window.STScenarioSearch?.observationTables?.(rounds),es,true);
+  }
+  function renderRunObservations(host,sim,rounds,causal,data,es,spatial){
+    const t=(en,sp)=>es?sp:en;
+    host.replaceChildren();
+    const summary=observationTable(host,spatial?t('2D simulation','Simulación 2D'):t('Numerical simulation','Simulación numérica'),es?['Ronda / semilla','Equipo de referencia','Inicio (min)','Fin (min)']:['Round / seed','Reference equipment','Start (min)','End (min)'],[27,33,20,20],es);
+    for(const r of rounds){
+      const c=r.eventChains,start=c?.observationStart??0;
+      const name=sim.equipment?.find(e=>e.id===c?.referenceId)?.name||c?.referenceId||'—';
+      observationRow(summary,[(es?'Ronda ':'Round ')+(r.round??'—')+(es?' / semilla ':' / seed ')+(r.seed??'—'),name,c?number(start/60,3):'—',c?number((start+c.observedSeconds)/60,3):'—']);
     }
-    const start=chains.observationStart||0,sim={equipment};
-    host.append(node('p',(es?'Intervalo observado':'Observed interval')+' · '+number(start,1)+'–'+number(start+chains.observedSeconds,1)+' s'));
-    const rounds=[{seed,round,eventChains:chains,durationSeconds:chains.observedSeconds}];
-    renderCausalObservations(host,causalObservationTable(sim,{eventChainRounds:[chains],rounds:1,durationSeconds:chains.observedSeconds}),es);
-    renderObservationTables(host,window.STScenarioSearch?.observationTables?.(rounds),sim,es);
+    if(!rounds.length)observationStatus(summary,t('No observations recorded.','Sin observaciones registradas.'));
+    renderObservationTables(host,data,sim,es);
     renderEpisodeTimeline(host,rounds,sim,es);
     renderIncidentObservations(host,rounds,sim,es);
     renderDynamicBottleneckObservations(host,rounds,sim,es);
-  }
-  function renderCausalObservations(host,data,es){
-    if(!data)return;
-    host.append(node('h4',data.title));
-    host.append(node('p',(es?'Referencia: ':'Reference: ')+data.referenceName+' · '+(es?'Rondas con evidencia: ':'Rounds with evidence: ')+data.observedRounds+'/'+data.expectedRounds));
-    host.append(node('p',data.note));
-    if(!data.complete)return;
-    if(!data.rows.length){host.append(node('p',data.emptyMessage));return;}
-    const wrapper=node('div',null,'table-scroll'),table=node('table',null,'equipment-editor-table diagnosis-causal-table');table.setAttribute('aria-label',data.title);
-    setupDiagnosisColumns(wrapper,table,data.headers,es,causalObservationWidths);const body=table.createTBody();
-    for(const finding of data.rows){const row=body.insertRow();
-      for(const text of [finding.origin,finding.relationship+' · '+finding.evidence,Number.isFinite(finding.originSeconds)?number(finding.originSeconds/60,3)+' min':'—',number(finding.referenceSeconds/60,3)+' min ('+number(finding.share*100,1)+'%)',finding.priority+' · '+(es?'acumulado ':'cumulative ')+number(finding.cumulativeShare*100,1)+'%'])row.append(node('td',text));
+    const ranked=causal?.complete?causal.rows||[]:[];
+    if(ranked.length){
+      const pareto=observationTable(host,t('Origins and Pareto priority','Orígenes y prioridad de Pareto')+' · '+causal.referenceName,es?['Origen propuesto','Pérdida media (min)','Participación','Acumulado']:['Proposed origin','Mean loss (min)','Share','Cumulative'],[46,22,16,16],es,'diagnosis-causal-table');
+      for(const row of ranked)observationRow(pareto,[row.origin,number(row.referenceSeconds/60,3),number(row.share*100,1)+'%',number(row.cumulativeShare*100,1)+'%']);
     }
-    enableDiagnosisSelection(body);wrapper.append(table);host.append(wrapper);
-    const primary=data.rows.filter(r=>r.primary),coverage=primary.reduce((sum,r)=>sum+r.share,0);
-    host.append(node('p',(es?'Pérdida total de referencia: ':'Total reference loss: ')+number(data.totalReferenceSeconds,2)+' s · '+(es?'Cobertura de los primeros experimentos: ':'First-experiment coverage: ')+number(coverage*100,1)+'% · '+(es?'Objetivo: ':'Target: ')+number(data.coverage*100,0)+'%'));
-    if(data.historyTruncated)host.append(node('p',es?'El historial detallado alcanzó su límite; los totales siguen cubriendo toda la corrida.':'The detailed history reached its limit; totals still cover the full run.'));
+    const hypotheses=observationTable(host,t('Improvement hypotheses','Hipótesis de mejora'),es?['Origen observado','Hipótesis a probar']:['Observed origin','Hypothesis to test'],[38,62],es,'diagnosis-hypotheses-table');
+    const actions={
+      FAILURE:t('Reducing own downtime could reduce the loss at the reference.','Reducir el tiempo de falla propia podría recuperar producción en la referencia.'),
+      MICRO_STOP:t('Reducing repeated microstops could improve flow.','Reducir los microparos repetitivos podría mejorar el flujo.'),
+      F08:t('Filtering passage pulses could prevent unnecessary stops.','Filtrar los pulsos de paso podría evitar paros innecesarios.'),
+      F11:t('Shortening the release delay could allow an earlier restart.','Acortar el retardo de liberación podría adelantar el rearranque.'),
+      F13:t('Adjusting the Prime threshold could reduce waiting with product available.','Ajustar el umbral de Prime podría reducir la espera con producto disponible.')
+    };
+    const causes=ranked.filter(r=>r.referenceSeconds>0&&r.primary&&!['UNRESOLVED','COMPETING_ORIGINS'].includes(r.key)).slice(0,10);
+    for(const r of causes)observationRow(hypotheses,[r.origin,actions[r.key.split(':').pop()]||t('Shortening this interruption could reduce its impact at the reference.','Acortar esta interrupción podría reducir su impacto en la referencia.')]);
+    if(!causes.length)observationStatus(hypotheses,t('Insufficient evidence for a prioritized improvement.','Sin evidencia suficiente para priorizar una mejora.'));
   }
   function renderObservationIntervals(host,rounds,sim,es){
     const histories=(rounds||[]).filter(r=>r.eventChains?.schema==='LINE_EVENT_CHAINS_V1');
@@ -722,26 +718,8 @@ window.STMinimalMode=(function(){
   }
   function renderLineDiagnosis(host,data,rounds,sim){
     const es=data.language==='es';
-    host.replaceChildren();
-    renderObservationTables(host,data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1}),sim,es);
-    renderEpisodeTimeline(host,rounds,sim,es);
-    const pareto=data.causal;
-    host.append(node('h4',es?'Pareto · causas prioritarias':'Pareto · priority causes'));
-    if(!pareto?.complete){
-      host.append(node('p',es?'Evidencia incompleta. Repite la simulación base para identificar las causas prioritarias.':'Incomplete evidence. Rerun the baseline to identify priority causes.'));
-      return;
-    }
-    const priorities=(pareto.rows||[]).filter(row=>row.primary&&row.referenceSeconds>0);
-    const causes=priorities.filter(row=>!['COMPETING_ORIGINS','UNRESOLVED'].includes(row.key)).slice(0,3);
-    if(!causes.length){
-      host.append(node('p',priorities.length?(es?'Origen pendiente de identificar.':'Origin still to be identified.'):pareto.emptyMessage));
-      return;
-    }
-    const share=causes.reduce((sum,row)=>sum+row.referenceSeconds,0)/pareto.totalReferenceSeconds;
-    host.append(node('p',(es?'Analizar primero (':'Analyze first (')+number(100*share,1)+(es?' % de la pérdida observada en ':'% of observed loss at ')+pareto.referenceName+').'));
-    const list=node('ol');
-    for(const cause of causes)list.append(node('li',cause.origin+' · '+number(cause.referenceSeconds/60,1)+' min'));
-    host.append(list);
+    const tables=data.observationTables||window.STScenarioSearch?.observationTables?.(rounds,{expectedRounds:data.causal?.expectedRounds||rounds?.length||1});
+    renderRunObservations(host,sim,rounds||[],data.causal,tables,es,false);
   }
   function syncDiagnosis(sim,available){
     const host=el('minimal-diagnosis-observations'),settings=window.STSettings;

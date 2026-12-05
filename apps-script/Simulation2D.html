@@ -633,7 +633,8 @@ window.STSimulation2D=(function(){
       {tier:2,label:'Lact',start:0,value:lact}
     ]};
   }
-  function prepare(equipment,format,config,formats){
+  let referenceBottleRate=0;
+  function prepare(equipment,format,config,formats,referenceId){
     const geometry=window.SimulatorEngine;
     if(config.machineMaximumSpeedEnabled===false)equipment=geometry.projectMachineDesign?.(equipment,{machineMaximumSpeedEnabled:false})||equipment;
     const packSize=format?geometry.productPackSize(format):null;
@@ -643,6 +644,7 @@ window.STSimulation2D=(function(){
     conveyorWorksheets=new Map();
     equipmentAnalysisContext={equipment:equipment,dynamicConfig:{...config,
       ...(format?{initialFormatId:format.id,productCatalog:formats?.some(f=>f.id===format.id)?formats:[format]}:{})}};
+    referenceBottleRate=0;
     return configured.map((item,index)=>{
       const data=item.processData||{};
       const unit=data.flowUnits?.output==='CASES'||String(item.unitOfFlow).toUpperCase()==='CASES'?'CASES':'BOTTLES';
@@ -651,6 +653,7 @@ window.STSimulation2D=(function(){
           ? (format?geometry.productPackSize(format):NaN) : 1;
         const inputBottleFactor=data.flowUnits?.input==='CASES'&&packSize>0?packSize:1;
         const bottlesPerUnit=unit==='BOTTLES'?1:packSize;
+        if(item.id===referenceId)referenceBottleRate=item.nominalRatePerSecond*bottlesPerUnit;
         const capacityBottles=(data.equipment?.internalCapacityBottles??Math.max(30,batch))*inputBottleFactor;
         const maximum=data.equipment?.maximumSpeedBpm;
         const designSpeedPerSecond=maximum>0?maximum/60:item.nominalRatePerSecond;
@@ -1951,11 +1954,14 @@ window.STSimulation2D=(function(){
     if(calculation){calculation.textContent=calculated.toFixed(2)+'%';calculation.title=es?'El motor 2D calcula conforme avanza la animación; no hay datos precalculados por delante.':'The 2D engine calculates as animation advances; no precomputed look-ahead buffer.';if(calculationBar)calculationBar.title=calculation.title;}
     el('time').textContent=num(model?.time??0)+' s';
     const output=line.at(-1);
-    el('output').textContent=num((output?.produced??0)*(output?.bottlesPerUnit??1));
+    const bottlesProduced=(output?.produced??0)*(output?.bottlesPerUnit??1);
+    el('output').textContent=num(bottlesProduced);
+    const idealBottles=referenceBottleRate*(model?.time??0);
+    el('line-efficiency').textContent=idealBottles>0&&output?.bottlesPerUnit>0?num(Math.min(100,100*bottlesProduced/idealBottles))+' %':'—';
     el('inventory').textContent=num(line.reduce((sum,item)=>sum+(item.items?.length||0),0));
     const running=line.filter(item=>item.kind==='machine'&&['Running','Discharging','Ramp up','Ramp down'].includes(item.state)).length;
-    el('running').textContent=num(running)+'/'+num(definitions.filter(item=>item.kind==='machine').length);
-    el('backup').textContent=num(line.filter(item=>item.backupBlocked).length);
+    el('running').textContent=running+'/'+definitions.filter(item=>item.kind==='machine').length;
+    el('backup').textContent=String(line.filter(item=>item.backupBlocked).length);
   }
   // Pending wall-clock credit is not physical simulation state. Never
   // carry a fast-forward backlog into a new rate or a resumed playback.
@@ -2332,7 +2338,8 @@ window.STSimulation2D=(function(){
     const nextView=JSON.stringify(identity);
     const newView=nextView!==viewKey;
     if(newView){restoringView=true;setFullscreen(false);fullscreenCamera=null;window.clearTimeout(viewSaveTimer);viewSaveTimer=null;}
-    const revised=prepare(equipment,format,config,formats);
+    const referenceId=window.SimulatorEngine?.analyzeLinePerformance?.(equipment,null)?.referenceId;
+    const revised=prepare(equipment,format,config,formats,referenceId);
     machineTypes=new Map(equipment.map(item=>[item.id,machineDrawingType(item)]));
     bottleStages=resolveBottleStages(revised,machineTypes);
     const geometry=window.SimulatorEngine;
@@ -2344,7 +2351,7 @@ window.STSimulation2D=(function(){
     scheduleError='';
     try{nextSchedule=resolveSchedule(config);}catch(error){scheduleError=error.message;}
     const nextSignature=canonical2DSignature([revised.some(item=>item.macroStopScrapBottles>0)?'physical-flow-9-scrap3':'physical-flow-9',next,revised,nextSchedule,scheduleError]);
-    nextSchedule.referenceId=geometry?.analyzeLinePerformance?.(equipment,null)?.referenceId;
+    nextSchedule.referenceId=referenceId;
     const nextRepresentative=Number.isFinite(source?.seed)?source:null;
     const sameCase=next===key&&nextSignature===signature&&schedule.referenceId===nextSchedule.referenceId;
     if(sameCase&&nextRepresentative?.round===representative?.round&&nextRepresentative?.seed===representative?.seed){

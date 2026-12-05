@@ -237,3 +237,19 @@ test('2D machine controls share numeric control dock dimensions and emergency ic
   assert.ok(numeric.includes("['emergency','warning',"));
   assert.doesNotMatch(src,/\.simulation2d-machine-actions\s+\.icon-button\s*\{/);
 });
+
+test('2D cards show integer counts and cumulative line efficiency in bottle equivalents',()=>{
+  const source=read('apps-script/Simulation2D.html');
+  const render=source.slice(source.indexOf("    el('time').textContent=num(model?.time"),source.indexOf('  // Pending wall-clock credit'));
+  const cards=new Map(),el=id=>{if(!cards.has(id))cards.set(id,{});return cards.get(id);};
+  const line=[{kind:'machine',state:'Running'},{kind:'belt',backupBlocked:true},
+    {kind:'machine',state:'Blocked',produced:15,bottlesPerUnit:12}];
+  const status=vm.runInNewContext('(function(model,referenceBottleRate){'+render+')',
+    {el,line,definitions:line,num:value=>value.toFixed(2)});
+  status({time:120},2);
+  assert.equal(el('running').textContent,'1/2');
+  assert.equal(el('backup').textContent,'1');
+  assert.equal(el('line-efficiency').textContent,'75.00 %');
+  status({time:0},2);
+  assert.equal(el('line-efficiency').textContent,'—');
+});

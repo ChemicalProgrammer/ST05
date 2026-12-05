@@ -156,3 +156,24 @@ test('passage trials bracket a measured pulse, require recorded stops and respec
   pack.rules[0].enabled=false;assert.equal(trials().length,0);
   pack.rules[0].enabled=true;zone.backupTriggerCount=0;assert.equal(trials().length,0);
 });
+
+test('changing only the method saves packages with omitted bounds and retains finite limits',async()=>{
+  const {JSDOM}=await import('jsdom');
+  const dom=new JSDOM('<html lang="en"><body></body></html>',{runScripts:'outside-only'});
+  try{
+    const w=dom.window;
+    w.structuredClone=structuredClone;
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+    w.eval(fs.readFileSync('apps-script/ScenarioConfiguration.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]);
+    const rules=[{kind:'length',tier:'MEDIUM',enabled:true,min:3},{kind:'length',tier:'ZERO',enabled:true,max:3}];
+    let saved;
+    w.STScenarioConfiguration.open({metadata:{scenarioPackages:{packs:[{id:'lg',name:'LG',rules}],selected:'lg'}}},[],v=>{saved=v;});
+    const method=w.document.querySelector('[aria-label="Method"]');method.value='PHYSICAL';method.onchange();
+    await Array.from(w.document.querySelectorAll('button')).find(b=>b.textContent==='Save').onclick();
+    assert.equal(saved.method,'PHYSICAL');assert.equal(saved.selected,'lg');
+    assert.deepEqual(saved.packs[0].rules.map(r=>[r.min,r.max]),[[3,null],[0,3]]);
+    assert.equal(w.document.querySelector('dialog').open,false);
+    assert.equal(Object.hasOwn(rules[0],'max'),false);
+  }finally{dom.window.close();}
+});

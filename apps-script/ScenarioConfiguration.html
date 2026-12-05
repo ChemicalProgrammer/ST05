@@ -21,7 +21,10 @@ window.STScenarioConfiguration=(()=>{
   const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
   function settings(record){
     const saved=record?.metadata?.scenarioPackages||{};
-    const packs=[builtin(),...(saved.packs||[])];
+    // Saved cases can omit open bounds. Restore the same defaults as the range editor.
+    const packs=[builtin(),...(saved.packs||[]).map(pack=>({...pack,
+      rules:pack.rules.map(rule=>({...rule,min:rule.min??0,max:rule.max??null}))
+    }))];
     return {firstPackageSeconds:saved.firstPackageSeconds===null?null:Number.isFinite(saved.firstPackageSeconds)&&saved.firstPackageSeconds>=0?saved.firstPackageSeconds:0,packs,selected:packs.find(p=>p.id===saved.selected)||packs[0],method:Object.hasOwn(methods,saved.method)?saved.method:'DOE'};
   }
   function validate(rules){

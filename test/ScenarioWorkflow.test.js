@@ -81,10 +81,10 @@ test('unchecking an action does not sum overlapping marginal gains into an estim
  assert.match(w.document.querySelector('tfoot').textContent,/59%/);const checks=w.document.querySelectorAll('tbody input[type=checkbox]');checks[1].click();assert.equal(w.document.querySelector('tfoot td').textContent,'—');w.close();
 });
 
-test('completed TOC searches reopen the saved candidate only for matching inputs',()=>{
+for(const policy of ['TOC_PARETO_DOE_V1','PHYSICAL_FLOW_EXPERIMENTS_V1'])test(policy+' searches reopen the saved candidate only for matching inputs',()=>{
  const lookup=source.slice(source.indexOf('  function portfolio(sim)'),source.indexOf('  let traceOwner'));
  const portfolio=new Function('sourceSignature',lookup+'return portfolio;')(sim=>sim.signature);
- const saved={methodology:{policy:'TOC_PARETO_DOE_V1'},input:'base',signature:'case',status:'NO_CONFIRMED_IMPROVEMENT',bestTested:{groups:[{tier:'HIGH'}]}};
+ const saved={methodology:{policy},input:'base',signature:'case',status:'NO_CONFIRMED_IMPROVEMENT',bestTested:{groups:[{tier:'HIGH'}]}};
  const sim={results:{inputSignature:'base'},signature:'case',whatIf:{jointOptimization:saved}};
  assert.equal(portfolio(sim),saved);
  sim.signature='edited';assert.equal(portfolio(sim),null);

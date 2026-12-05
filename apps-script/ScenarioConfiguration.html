@@ -16,7 +16,7 @@ window.STScenarioConfiguration=(()=>{
   // Magnitudes are absolute changes from the current setting, in display units.
   const units={length:['m',1000],backupSensorPositionMm:['m',1000],primeSensorPositionMm:['m',1000],lpPrimeMm:['m',1000],
     blockedTimeDelaySeconds:['s',1],clearTimeDelaySeconds:['s',1],conveyorSpeedMmPerSecond:['m/s',1000],conveyorSpeedFactorPercent:['pp',1]};
-  const methods={TOC:['Theory of Constraints · Pareto + DOE','Teoría de Restricciones · Pareto + DOE'],LOSS:['Observer · lost output and targeted trials','Observador · pérdidas de salida y pruebas dirigidas'],DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
+  const methods={PHYSICAL:['Physical mechanisms · failure-free diagnosis','Mecanismos físicos · diagnóstico sin fallas'],TOC:['Theory of Constraints · Pareto + DOE','Teoría de Restricciones · Pareto + DOE'],LOSS:['Observer · lost output and targeted trials','Observador · pérdidas de salida y pruebas dirigidas'],DESIGN:['Whole-line design · V-Graph + conveyor optimization','Diseño de línea completa · V-Graph + optimización de conveyors'],DOE:['Current guided DOE','DOE guiado actual'],SMALL:['Two-level factorial · up to 3 actions','Factorial de dos niveles · hasta 3 acciones'],SINGLE:['Individual actions + combination','Acciones individuales + combinación']};
   const defaults=()=>Object.keys(kinds).map(kind=>({kind,tier:kind==='length'?'MEDIUM':kind==='replacement'?'HIGH':'ZERO',enabled:true,min:0,max:null}));
   const builtin=()=>({id:'current',name:t('Current considerations','Consideraciones actuales'),rules:defaults()});
   function settings(record){
@@ -74,6 +74,40 @@ window.STScenarioConfiguration=(()=>{
       if(variant)found.push(variant);
     }
     return found;
+  }
+  // The isolated experiment uses a detached input. Confirmation uses the original case.
+  function flowStudyRun(run){
+    return {...run,reliabilityEnabled:false,eventsEnabled:false,commands:[],plannedStops:[],plantCalendar:null,
+      rounds:1,eventChainObservation:true,scenarioObjectiveOnly:false,scenarioControlEvidenceVersion:1};
+  }
+  function flowStudyModel(model){
+    return {...model,equipment:model.equipment.map(e=>e.noiseProfile?.microStop?
+      {...e,noiseProfile:{...e.noiseProfile,microStop:{...e.noiseProfile.microStop,probabilityPerMinute:0}}}:e)};
+  }
+  function passageTrials(sim,diagnostics,pack){
+    const path='processData.accumulation.blockedTimeDelaySeconds',groups=[];
+    const zones=(diagnostics?.zones||[]).filter(z=>z.pulseConflict&&z.normalPulseSeconds>0&&z.backupTriggerCount>0)
+      .sort((a,b)=>(b.backupTriggersPerPass||0)-(a.backupTriggersPerPass||0)||b.backupTriggerCount-a.backupTriggerCount);
+    for(const zone of zones){
+      const unit=sim.equipment.find(e=>e.id===zone.equipmentId);
+      if(!unit)continue;
+      const limits=unit.characteristics?.plantLimits?.[path]||{},pulse=zone.normalPulseSeconds;
+      for(const target of [Math.ceil(pulse*1.25*100)/100,Math.floor(pulse*.9*100)/100]){
+        if(target===zone.blockedDelaySeconds||target<(limits.min??0)||target>(limits.max??3600))continue;
+        const change={equipmentId:unit.id,path,before:readPath(unit,path),effective:zone.blockedDelaySeconds,after:target,unit:'s',min:limits.min??null,max:limits.max??null};
+        const group=classify({tier:'ZERO',enabled:true,changes:[change],passage:{equipmentId:unit.id,pulseSeconds:pulse,baselineTriggers:zone.backupTriggerCount,
+          prediction:target>pulse?'FILTER_PASSAGE_PULSES':'PASSAGE_CAN_TRIGGER_STOP'}},pack,sim);
+        if(group)groups.push(group);
+      }
+    }
+    return groups;
+  }
+  function effectiveFlowGeometry(sim){
+    const config=sim.dynamicConfig||{},formats=config.productCatalog||[];
+    const format=formats.find(f=>f.id===(config.initialFormatId??config.initialProductId));
+    const {zones,models}=window.STConveyorAnalysis.resolveProfiles(sim.equipment,format,formats);
+    return zones.flatMap((z,i)=>z?[{equipmentId:models[i].id,backupMm:z.backupSensorPositionMm,primeMm:z.primeSensorPositionMm,
+      lengthMm:z.usableLengthMm,speedMmPerSecond:z.conveyorSpeedMmPerSecond}]:[]);
   }
   function observedConstraint(diagnostics){
     const rounds=diagnostics?.eventChainRounds||[];
@@ -459,6 +493,6 @@ window.STScenarioConfiguration=(()=>{
     });
     footer.append(button(t('Cancel','Cancelar'),()=>dlg.close()),submit);dlg.append(head,body,footer);refresh();document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  return {observedConstraint,constraintScope,settings,validate,classify,variants,open,feedEvidence,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
+  return {flowStudyRun,flowStudyModel,passageTrials,effectiveFlowGeometry,observedConstraint,constraintScope,settings,validate,classify,variants,open,feedEvidence,lossAudit,designWorksheet,designReference,applyDesign,conveyorVerdicts};
 })();
 </script>

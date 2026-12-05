@@ -1568,7 +1568,7 @@ window.STMinimalMode=(function(){
     const sim=owner(),r=result(),signature=sourceSignature(sim),key=ownerKey();
     const cancelled=()=>stopRequested||ownerKey()!==key||!isMinimal()||sim.results!==r;
     const config=STScenarioConfiguration.settings(state.activeCase),pack=config.selected;
-    const toc=config.method==='TOC',full=toc||config.method==='DOE',designOnly=config.method==='DESIGN',lossOnly=config.method==='LOSS';
+    const physical=config.method==='PHYSICAL',toc=config.method==='TOC',full=toc||config.method==='DOE',designOnly=config.method==='DESIGN',lossOnly=config.method==='LOSS';
     const classify=g=>g.tier==='DESIGN'?null:STScenarioConfiguration.classify(g,pack,sim);
     function allowed(groups){
       const matched=groups.map(classify);
@@ -1635,8 +1635,8 @@ window.STMinimalMode=(function(){
         searchProgress=100;progress('minimal-search-progress',100);searchMessage='';return;
       }
       const describe=groups=>describeTraceGroups(sim,groups);
-      const diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
-      const prioritizedLosses=(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
+      let diagnostics=STScenarioSearch.controlDiagnostics(sim.results,sim.equipment,sim.dynamicConfig);
+      let prioritizedLosses=(STScenarioSearch.mechanismPlan||STScenarioSearch.prioritizeLosses)(STScenarios.diagnose(sim),diagnostics);
       if(lossOnly){
         const audit=STScenarioConfiguration.lossAudit(sim,plan.baseline,prioritizedLosses);
         const options=jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses,controlsOnly:true})
@@ -1770,9 +1770,6 @@ window.STMinimalMode=(function(){
           resolution:screening.numericalResolution,finishedAt:new Date().toISOString(),elapsedSeconds:(performance.now()-searchStartedAt)/1000,baseline:base.oee,oee:observations[0]?.candidate.oee??null,status:confirmed?'CONFIRMED_IMPROVEMENT':'LOSS_REVIEW'}].slice(-20);
         pendingPortfolio=null;actions.markReset();searchSaving=true;await actions.save();searchProgress=100;progress('minimal-search-progress',100);searchMessage='';return;
       }
-      workflow.pareto=prioritizedLosses;
-      workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+(prioritizedLosses.causalComplete?prioritizedLosses.chains:prioritizedLosses.states).filter(s=>s.primary).map(s=>(sim.equipment.find(e=>e.id===s.equipmentId)?.name||s.kind||s.key)+' '+Math.round(s.share*100)+'%').join(', '));
-      workflowStep('FACTORS');
       const priorityEquipmentIds=(prioritizedLosses.chains||[]).filter(c=>c.primary&&c.equipmentId&&!['CONCURRENT','UNRESOLVED'].includes(c.role)).map(c=>c.equipmentId);
       const searchPlan=STScenarioSearch.combinedPlan(plan.run,sim.equipment,el('minimal-scenario-resolution').value,{priorityEquipmentIds,results:sim.results,requiredDesignPoints:16});
       const fast=searchPlan.numericalResolution==='FAST';
@@ -1784,10 +1781,36 @@ window.STMinimalMode=(function(){
         // Corrective pilots use zone measurements. Full event attribution resumes in confirmation.
         searchPlan.pilotRun={...searchPlan.pilotRun,eventChainObservation:false};
       }
-      const screen=searchPlan.explorationRun;
+      // Keep the line-specific exposure window, but do not simulate a whole calendar
+      // merely to include scheduled interruptions that the isolated study removes.
+      const flowWindow=physical&&searchPlan.confirmationHorizon.reason==='SCHEDULED_CONDITIONS'
+        ?STScenarioSearch.combinedPlan(STScenarioConfiguration.flowStudyRun(plan.run),sim.equipment,searchPlan.numericalResolution,{priorityEquipmentIds}).explorationRun
+        :searchPlan.explorationRun;
+      const screen=physical?STScenarioConfiguration.flowStudyRun(flowWindow):flowWindow;
+      let isolatedBase=null;
+      if(physical){
+        searchPlan.explorationRun=screen;
+        const label=local('Failure-free flow diagnosis','Diagnóstico de flujo sin fallas');
+        workflowStep('PARETO',label);
+        const isolated=STScenarioConfiguration.flowStudyModel(sim);
+        const run={...screen,scenarioObjectiveReference:STScenarioSearch.objectiveReference(sim,screen,{unitOfFlow:plan.baseline.unitOfFlow})};
+        isolatedBase=await STScenarioExplorer.evaluate({...isolated,unitOfFlow:plan.baseline.unitOfFlow},[],()=>cancelled()||expired(),0,run,f=>{
+          searchMessage=label+' · '+Math.floor(f*100)+'%';workflow.batch={detail:searchMessage};progress('minimal-search-progress',searchProgress);
+        },true,plan.inputUnit,'HIGH');
+        if(cancelled())return;
+        diagnostics=isolatedBase.controlDiagnostics;
+        if(!diagnostics?.zones)throw Error('SCENARIO_CONTROL_DIAGNOSTICS_REQUIRED');
+        const diagnosis={referenceId:diagnostics.eventChainRounds?.find(Boolean)?.referenceId||prioritizedLosses.referenceId,equipment:diagnostics.machines};
+        prioritizedLosses=STScenarioSearch.mechanismPlan(diagnosis,diagnostics);
+        traceStep(label,null,number(isolatedBase.oee,2)+'%',screen.durationSeconds+' s');
+      }
+      workflow.pareto=prioritizedLosses;
+      workflowStep('PARETO',local('Reference','Referencia')+': '+(prioritizedLosses.referenceId||'—')+' · '+(prioritizedLosses.causalComplete?prioritizedLosses.chains:prioritizedLosses.states).filter(s=>s.primary).map(s=>(sim.equipment.find(e=>e.id===s.equipmentId)?.name||s.kind||s.key)+' '+Math.round(s.share*100)+'%').join(', '));
+      workflowStep('FACTORS');
+
       const benchmarks=draft?[]:separateSearchConfigurations(sim,signature).map(allowed).filter(Boolean);
       if(draft&&!allowed(draft.filter(g=>g.enabled)))throw Error(local('Selected actions are outside the current package. Restart the search.','Hay acciones fuera del paquete actual. Reinicia la búsqueda.'));
-      const proposed=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
+      const proposed=draft?draft.map(g=>classify(g)||g):jointCandidates(sim,{diagnostics,prioritization:prioritizedLosses,controlsOnly:physical}).flatMap(g=>STScenarioConfiguration.variants(g,pack,sim));
       const candidates=toc&&!draft?STScenarioConfiguration.constraintScope(proposed,prioritizedLosses,diagnostics):proposed;
       const observed=toc?STScenarioConfiguration.observedConstraint(diagnostics):null;
       if(toc)traceStep('TOC',local('Constraint under study','Restricción en estudio'),
@@ -1795,7 +1818,7 @@ window.STMinimalMode=(function(){
         local('Eligible action packages','Paquetes de acciones elegibles')+' · '+candidates.length);
       const designBudget=Math.max(2,searchPlan.maxCandidates-benchmarks.length-(incumbent?.length?1:0)+1);
       const selection=!draft&&STScenarioSearch.selectMechanisms?STScenarioSearch.selectMechanisms(candidates,prioritizedLosses,{maxFactors:Math.min(8,Math.max(2,Math.floor((designBudget-1)/2))),maxDesignPoints:designBudget}):{groups:candidates,coverage:null,deferred:[]};
-      const pool=selection.groups,active=pool.filter(g=>g.enabled);
+      const pool=physical&&!draft?[...STScenarioConfiguration.passageTrials(sim,diagnostics,pack),...selection.groups]:selection.groups,active=pool.filter(g=>g.enabled);
       workflow.factorCoverage=selection.coverage;
       for(const entry of selection.deferred||[])traceStep(local('Deferred mechanism','Mecanismo diferido'),describe([entry.group]),entry.reason||local('Experimental budget','Presupuesto experimental'));
       workflowStep('FACTORS',local('Eligible actions','Acciones elegibles')+': '+active.length);
@@ -1805,7 +1828,7 @@ window.STMinimalMode=(function(){
         for(const [i,g] of active.entries())for(const f of [-1,1]){
           const variant=tests[0].slice();variant[i]=boundedGroup(sim,g,f);tests.push(variant);
         }
-      }else{
+      }else if(!physical){
         // Always test the entire shortlist, independently of gains at intermediate steps.
         if(active.length>2)tests.push(active);
         for(const [i,g] of active.entries()){
@@ -1814,7 +1837,7 @@ window.STMinimalMode=(function(){
         }
       }
       tests=[...benchmarks,...(incumbent?.length?[incumbent]:[]),...tests];
-      const methodology={policy:toc?'TOC_PARETO_DOE_V1':'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
+      const methodology={policy:physical?'PHYSICAL_FLOW_EXPERIMENTS_V1':toc?'TOC_PARETO_DOE_V1':'MECHANISM_GUIDED_CAPEX_DOE_V5',configuration:{method:config.method,package:structuredClone(pack)},pareto:prioritizedLosses,factorCoverage:selection.coverage,deferredFactors:(selection.deferred||[]).map(e=>({reason:e.reason,changes:e.group.changes})),searchPlan,factorials:[],responseSurface:{status:'NOT_APPLICABLE'},confirmation:[]};
       // Full small factorials retain interactions, including weak isolated actions.
       const screenFactors=config.method==='SMALL'||full&&!STScenarioSearch.designMechanisms?active.slice(0,3):[];
       for(let mask=1;!draft&&mask<2**screenFactors.length;mask++)tests.push(screenFactors.filter((_,i)=>mask&(1<<i)));
@@ -1898,7 +1921,7 @@ window.STMinimalMode=(function(){
         pendingPortfolio=null;actions.markReset();searchSaving=true;await actions.save();
         searchProgress=100;progress('minimal-search-progress',100);searchMessage='';
       };
-      const baseScreenMetrics=hasCandidates?await metric(sim,screen,progressTrial):plan.baseline;
+      const baseScreenMetrics=isolatedBase||(hasCandidates?await metric(sim,screen,progressTrial):plan.baseline);
       const baseScreen=baseScreenMetrics.oee;
       traceStep(local('Screening','Exploración'),local('Baseline','Base'),screen.durationSeconds+' s · '+screen.rounds+' × '+screen.numericalResolution+' · '+local('seed','semilla')+' '+screen.seed+(baseScreen==null?'':' · OEE '+number(baseScreen,3)+'%'));
       function configurationKey(groups){
@@ -1918,7 +1941,18 @@ window.STMinimalMode=(function(){
           traceStep(!draft&&groups.length===active.length?local('Full combination','Combinación completa'):local('Physical validation','Validación física'),describe(groups),local('Infeasible','No viable'),rejectionReason(error.message));
         }
         if(model){
-          const m=await metric(model,screen,progressTrial);
+          const m=await metric(physical?STScenarioConfiguration.flowStudyModel(model):model,screen,progressTrial);
+          if(physical){
+            const changedGeometry=STScenarioConfiguration.effectiveFlowGeometry(model).filter((z,i)=>JSON.stringify(z)!==JSON.stringify(methodology.flowStudy.baselineGeometry[i]));
+            for(const g of groups.filter(item=>item.passage)){
+              const p=g.passage,z=m.controlDiagnostics?.zones?.find(zone=>zone.equipmentId===p.equipmentId);
+              traceStep(local('Passage pulse','Pulso de paso'),z?.name||p.equipmentId,
+                number(p.pulseSeconds,3)+' s · '+local('Back-up commands','Órdenes de Back-up')+' '+p.baselineTriggers+' → '+(z?.backupTriggerCount??'—'),
+                local('Output','Producción')+' '+m.outputCount+' · '+local('Overflow','Desbordamiento')+' '+m.overflowUnits);
+            }
+            methodology.flowStudy.trials.push({changes:groups.flatMap(g=>g.changes),output:m.outputCount,overflow:m.overflowUnits,changedGeometry,
+              signals:groups.filter(g=>g.passage).map(g=>({...g.passage,observedTriggers:m.controlDiagnostics?.zones?.find(z=>z.equipmentId===g.passage.equipmentId)?.backupTriggerCount}))});
+          }
           if(fast)retainReview(groups,baseScreenMetrics,m,'SCREENING',STScenarioSearch.candidateRejection(baseScreenMetrics,m));
           rank.push({groups,oee:m.oee,metrics:m});
           if(groups.length===1)singles.set(groups[0],m.oee);
@@ -1927,13 +1961,31 @@ window.STMinimalMode=(function(){
         done++;
       }
       // Reserve a complete small factorial before spending on optional pairs.
+      if(physical)methodology.flowStudy={run:screen,baselineOutput:isolatedBase.outputCount,baselineOverflow:isolatedBase.overflowUnits,
+        baselineGeometry:STScenarioConfiguration.effectiveFlowGeometry(sim),trials:[]};
       const protectedTests=tests.slice(0,benchmarks.length+(incumbent?.length?1:0));
       const factorialTests=!draft?Array.from({length:2**screenFactors.length-1},(_,i)=>screenFactors.filter((_,j)=>(i+1)&(1<<j))):[];
       for(const groups of protectedTests)await trial(groups,true);
       if(toc&&!draft){
         for(const group of active.filter(g=>(g.capexTier||g.tier)==='ZERO'))await trial([group]);
       }
-      if(!draft&&!full){
+      if(physical&&!draft){
+        for(const g of active)await trial([g]);
+        // Re-observe the best single change and test residual mechanisms on that configuration.
+        const better=(row,base)=>row.metrics.outputCount>base.outputCount&&row.metrics.overflowUnits<=base.overflowUnits;
+        let leader=rank.filter(row=>row.groups.length===1&&better(row,baseScreenMetrics)).sort((a,b)=>b.oee-a.oee)[0];
+        while(leader&&explorationAvailable()){
+          const model=jointModel(sim,leader.groups),residual=leader.metrics.controlDiagnostics;
+          const residualPlan=STScenarioSearch.mechanismPlan({referenceId:prioritizedLosses.referenceId,equipment:residual.machines},residual);
+          const next=[...STScenarioConfiguration.passageTrials(model,residual,pack),...jointCandidates(model,{diagnostics:residual,prioritization:residualPlan,controlsOnly:true}).flatMap(g=>STScenarioConfiguration.variants(g,pack,model))];
+          const used=new Set(leader.groups.flatMap(g=>g.changes.map(c=>c.equipmentId+'|'+c.path)));
+          for(const g of next)if(!g.changes.some(c=>used.has(c.equipmentId+'|'+c.path)))await trial([...leader.groups,g]);
+          methodology.flowStudy.residualReference=residualPlan.referenceId;
+          const previous=leader;
+          leader=rank.filter(row=>row.groups.length===previous.groups.length+1&&previous.groups.every(g=>row.groups.includes(g))&&better(row,previous.metrics))
+            .sort((a,b)=>b.oee-a.oee)[0];
+        }
+      }else if(!draft&&!full){
         if(config.method==='SMALL'){
           for(const groups of factorialTests)await trial(groups);
         }else{

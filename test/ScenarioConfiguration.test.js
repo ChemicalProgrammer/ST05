@@ -135,3 +135,24 @@ test('TOC uses a unique active-period leader and keeps ambiguous rounds unverifi
   diagnostics.eventChainRounds.pop();
   assert.equal(api.observedConstraint(diagnostics),null);
 });
+
+test('physical study isolates flow on copies and preserves operating conditions for confirmation',()=>{
+  const run={reliabilityEnabled:true,eventsEnabled:true,commands:[{id:'stop'}],plannedStops:[{}],plantCalendar:{enabled:true},rounds:5};
+  const model={equipment:[{noiseProfile:{microStop:{probabilityPerMinute:.6},reliability:{mtbfMinutes:10}}}]};
+  const isolated=api.flowStudyRun(run),copy=api.flowStudyModel(model);
+  assert.equal(api.settings({metadata:{scenarioPackages:{method:'PHYSICAL'}}}).method,'PHYSICAL');
+  assert.equal(isolated.reliabilityEnabled,false);assert.equal(isolated.commands.length,0);assert.equal(isolated.eventChainObservation,true);
+  assert.equal(copy.equipment[0].noiseProfile.microStop.probabilityPerMinute,0);
+  assert.equal(model.equipment[0].noiseProfile.microStop.probabilityPerMinute,.6);
+  assert.equal(run.reliabilityEnabled,true);assert.equal(run.rounds,5);assert.equal(run.commands.length,1);
+});
+test('passage trials bracket a measured pulse, require recorded stops and respect package and plant limits',()=>{
+  const path='processData.accumulation.blockedTimeDelaySeconds',unit={id:'belt',processData:{accumulation:{blockedTimeDelaySeconds:.5}},characteristics:{plantLimits:{}}};
+  const sim={equipment:[unit]},zone={equipmentId:'belt',pulseConflict:true,normalPulseSeconds:310/541.5,backupTriggerCount:500,blockedDelaySeconds:.5};
+  const pack={id:'custom',rules:[{kind:'blockedTimeDelaySeconds',tier:'ZERO',min:0,max:null,enabled:true}]};
+  const trials=()=>api.passageTrials(sim,{zones:[zone]},pack);
+  assert.deepEqual(Array.from(trials(),g=>g.changes[0].after),[.72,.51]);
+  unit.characteristics.plantLimits[path]={max:.60};assert.equal(trials().length,1);
+  pack.rules[0].enabled=false;assert.equal(trials().length,0);
+  pack.rules[0].enabled=true;zone.backupTriggerCount=0;assert.equal(trials().length,0);
+});
